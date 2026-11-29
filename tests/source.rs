@@ -139,7 +139,6 @@ impl Shipped {
     // The `type` claims the adapter joins by its own reading: over the
     // workspace, the declarations `names` and no other, each anchored at its
     // lines; over `inline`, its `exported` declaration alone, unanchored.
-    #[expect(dead_code, reason = "ts and py type scenarios port in B5–B7")]
     async fn types(
         &self, project: &Scratch, inline: &str, exported: &str, names: &[&str],
         model: ScriptedModel,
@@ -172,7 +171,6 @@ impl Shipped {
     // extra the trigger is carried as and the trigger as the SDK spells it,
     // the anchor of its registration — and no other; over `inline`, none,
     // since a value is never surveyed.
-    #[expect(dead_code, reason = "ts and py contract scenarios port in B5–B6")]
     async fn contracts(
         &self, project: &Scratch, inline: &str, triggered: &[(&str, &str, &str, &str)],
         model: ScriptedModel,
@@ -255,7 +253,6 @@ fn check_evidence(evidence: &Evidence) {
 }
 
 // The signature of the `type` claim declaring `name`.
-#[expect(dead_code, reason = "ts and py type scenarios port in B5–B7")]
 fn signature<'e>(evidence: &'e Evidence, name: &str) -> &'e str {
     evidence
         .claims
@@ -267,7 +264,6 @@ fn signature<'e>(evidence: &'e Evidence, name: &str) -> &'e str {
 }
 
 // The `type` claims' declared names, sorted; every one carries a signature.
-#[expect(dead_code, reason = "ts and py type scenarios port in B5–B7")]
 fn declared(evidence: &Evidence) -> Vec<&str> {
     let mut names: Vec<&str> = evidence
         .claims
@@ -287,7 +283,6 @@ fn declared(evidence: &Evidence) -> Vec<&str> {
 
 // The `contract` claims' ids, the extra each carries its trigger as with the
 // trigger, and anchors, sorted by id.
-#[expect(dead_code, reason = "ts and py contract scenarios port in B5–B6")]
 fn triggers(evidence: &Evidence) -> Vec<(&str, &str, &str, &str)> {
     let mut triggers: Vec<(&str, &str, &str, &str)> = evidence
         .claims
@@ -2474,4 +2469,1248 @@ async fn ts_exports() {
         "{}",
         turns[0]
     );
+}
+
+// The `type` claims are the declarations the parser read — every exported
+// interface, alias, enum, and class of the modules the seams reach, anchored
+// at its lines; one a module keeps to itself is none — and a `type` the model
+// answers gives way to them; an inline value's declarations are copied too,
+// with no file to anchor in.
+#[tokio::test]
+async fn ts_types() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"money\",\"main\":\"dist/index.js\"}\n"),
+            ("src/index.ts", "export { Money, parse } from \"./money\";\n"),
+            (
+                "src/money.ts",
+                "export type Currency = \"GBP\" | \"EUR\";\n\nexport enum Rounding {\n  Bankers,\n  \
+                 HalfUp,\n}\n\ninterface Parts {\n  amount: number;\n  currency: Currency;\n}\n\n\
+                 type Adjust = (money: Money) => Money;\n\nexport class Money {\n  \
+                 constructor(readonly parts: Parts) {}\n\n  add(other: Money): Money {\n    return \
+                 new Money({ ...this.parts, amount: this.parts.amount + other.parts.amount });\n  \
+                 }\n}\n\nclass Ledger {\n  entries: Money[] = [];\n}\n\nexport function \
+                 parse(text: string, adjust?: Adjust): Money {\n  const money = new Money({ amount: \
+                 Number(text), currency: \"GBP\" });\n  return adjust ? adjust(money) : money;\n}\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[("Money", "src/money.ts#L15-L21", "money"), ("parse", "src/money.ts#L27-L30", "parse")],
+        &["src/index.ts"],
+    );
+    let answered = serde_json::json!({
+        "claims": [
+            { "kind": "requirement", "id": "parse.text", "statement": "Parses an amount." },
+            { "kind": "type", "name": "Phantom", "signature": "interface Phantom {}" }
+        ]
+    })
+    .to_string();
+
+    let model = TYPESCRIPT
+        .types(
+            &project,
+            "export interface Inline { id: string }\ninterface Local { n: number }\n",
+            "Inline",
+            &["Currency", "Rounding", "Money"],
+            ScriptedModel::answering([&survey, &answered, &answered]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A class a package provides, constructed with `new` and assigned members
+// on, is a `type` claim spelling the class as the code assigns it — each
+// member annotated from its value: the literal's kind, the class a
+// construction or a constructed name carries, `unknown` for a read or a
+// call — anchored from the first assignment to the last; a class the tree
+// declares keeps its declaration's claim and gets no assigned one.
+#[tokio::test]
+async fn ts_assigned_types() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"converter\",\"main\":\"dist/index.js\"}\n"),
+            ("src/index.ts", "export { Converter } from \"./converter\";\n"),
+            ("src/update.ts", "export class Update {\n  label = \"\";\n}\n"),
+            (
+                "src/converter.ts",
+                "import { EventData, LocationData, VehicleEvent } from \"connector-common\";\n\
+                 import { Update } from \"./update\";\n\nexport class Converter {\n  \
+                 convert(label: string, station: { lat: number; lon: number }): VehicleEvent {\n    \
+                 const event = new VehicleEvent();\n    event.eventType = \"Location\";\n    \
+                 event.receivedAt = new Date();\n    event.eventData = new EventData();\n    \
+                 const location = new LocationData();\n    location.gpsAccuracy = 0;\n    \
+                 location.latitude = station.lat;\n    location.speed = -1.5;\n    \
+                 location.rural = `yes`;\n    event.locationData = location;\n    \
+                 const update = new Update();\n    update.label = label;\n    return event;\n  \
+                 }\n}\n",
+            ),
+        ],
+    );
+    let survey =
+        inventory(&[("Converter", "src/converter.ts#L4-L20", "converter")], &["src/index.ts"]);
+    let answered = serde_json::json!({
+        "claims": [
+            { "kind": "requirement", "id": "converter.convert", "statement": "Converts an update." }
+        ]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&survey, &answered]);
+
+    let evidence = TYPESCRIPT.accepted(&workspace(&project), &model).await;
+
+    check_evidence(&evidence);
+    model.assert_exhausted();
+    let types: Vec<(&str, Option<&str>, Option<&str>, &str)> = evidence
+        .claims
+        .iter()
+        .filter(|claim| claim.kind == ClaimKind::Type)
+        .map(|claim| {
+            (
+                claim.type_name().expect("named"),
+                claim.path.as_deref(),
+                claim.synopsis.as_deref(),
+                claim.signature().expect("spelled"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        types,
+        [
+            (
+                "Converter",
+                Some("src/converter.ts#L4-L20"),
+                Some("exported class"),
+                "class Converter {\n  convert(label: string, station: { lat: number; lon: number \
+                 }): VehicleEvent { .. }\n}"
+            ),
+            (
+                "VehicleEvent",
+                Some("src/converter.ts#L7-L15"),
+                Some("imported class, as assigned"),
+                "class VehicleEvent {\n  eventType: string;\n  receivedAt: Date;\n  eventData: \
+                 EventData;\n  locationData: LocationData;\n}"
+            ),
+            (
+                "LocationData",
+                Some("src/converter.ts#L11-L14"),
+                Some("imported class, as assigned"),
+                "class LocationData {\n  gpsAccuracy: number;\n  latitude: unknown;\n  speed: \
+                 number;\n  rural: string;\n}"
+            ),
+            (
+                "Update",
+                Some("src/update.ts#L1-L3"),
+                Some("exported class"),
+                "class Update {\n  label;\n}"
+            ),
+        ],
+        "the tree's declarations, then the package's classes as assigned"
+    );
+}
+
+// A surface registered by a verb serves a typed route: the verb uppercase,
+// the path under its mount, each parameter `{name}` however the framework
+// spelled it, anchored at the registration under the surface's id; the
+// bootstrap serves none, and a value is never surveyed, so it carries none.
+#[tokio::test]
+async fn ts_contracts() {
+    let project = scratch();
+    modules(&project, &APP);
+    let survey = app_inventory();
+    let answer = claim("orders.create");
+
+    let model = TYPESCRIPT
+        .contracts(
+            &project,
+            "export const pool = \"o-1\";\n",
+            &[
+                ("orders.find-order", "route", "GET /api/orders/{id}", "src/routes.ts#L9"),
+                ("orders.post", "route", "POST /api/orders", "src/routes.ts#L6-L8"),
+            ],
+            ScriptedModel::answering([&survey, &answer, &answer]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A handler subscribed to a message by name — through `subscribe`, a
+// listener whose event is no lifecycle's, or a method under a message
+// decorator — carries the message as its trigger, anchored at the
+// subscription under the surface's id; a listener on a stream's payload
+// event (`message`) names no message, so its surface carries none.
+#[tokio::test]
+async fn ts_message_contracts() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"events\",\"main\":\"src/main.ts\"}\n"),
+            (
+                "src/main.ts",
+                "import { Kafka } from \"kafkajs\";\nimport { Bus } from \"bus\";\nimport { \
+                 onCancel } from \"./cancel\";\nimport { onRaw } from \"./raw\";\nimport { \
+                 onPaid } from \"./paid\";\n\nconst consumer = new Kafka().consumer();\n\
+                 consumer.subscribe(\"orders.cancel-requested\", onCancel);\n\
+                 consumer.on(\"message\", onRaw);\nconst bus = new Bus();\nbus.on(\"invoice:paid\", \
+                 onPaid);\n",
+            ),
+            ("src/cancel.ts", "export function onCancel(raw: string) {\n  return raw;\n}\n"),
+            ("src/raw.ts", "export function onRaw(raw: string) {\n  return raw;\n}\n"),
+            ("src/paid.ts", "export function onPaid(id: string) {\n  return id;\n}\n"),
+            (
+                "src/events.controller.ts",
+                "import { Controller } from \"@nestjs/common\";\nimport { EventPattern, Payload } \
+                 from \"@nestjs/microservices\";\n\n@Controller()\nexport class EventsController \
+                 {\n  @EventPattern(\"invoices.settled\")\n  settled(@Payload() input: unknown) \
+                 {\n    return input;\n  }\n}\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("cancel consumer", "src/main.ts#L8", "cancel"),
+            ("raw listener", "src/main.ts#L9", "raw"),
+            ("paid listener", "src/main.ts#L11", "paid"),
+            ("settled event", "src/events.controller.ts#L6-L9", "invoices"),
+        ],
+        &[],
+    );
+    let answer = claim("orders.cancel");
+
+    let model = TYPESCRIPT
+        .contracts(
+            &project,
+            "export const pool = \"o-1\";\n",
+            &[
+                ("invoices", "message", "invoices.settled", "src/events.controller.ts#L6-L9"),
+                ("orders", "message", "orders.cancel-requested", "src/main.ts#L8"),
+                ("paid", "message", "invoice:paid", "src/main.ts#L11"),
+            ],
+            ScriptedModel::answering([&survey, &answer, &answer]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A method under a verb decorator serves its route under the class
+// decorator's prefix, anchored at the method; a decorator that is no verb
+// routes nothing, and a verb the grammar has no method for (`All`) is left
+// unrouted rather than guessed.
+#[tokio::test]
+async fn ts_route_decorators() {
+    let project = scratch();
+    modules(&project, &NEST);
+    let survey = inventory(
+        &[
+            ("GET /orders/:id", "src/orders.controller.ts#L8-L12", "orders"),
+            ("POST /orders", "src/orders.controller.ts#L14-L17", "orders"),
+        ],
+        &[],
+    );
+    let answer = claim("orders.create");
+
+    let model = TYPESCRIPT
+        .contracts(
+            &project,
+            "export const pool = \"o-1\";\n",
+            &[
+                ("orders.create", "route", "POST /orders", "src/orders.controller.ts#L14-L17"),
+                ("orders.find", "route", "GET /orders/{id}", "src/orders.controller.ts#L8-L12"),
+            ],
+            ScriptedModel::answering([&survey, &answer, &answer]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A class field initialised by a table — an object or array of literals,
+// names, and member paths — is spelled with it in the `type` claim, its
+// lines re-indented under the class; a scalar, a construction, a function,
+// an object holding a call, and an empty object stay spelled to their
+// initializer. An exported constant initialised by a table is a `type`
+// claim of its own, the declaration whole less its blank lines; an empty
+// one, a scalar, and one the module does not export are none.
+#[tokio::test]
+async fn ts_type_tables() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"zones\",\"main\":\"dist/index.js\"}\n"),
+            ("src/index.ts", "export { Zones } from \"./zones\";\n"),
+            (
+                "src/zones.ts",
+                "import { Client } from \"client\";\n\nexport class Zones {\n  static readonly \
+                 BY_REGION: { [key: string]: number } = {\n    EU: 3,\n    US: 1,\n    APAC: \
+                 Zones.DEFAULT, // the rest\n  };\n  static DEFAULT = 7;\n  static origins = \
+                 [51.5, -0.12];\n  static client = new Client(\"zones\");\n  static parse = (text: \
+                 string) => Number(text);\n  static hosts = { primary: process.env.HOST ?? \
+                 \"localhost\" };\n  static cache: Record<string, number> = {};\n\n  static \
+                 zone(region: string): number {\n    return Zones.BY_REGION[region] ?? \
+                 Zones.DEFAULT;\n  }\n}\n\nexport const CODES = {\n  \
+                 EU: \"eu-west\",\n\n  US: \"us-east\",\n};\nexport const EMPTY: { [key: string]: \
+                 number } = {};\nexport const LIMIT = 5;\nconst LOCAL = [\"eu\", \"us\"];\n",
+            ),
+        ],
+    );
+    let survey = inventory(&[("Zones", "src/zones.ts#L3-L19", "zones")], &["src/index.ts"]);
+    let answered = serde_json::json!({
+        "claims": [
+            { "kind": "requirement", "id": "zones.zone", "statement": "Answers a region's zone." }
+        ]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&survey, &answered]);
+
+    let evidence = TYPESCRIPT.accepted(&workspace(&project), &model).await;
+    model.assert_exhausted();
+
+    assert_eq!(
+        signature(&evidence, "Zones"),
+        "class Zones {\n  static readonly BY_REGION: { [key: string]: number } = {\n    \
+         EU: 3,\n    US: 1,\n    APAC: Zones.DEFAULT, // the rest\n  };\n  static DEFAULT;\n  \
+         static origins = [51.5, -0.12];\n  static client;\n  static parse;\n  static hosts;\n  \
+         static cache: Record<string, number>;\n  static zone(region: string): number { .. }\n}"
+    );
+    assert_eq!(declared(&evidence), ["CODES", "Zones"]);
+    assert_eq!(
+        signature(&evidence, "CODES"),
+        "const CODES = {\n  EU: \"eu-west\",\n  US: \"us-east\",\n}"
+    );
+    assert_eq!(
+        table_claim(&evidence, "CODES"),
+        (Some("src/zones.ts#L21-L25"), Some("exported table"))
+    );
+}
+
+// The anchor and synopsis of the `type` claim declaring `name`.
+fn table_claim<'e>(evidence: &'e Evidence, name: &str) -> (Option<&'e str>, Option<&'e str>) {
+    let claim = evidence
+        .claims
+        .iter()
+        .filter(|claim| claim.kind == ClaimKind::Type)
+        .find(|claim| claim.type_name() == Some(name))
+        .unwrap_or_else(|| panic!("`{name}` is declared"));
+    (claim.path.as_deref(), claim.synopsis.as_deref())
+}
+
+// The turn lists what the modules spell as values of their own — an
+// environment read with its default, or with whatever the code does to it,
+// a named constant at module level or inside a function, a pattern, a
+// definition handed literals, listed by its head at its range when it runs
+// over several lines, a class field — at its anchor, and the packages they
+// import with the names bound to them; a construction, a reference to a
+// value spelled elsewhere, and a function's working local are none.
+#[tokio::test]
+async fn ts_boundaries() {
+    let project = scratch();
+    modules(&project, &APP);
+    modules(
+        &project,
+        &[
+            (
+                "src/config.ts",
+                "import { define } from \"schema\";\n\nexport const PORT = Number(process.env.PORT ?? \
+                 3000);\nexport const MAX_LINES = 50;\nexport const SKU = \
+                 /^[A-Z]{2,4}-\\d{3,6}$/;\nexport const API_TOKENS = (process.env.API_TOKENS ?? \
+                 \"\").split(\",\").filter((token) => token.length > 0);\nexport const ORDER = \
+                 define({\n  id: \"string\",\n  lines: \"number\",\n});\n\nexport class Limits {\n  \
+                 static pageSize = Number(process.env.PAGE_SIZE ?? 20);\n}\n\nexport function \
+                 listen(app: { listen(port: number): void }) {\n  app.listen(Number(process.env.PORT \
+                 ?? 3000));\n}\n\nexport async function settle(sleep: (ms: number) => \
+                 Promise<void>) {\n  const FIVE_SEC_DELAY = 5 * 1000;\n  const attempts = 0;\n  \
+                 await sleep(FIVE_SEC_DELAY);\n  return attempts;\n}\n\nexport const \
+                 validation = {\n  transform: true,\n  status: Status.UNPROCESSABLE,\n  \
+                 factory: (errors: string[]) => errors.join(\",\"),\n};\n\nexport function \
+                 accept(kind: string) {\n  const allowedKinds = [\"image/jpeg\", \
+                 \"image/png\"];\n  const fallback = allowedKinds[0];\n  return \
+                 allowedKinds.includes(kind) ? kind : fallback;\n}\n",
+            ),
+            (
+                "src/index.ts",
+                "import express from \"express\";\nimport { ordersRouter } from \"./routes\";\n\
+                 import { PORT } from \"./config\";\n\nconst app = express();\nconst port = \
+                 PORT;\napp.use(\"/api\", ordersRouter());\napp.listen(port);\n",
+            ),
+        ],
+    );
+
+    let model = TYPESCRIPT.mined(&project, &app_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    for line in [
+        "- `src/config.ts#L3` — `PORT = Number(process.env.PORT ?? 3000)`",
+        "- `src/config.ts#L4` — `MAX_LINES = 50`",
+        "- `src/config.ts#L5` — `SKU = /^[A-Z]{2,4}-\\d{3,6}$/`",
+        "- `src/config.ts#L6` — `API_TOKENS = (process.env.API_TOKENS ?? \"\").split(\",\").filter((token) \
+         => token.length > 0)`",
+        "- `src/config.ts#L7-L10` — `ORDER = define({ id: \"string\", lines: \"number\", })`",
+        "- `src/config.ts#L13` — `Limits.pageSize = Number(process.env.PAGE_SIZE ?? 20)`",
+        "- `src/config.ts#L17` — `process.env.PORT` in `app.listen(Number(process.env.PORT ?? 3000));`",
+        "- `src/config.ts#L21` — `FIVE_SEC_DELAY = 5 * 1000`",
+        "- `src/config.ts#L27-L31` — `validation = { transform: true, status: Status.UNPROCESSABLE, \
+         factory: (errors: string[]) => errors.join(\",\"), }`",
+        "- `src/config.ts#L34` — `allowedKinds = [\"image/jpeg\", \"image/png\"]`",
+        "- `express` — `express` (default), `Router` — in `src/index.ts`, `src/routes.ts`",
+    ] {
+        assert!(turns[0].contains(line), "{line} is in the brief: {}", turns[0]);
+    }
+    for absent in
+        ["`app = express()`", "`port = PORT`", "`attempts = 0`", "`fallback = allowedKinds[0]`"]
+    {
+        assert!(!turns[0].contains(absent), "{absent} is no boundary: {}", turns[0]);
+    }
+    assert!(
+        !turns[0].contains("`process.env.API_TOKENS` in"),
+        "a read a listed binding holds is not listed twice: {}",
+        turns[0]
+    );
+}
+
+// The turn lists the calls the modules make through a package, grouped by
+// callee at their sites — a store's query wherever the repository makes it
+// — and none of what is structure: the registration of a route, the mount,
+// the listen, the construction bound at module level.
+#[tokio::test]
+async fn ts_calls() {
+    let project = scratch();
+    modules(&project, &APP);
+    modules(
+        &project,
+        &[
+            (
+                "src/db.ts",
+                "import { Pool } from \"pg\";\n\nexport const pool = new Pool({ connectionString: \
+                 process.env.DATABASE_URL });\n\nexport function replica() {\n  return new Pool({ \
+                 connectionString: process.env.REPLICA_URL, max: 2 });\n}\n",
+            ),
+            (
+                "src/orders.ts",
+                "import { pool } from \"./db\";\n\nexport async function createOrder(input: unknown) \
+                 {\n  const { rows } = await pool.query(\"INSERT INTO orders (input) VALUES ($1) \
+                 RETURNING id\", [input]);\n  return rows[0];\n}\n\nexport async function findOrder(req: \
+                 { params: { id: string } }, res: { json(body: unknown): void }) {\n  const { rows } = \
+                 await pool.query(\"SELECT * FROM orders WHERE id = $1\", [req.params.id]);\n  \
+                 res.json(rows[0]);\n}\n",
+            ),
+        ],
+    );
+
+    let model = TYPESCRIPT.mined(&project, &app_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    assert!(
+        turns[0].contains("- `pg:Pool.query` in `src/orders.ts` at L4, L9"),
+        "the store's calls are one callee at its sites: {}",
+        turns[0]
+    );
+    assert!(
+        !turns[0].contains("`express:") && !turns[0].contains("`pg:Pool` in"),
+        "registrations, mounts, and the constructions are no calls: {}",
+        turns[0]
+    );
+}
+
+// A class of the tree's that extends a package's class: a call through a
+// member it inherits — an HTTP client on a shared config base — is a call
+// through that package, listed under the base's name and an anchor a
+// requirement may take; a call to a member the class declares itself is the
+// tree's own. The finding at a line that only builds a URL names the seam's
+// anchors in the file: the function heads, the inherited calls, the return.
+#[tokio::test]
+async fn ts_inherited() {
+    let project = scratch();
+    modules(&project, &APP);
+    modules(
+        &project,
+        &[
+            (
+                "src/config.ts",
+                "import { ConfigCommon } from \"acme-common\";\n\nexport class Config extends \
+                 ConfigCommon {\n  public static ordersUrl = process.env.ORDERS_URL || \
+                 \"http://orders\";\n\n  public static prefixed(value: string): string {\n    return \
+                 `orders-${value}`;\n  }\n}\n",
+            ),
+            (
+                "src/orders.ts",
+                "import { Config } from \"./config\";\n\nexport async function createOrder(input: \
+                 unknown) {\n  const url = `${Config.ordersUrl}/orders`;\n  const response = await \
+                 Config.axios.post(url, input);\n  Config.logger.info(Config.prefixed(\"created\"));\n  \
+                 return response.data;\n}\n\nexport function findOrder(req: { params: { id: string } }, \
+                 res: { json(body: unknown): void }) {\n  res.json({ id: req.params.id });\n}\n",
+            ),
+        ],
+    );
+    let posted = serde_json::json!({
+        "kind": "requirement", "id": "orders.create",
+        "statement": "An order is posted to the orders service.", "path": "src/orders.ts#L5"
+    });
+    let strayed = serde_json::json!({ "claims": [{
+        "kind": "requirement", "id": "orders.create",
+        "statement": "An order is posted to the orders service.", "path": "src/orders.ts#L4"
+    }] })
+    .to_string();
+    let corrected = serde_json::json!({ "claims": [&posted] }).to_string();
+    let survey = app_inventory();
+    let inline = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &strayed, &corrected, &inline]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "the survey, two rounds for the one seam, one for the inline value");
+    let turn = &seen[1].messages[0];
+    assert!(
+        turn.contains("- `acme-common:ConfigCommon.axios.post` in `src/orders.ts` at L5")
+            && turn.contains("- `acme-common:ConfigCommon.logger.info` in `src/orders.ts` at L6"),
+        "a member the class inherits is the package's: {turn}"
+    );
+    assert!(
+        !turn.contains("ConfigCommon.prefixed") && !turn.contains("ConfigCommon.ordersUrl"),
+        "a member the class declares is the tree's own: {turn}"
+    );
+    let exchanges = checked(&model);
+    let correction =
+        exchanges[0].outcome.as_ref().expect_err("a requirement at the URL's binding is refused");
+    assert!(
+        correction.contains("claim 0: path `src/orders.ts#L4`")
+            && correction.contains("in `src/orders.ts` it names L3, L5, L6, L7, L10;"),
+        "the finding names the heads, the inherited calls, and the return as anchors: \
+         {correction}"
+    );
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the requirement at the post is accepted");
+}
+
+// A `tsconfig` `paths` alias resolves like a relative import: the route is
+// mounted through it, and its seam reaches the service it names through it.
+// The config `extends` a base with no `compilerOptions`, which leaves the
+// child's own in place.
+#[tokio::test]
+async fn ts_paths() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"shop\",\"main\":\"src/server.ts\"}\n"),
+            ("tsconfig.base.json", "{ \"include\": [\"src\"] }\n"),
+            (
+                "tsconfig.json",
+                "{\n  \"extends\": \"./tsconfig.base.json\",\n  // aliases\n  \"compilerOptions\": \
+                 {\n    \"baseUrl\": \".\",\n    \"paths\": { \"@app/*\": [\"src/*\"], },\n  },\n}\n",
+            ),
+            (
+                "src/server.ts",
+                "import express from \"express\";\nimport { ordersRouter } from \
+                 \"@app/routes/orders\";\n\nconst app = express();\napp.use(\"/api\", \
+                 ordersRouter());\napp.listen(3000);\n",
+            ),
+            (
+                "src/routes/orders.ts",
+                "import { Router } from \"express\";\nimport { findOrder } from \
+                 \"@app/services/orders\";\n\nexport function ordersRouter() {\n  const router = \
+                 Router();\n  router.get(\"/orders/:id\", (req, res) => {\n    \
+                 res.json(findOrder(req.params.id));\n  });\n  return router;\n}\n",
+            ),
+        ],
+    );
+    bulk(
+        &project,
+        "src/services/orders.ts",
+        "export function findOrder(id: string) {\n  return { id };\n}\n",
+    );
+    let survey = inventory(&[("GET /api/orders/:id", "src/routes/orders.ts#L6-L8", "orders")], &[]);
+    let neutral = decision();
+    let answer = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 2);
+    let orders = turn_for(&turns, "GET /api/orders/:id");
+    assert_eq!(surfaces(orders), [("GET /api/orders/:id", "src/routes/orders.ts", "orders")]);
+    inlined(orders, &["src/routes/orders.ts"], &["src/server.ts"]);
+    assert!(orders.contains("- `src/services/orders.ts`"), "reached by alias: {orders}");
+    assert!(!turn_for(&turns, "start").contains("services/orders.ts"), "{turns:?}");
+}
+
+// Tests, declarations, dependencies, build output, and dot entries are not
+// modules: what they register is no surface, and — a test stating nothing
+// included — they are neither inlined nor listed.
+#[tokio::test]
+async fn ts_non_production() {
+    const REFUSED: [&str; 9] = [
+        "src/orders.test.ts",
+        "src/orders.spec.ts",
+        "src/types.d.ts",
+        "node_modules/left-pad/index.js",
+        "dist/bundle.js",
+        "test/cucumber/steps/orders.ts",
+        "tests/orders.e2e.ts",
+        ".git/HEAD",
+        "README.md",
+    ];
+    let project = scratch();
+    modules(&project, &APP);
+    for file in REFUSED {
+        project.write(
+            file,
+            "import express from \"express\";\nconst app = express();\napp.get(\"/refused\", (req, \
+             res) => res.end());\n",
+        );
+    }
+
+    let model = TYPESCRIPT.mined(&project, &app_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    assert_eq!(surfaces(&turns[0]).len(), 3, "the app's three surfaces alone: {}", turns[0]);
+    assert!(!turns[0].contains("/refused"), "nothing refused registers: {}", turns[0]);
+    inlined(&turns[0], &["src/index.ts"], &REFUSED);
+}
+
+// An Express service whose one handler decides: a guard, a switch, a throw,
+// a catch, a timer, and a conditional it returns, over a named constant and
+// a store.
+const DECIDING: [(&str, &str); 3] = [
+    (
+        "src/index.ts",
+        "import express from \"express\";\nimport { createOrder } from \"./orders\";\n\nconst app \
+         = express();\napp.post(\"/orders\", createOrder);\napp.listen(3000);\n",
+    ),
+    (
+        "src/orders.ts",
+        "import { pool } from \"./db\";\n\nconst RETRY_MS = 500;\n\nexport async function \
+         createOrder(req: { body: { sku?: string; qty: number } }, res: { status(code: number): { \
+         json(body: unknown): void } }) {\n  if (!req.body.sku) {\n    res.status(400).json({ \
+         error: \"sku-required\" });\n    return;\n  }\n  switch (req.body.qty) {\n    case 0:\n      \
+         throw new Error(\"empty\");\n    default:\n      break;\n  }\n  try {\n    \
+         res.status(201).json({ id: pool, sku: req.body.sku });\n  } catch (error) {\n    \
+         setTimeout(() => createOrder(req, res), RETRY_MS);\n  }\n  return req.body.qty > 1 ? \
+         \"bulk\" : \"single\";\n}\n",
+    ),
+    ("src/db.ts", "export const pool = \"o-1\";\n"),
+];
+
+// The survey answer over `DECIDING`: the one route, at its registration.
+fn deciding_inventory() -> String {
+    inventory(&[("POST /orders", "src/index.ts#L5", "orders")], &[])
+}
+
+// The points where the code decides — a guard, a switch, a throw, a catch,
+// a timer, a conditional — are listed at their lines with their text and
+// the function they run in, so a requirement anchors where a behaviour
+// starts.
+#[tokio::test]
+async fn ts_decisions() {
+    let project = scratch();
+    modules(&project, &DECIDING);
+
+    let model = TYPESCRIPT.mined(&project, &deciding_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    let sections: Vec<&str> = turns[0].split("\n\n").collect();
+    let at = sections
+        .iter()
+        .position(|section| section.starts_with("Decision points"))
+        .unwrap_or_else(|| panic!("the section is rendered: {}", turns[0]));
+    let listed: Vec<&str> = sections[at + 1].lines().collect();
+    assert_eq!(
+        listed,
+        [
+            "- `src/orders.ts#L6-L9` — `if (!req.body.sku)` in `createOrder`",
+            "- `src/orders.ts#L10-L15` — `switch (req.body.qty)` in `createOrder`",
+            "- `src/orders.ts#L12` — `throw new Error(\"empty\");` in `createOrder`",
+            "- `src/orders.ts#L18-L20` — `catch (error)` in `createOrder`",
+            "- `src/orders.ts#L19` — `setTimeout(() => createOrder(req, res), RETRY_MS)` in \
+             `createOrder`",
+            "- `src/orders.ts#L21` — `req.body.qty > 1 ? …` in `createOrder`",
+        ],
+        "each decision at its lines, and the bootstrap decides nothing"
+    );
+}
+
+// The seam's anchors hold every `requirement` to where the code's behaviour
+// starts or its result is decided — a decision, a `return`, a function's
+// head, a call through a package, a boundary, a surface's lines: one
+// anchored at a line that only imports is the SDK's finding, a `criterion`
+// there is not, the corrected answer is accepted, and the inline value is
+// held to no anchor.
+#[tokio::test]
+async fn ts_anchors() {
+    let project = scratch();
+    modules(&project, &DECIDING);
+    let guarded = serde_json::json!({
+        "kind": "requirement", "id": "orders.sku-required",
+        "statement": "An order without a sku is refused with 400.", "path": "src/orders.ts#L6-L9"
+    });
+    let returned = serde_json::json!({
+        "kind": "requirement", "id": "orders.size",
+        "statement": "An order of more than one unit is bulk.", "path": "src/orders.ts#L21"
+    });
+    let listening = serde_json::json!({
+        "kind": "requirement", "id": "start.listen",
+        "statement": "The app listens on port 3000.", "path": "src/index.ts#L6"
+    });
+    let wired = serde_json::json!({
+        "kind": "requirement", "id": "orders.pool",
+        "statement": "Orders use the pool.", "path": "src/orders.ts#L1"
+    });
+    let retry = serde_json::json!({
+        "kind": "criterion", "id": "orders.retry-ms",
+        "criterion": "RETRY_MS is 500 ms.", "path": "src/orders.ts#L1"
+    });
+    let headed = serde_json::json!({
+        "kind": "requirement", "id": "orders.create-order",
+        "statement": "Creating an order validates the body, then responds 201 with the id.",
+        "path": "src/orders.ts#L5"
+    });
+    let strayed = serde_json::json!({
+        "claims": [&guarded, &wired, &listening, &retry, &returned, &headed]
+    })
+    .to_string();
+    let corrected =
+        serde_json::json!({ "claims": [&guarded, &listening, &retry, &returned, &headed] })
+            .to_string();
+    let survey = deciding_inventory();
+    let inline = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &strayed, &corrected, &inline]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "the survey, two rounds for the one seam, one for the inline value");
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("the wired anchor is refused");
+    assert!(
+        correction.contains("claim 1: path `src/orders.ts#L1`"),
+        "the finding names the claim at the import: {correction}"
+    );
+    for held in ["claim 0:", "claim 2:", "claim 3:", "claim 4:", "claim 5:"] {
+        assert!(!correction.contains(held), "{held} is at an anchor or not held: {correction}");
+    }
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected answer is accepted");
+    assert_eq!(exchanges[2].outcome, Ok(String::new()), "the inline value is held to no anchor");
+}
+
+// An Express service whose handler steps into the tree through instances:
+// a repository constructed into a local, awaited, called for its effect
+// alone, and called for a result it binds, and a mailer handed to a helper
+// whose parameter is typed by the tree's class.
+const STEPPING: [(&str, &str); 4] = [
+    (
+        "src/index.ts",
+        "import express from \"express\";\nimport { createOrder } from \"./orders\";\n\nconst app \
+         = express();\napp.post(\"/orders\", createOrder);\napp.listen(3000);\n",
+    ),
+    (
+        "src/orders.ts",
+        "import { OrdersRepository } from \"./repository\";\nimport { Mailer } from \
+         \"./mailer\";\n\nexport async function createOrder(req: { body: { sku: string } }, res: { \
+         json(body: unknown): void }) {\n  const repo = new OrdersRepository();\n  const id = \
+         await repo.insert(req.body.sku);\n  repo.flush();\n  const total = repo.total(id);\n  \
+         await notify(new Mailer(), id);\n  res.json({ id, total });\n}\n\nasync function \
+         notify(mailer: Mailer, id: string) {\n  await mailer.send(id);\n}\n",
+    ),
+    (
+        "src/repository.ts",
+        "export class OrdersRepository {\n  async insert(sku: string): Promise<string> {\n    \
+         return sku;\n  }\n  flush(): void {}\n  total(id: string): number {\n    return \
+         id.length;\n  }\n}\n",
+    ),
+    ("src/mailer.ts", "export class Mailer {\n  async send(id: string): Promise<void> {}\n}\n"),
+];
+
+// A step a function takes into the tree is a `requirement`'s anchor however
+// the code reaches the instance it steps on: a call awaited, made for its
+// effect alone, or made for a result it binds on a local a tree class
+// constructs, or on a parameter typed by one, as on `this` or a module
+// import; the construction the local holds only wires, and is refused.
+#[tokio::test]
+async fn ts_steps() {
+    let project = scratch();
+    modules(&project, &STEPPING);
+    let inserted = serde_json::json!({
+        "kind": "requirement", "id": "orders.insert",
+        "statement": "An order is inserted by its sku.", "path": "src/orders.ts#L6"
+    });
+    let flushed = serde_json::json!({
+        "kind": "requirement", "id": "orders.flush",
+        "statement": "The repository is flushed after the insert.", "path": "src/orders.ts#L7"
+    });
+    let totalled = serde_json::json!({
+        "kind": "requirement", "id": "orders.total",
+        "statement": "The order's total is read from the repository.", "path": "src/orders.ts#L8"
+    });
+    let sent = serde_json::json!({
+        "kind": "requirement", "id": "orders.notify",
+        "statement": "The order's id is mailed.", "path": "src/orders.ts#L14"
+    });
+    let constructed = serde_json::json!({
+        "kind": "requirement", "id": "orders.repository",
+        "statement": "Orders use a repository.", "path": "src/orders.ts#L5"
+    });
+    let strayed =
+        serde_json::json!({ "claims": [&inserted, &constructed, &flushed, &totalled, &sent] })
+            .to_string();
+    let corrected =
+        serde_json::json!({ "claims": [&inserted, &flushed, &totalled, &sent] }).to_string();
+    let survey = inventory(&[("POST /orders", "src/index.ts#L5", "orders")], &[]);
+    let inline = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &strayed, &corrected, &inline]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "the survey, two rounds for the one seam, one for the inline value");
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("the construction is refused");
+    assert!(
+        correction.contains("claim 1: path `src/orders.ts#L5`"),
+        "the finding names the claim at the construction: {correction}"
+    );
+    for held in ["claim 0:", "claim 2:", "claim 3:", "claim 4:"] {
+        assert!(!correction.contains(held), "{held} is at a step into the tree: {correction}");
+    }
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected answer is accepted");
+    assert_eq!(exchanges[2].outcome, Ok(String::new()), "the inline value is held to no anchor");
+}
+
+// The tree's own tests are read for what they state: each running case
+// under its suites, each scenario under its feature, listed at its line in
+// the seam whose modules the test imports — a feature through the step
+// modules beside it, a test importing no module of the tree in every seam
+// — and the test file itself follows the seam's modules, inlined or listed as
+// they are; a skipped case states nothing.
+#[tokio::test]
+async fn ts_stated_tests() {
+    let project = scratch();
+    modules(&project, &APP);
+    bulk(&project, "src/db.ts", "export const pool = \"o-1\";\n");
+    modules(
+        &project,
+        &[
+            (
+                "test/orders.test.ts",
+                "import { createOrder } from \"../src/orders\";\n\ndescribe(\"orders\", () => {\n  \
+                 it(\"creates an order from the body\", async () => {\n    expect(await \
+                 createOrder({ sku: \"a\" })).toBeDefined();\n  });\n  it.skip(\"rejects an empty \
+                 body\", () => {});\n});\n",
+            ),
+            (
+                "test/health.test.ts",
+                "describe(\"health\", () => {\n  it(\"answers ok\", () => {});\n});\n",
+            ),
+            (
+                "test/cucumber/features/orders.feature",
+                "Feature: Orders\n  Scenario: An order is created\n    Given a body\n",
+            ),
+            (
+                "test/cucumber/steps/orders.steps.ts",
+                "import { pool } from \"../../../src/db\";\n\nexport function given() {\n  return \
+                 pool;\n}\n",
+            ),
+        ],
+    );
+    let survey = app_inventory();
+    let neutral = decision();
+    let answer = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 2);
+    let orders = turn_for(&turns, "POST /api/orders");
+    assert!(
+        orders.contains("- `test/orders.test.ts#L4` — orders › creates an order from the body"),
+        "{orders}"
+    );
+    assert!(!orders.contains("rejects an empty body"), "a skipped case states nothing: {orders}");
+    assert!(
+        orders.contains(
+            "- `test/cucumber/features/orders.feature#L2` — Orders › An order is created"
+        ),
+        "the feature follows the step module's imports: {orders}"
+    );
+    assert!(orders.contains("- `test/health.test.ts#L2` — health › answers ok"), "{orders}");
+    assert!(
+        orders.contains("- `test/orders.test.ts`"),
+        "listed after the store past the budget: {orders}"
+    );
+    assert!(!orders.contains("orders.steps.ts"), "a step module states nothing: {orders}");
+    let start = turn_for(&turns, "start");
+    assert!(start.contains("- `test/health.test.ts#L2` — health › answers ok"), "{start}");
+    assert!(
+        !start.contains("test/orders.test.ts"),
+        "the orders test imports no module of `start`: {start}"
+    );
+    assert!(!start.contains("orders.feature"), "{start}");
+    inlined(start, &["src/index.ts", "src/routes.ts", "test/health.test.ts"], &[]);
+}
+
+// The service imports a module the tree does not hold and loads another by
+// a name spelling no directory, so its seam cannot know what it reaches:
+// the rest of the importing module's directory follows the closure — the
+// entry, listed after the store past the budget — and the brief says what
+// could not be followed and why the list runs on. The bootstrap's seam,
+// whose modules import nothing unresolved, is not widened. Within the
+// budget every module is inlined already, so the brief says only what could
+// not be followed.
+#[tokio::test]
+async fn ts_unresolved() {
+    const ORDERS: &str = "import { pool } from \"./db\";\nimport { seed } from \
+                          \"./generated\";\n\nexport async function createOrder(input: unknown) \
+                          {\n  return { id: pool, input, seed };\n}\n\nexport function \
+                          loadPlugin(name: string) {\n  return import(name);\n}\n\nexport function \
+                          findOrder(req: { params: { id: string } }, res: { json(body: unknown): \
+                          void }) {\n  res.json({ id: req.params.id, pool });\n}\n";
+    const UNFOLLOWED: &str = "The caller could not follow every import: `./generated` from \
+                              `src/orders.ts` names no module of the tree; `src/orders.ts` loads a \
+                              module by a computed name at L9. What these name is in none of the \
+                              lists above.";
+    let project = scratch();
+    modules(&project, &APP);
+    project.write("src/orders.ts", ORDERS);
+    bulk(&project, "src/db.ts", "export const pool = \"o-1\";\n");
+    let survey = app_inventory();
+    let neutral = decision();
+    let answer = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 2);
+    let orders = turn_for(&turns, "POST /api/orders");
+    inlined(orders, &["src/routes.ts", "src/orders.ts"], &[]);
+    let db = orders.find("- `src/db.ts`\n").expect("the store past the budget is listed");
+    let index = orders.find("- `src/index.ts`\n").expect("the entry follows the closure");
+    assert!(db < index, "the rest of the directory is listed after the closure: {orders}");
+    assert!(
+        orders.contains(&format!(
+            "{UNFOLLOWED} The modules after the closure are the rest of `src`, placed so what \
+             these name is still within reach; read them for that alone."
+        )),
+        "the brief says what could not be followed and why the list runs on: {orders}"
+    );
+    let start = turn_for(&turns, "start");
+    inlined(start, &["src/index.ts", "src/routes.ts"], &["src/orders.ts", "src/db.ts"]);
+    assert!(!start.contains("could not follow"), "nothing of `start` is unresolved: {start}");
+
+    // within the budget
+    let project = scratch();
+    modules(&project, &APP);
+    project.write("src/orders.ts", ORDERS);
+
+    let model = TYPESCRIPT.mined(&project, &app_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    inlined(&turns[0], &["src/index.ts", "src/routes.ts", "src/orders.ts", "src/db.ts"], &[]);
+    assert!(turns[0].contains(UNFOLLOWED), "{}", turns[0]);
+    assert!(!turns[0].contains("rest of `src`"), "nothing was widened: {}", turns[0]);
+}
+
+// A load by a computed name whose literal lead spells a directory of the
+// tree widens the seam to that directory alone: its modules follow the
+// closure, in path order, and the brief names the directory the load
+// spells; a module beside the loader is not inlined for it.
+#[tokio::test]
+async fn ts_dynamic() {
+    const ORDERS: &str = "import { pool } from \"./db\";\n\nexport async function \
+                          createOrder(input: unknown) {\n  return { id: pool, input };\n}\n\nexport \
+                          function loadPlugin(name: string) {\n  return import(`./plugins/${name}`);\n}\n\nexport \
+                          function findOrder(req: { params: { id: string } }, res: { json(body: \
+                          unknown): void }) {\n  res.json({ id: req.params.id, pool });\n}\n";
+    let project = scratch();
+    modules(&project, &APP);
+    project.write("src/orders.ts", ORDERS);
+    bulk(&project, "src/db.ts", "export const pool = \"o-1\";\n");
+    project.write("src/plugins/rural.ts", "export const surcharge = 650;\n");
+    project.write("src/plugins/urban.ts", "export const surcharge = 0;\n");
+    let survey = app_inventory();
+    let neutral = decision();
+    let answer = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 2);
+    let orders = turn_for(&turns, "POST /api/orders");
+    inlined(orders, &["src/routes.ts", "src/orders.ts"], &[]);
+    let db = orders.find("- `src/db.ts`\n").expect("the store past the budget is listed");
+    let rural = orders.find("- `src/plugins/rural.ts`\n").expect("the plugins follow the closure");
+    let urban = orders.find("- `src/plugins/urban.ts`\n").expect("in path order");
+    assert!(db < rural && rural < urban, "the directory the load spells is inlined last: {orders}");
+    assert!(
+        !orders.contains("- `src/index.ts`\n"),
+        "a module beside the loader is not inlined for a load spelling another directory: {orders}"
+    );
+    assert!(
+        orders.contains(
+            "The caller could not follow every import: `src/orders.ts` loads a module of \
+             `src/plugins` by a computed name at L8. What these name is in none of the lists \
+             above. The modules after the closure are the rest of `src/plugins`, placed so what \
+             these name is still within reach; read them for that alone."
+        ),
+        "the brief names the directory the load spells: {orders}"
+    );
+}
+
+// A production module importing a test helper the keep set aside is
+// followed to a module the survey skips, not to nothing: the seam is not
+// widened for it, the brief says nothing could not be followed, and the
+// helper is inlined among neither the modules nor the stated tests.
+#[tokio::test]
+async fn ts_skipped_import() {
+    let project = scratch();
+    modules(&project, &APP);
+    project.write(
+        "src/orders.ts",
+        "import { pool } from \"./db\";\nimport { fixture } from \"../test/helpers\";\n\nexport \
+         async function createOrder(input: unknown) {\n  return { id: pool, input, fixture \
+         };\n}\n\nexport function findOrder(req: { params: { id: string } }, res: { json(body: \
+         unknown): void }) {\n  res.json({ id: req.params.id, pool });\n}\n",
+    );
+    project.write("test/helpers.ts", "export const fixture = { sku: \"a\" };\n");
+    bulk(&project, "src/db.ts", "export const pool = \"o-1\";\n");
+    let survey = app_inventory();
+    let neutral = decision();
+    let answer = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 2);
+    let orders = turn_for(&turns, "POST /api/orders");
+    inlined(orders, &["src/routes.ts", "src/orders.ts"], &["src/index.ts"]);
+    assert!(orders.contains("- `src/db.ts`\n"), "the store past the budget is listed: {orders}");
+    assert!(
+        !orders.contains("could not follow"),
+        "the helper is skipped, not unresolved: {orders}"
+    );
+    assert!(!orders.contains("test/helpers.ts"), "a skipped helper is inlined nowhere: {orders}");
+}
+
+// A `.json` a module imports by path is a data file of the seam: named in the
+// brief with the module reading it, inlined directly after the first module
+// importing it when small, and a file a `criterion` may cite a value in —
+// while a `requirement` there is at no anchor and comes back.
+#[tokio::test]
+async fn ts_data() {
+    let project = scratch();
+    modules(&project, &APP);
+    project.write(
+        "src/orders.ts",
+        "import { pool } from \"./db\";\nimport zones from \"./zones.json\";\n\nexport async \
+         function createOrder(input: unknown) {\n  return { id: pool, input, zone: \
+         zones.rural };\n}\n\nexport function findOrder(req: { params: { id: string } }, res: { \
+         json(body: unknown): void }) {\n  res.json({ id: req.params.id, pool });\n}\n",
+    );
+    project.write("src/zones.json", "{\n  \"rural\": 650,\n  \"urban\": 0\n}\n");
+    let cited = serde_json::json!({
+        "kind": "criterion", "id": "orders.rural-surcharge",
+        "criterion": "The rural surcharge is 650 cents.", "path": "src/zones.json#L2"
+    });
+    let anchored = serde_json::json!({
+        "kind": "requirement", "id": "orders.rural",
+        "statement": "A rural order carries the surcharge.", "path": "src/zones.json#L2"
+    });
+    let strayed = serde_json::json!({ "claims": [&cited, &anchored] }).to_string();
+    let corrected = serde_json::json!({ "claims": [&cited] }).to_string();
+    let survey = app_inventory();
+    let inline = answer();
+
+    let model = TYPESCRIPT
+        .run(&project, ScriptedModel::answering([&survey, &strayed, &corrected, &inline]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "the survey, two rounds for the one seam, one for the inline value");
+    let turn = &seen[1].messages[0];
+    assert!(
+        turn.contains(
+            "Data files these modules name by path, each with the modules reading it, placed \
+             after the first module naming it — a large one after every module:\n\n- \
+             `src/zones.json` \
+             — named by `src/orders.ts`"
+        ),
+        "the data file is named with its reader: {turn}"
+    );
+    inlined(
+        turn,
+        &["src/index.ts", "src/routes.ts", "src/orders.ts", "src/db.ts", "src/zones.json"],
+        &[],
+    );
+    let reader = turn.find("### `src/orders.ts`").expect("the reading module is inlined");
+    let data_start = turn.find("### `src/zones.json`").expect("the data file is inlined");
+    let next = turn.find("### `src/db.ts`").expect("the module after the reader is inlined");
+    assert!(
+        reader < data_start && data_start < next,
+        "a small data file is inlined directly after the module naming it: {turn}"
+    );
+    assert!(turn.contains("2|  \"rural\": 650,"), "numbered: {turn}");
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("a requirement in data is refused");
+    assert!(
+        correction.contains("claim 1: path `src/zones.json#L2`")
+            && !correction.contains("claim 0:"),
+        "the criterion is held to no anchor, the requirement to the modules': {correction}"
+    );
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the criterion in data is accepted");
+}
+
+// *.config.* files are production modules: inlined beside the app's own.
+#[tokio::test]
+async fn ts_config_module() {
+    let project = scratch();
+    modules(&project, &APP);
+    project.write(
+        "vite.config.ts",
+        "import { defineConfig } from \"vite\";\n\nexport default defineConfig({ plugins: [] });\n",
+    );
+
+    let model = TYPESCRIPT.mined(&project, &app_inventory(), 1).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    inlined(&turns[0], &["vite.config.ts", "src/index.ts"], &[]);
+}
+
+// A tree of one production module cuts no finer than itself: one extract
+// over the module, listed when it is past the budget, the export the survey
+// names its surface.
+#[tokio::test]
+async fn ts_one_module() {
+    const REFUSED: [&str; 7] = [
+        "src/orders.test.ts",
+        "src/types.d.ts",
+        "dist/bundle.js",
+        "node_modules/left-pad/index.js",
+        "tests/orders.e2e.ts",
+        ".git/HEAD",
+        "README.md",
+    ];
+    let project = scratch();
+    tree(&project, &REFUSED);
+    bulk(
+        &project,
+        "src/orders.ts",
+        "export class OrderService {\n  create(input: unknown) {\n    return { input };\n  }\n}\n",
+    );
+    let survey = inventory(&[("OrderService", "src/orders.ts#L1-L5", "order-service")], &[]);
+    let answer = claim("order-service.create");
+
+    let model =
+        TYPESCRIPT.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    assert_eq!(surfaces(&turns[0]), [("OrderService", "src/orders.ts", "order-service")]);
+    assert!(
+        turns[0].contains("ids `order-service`, `order-service.create`;"),
+        "the class carries its method: {}",
+        turns[0]
+    );
+    assert!(turns[0].contains("- `src/orders.ts`"), "the one module is listed: {}", turns[0]);
+    for file in REFUSED {
+        assert!(!turns[0].contains(file), "`{file}` is no module: {}", turns[0]);
+    }
+}
+
+// A tree with no production module is refused before the model is reached.
+#[tokio::test]
+async fn ts_no_module() {
+    let project = scratch();
+    tree(
+        &project,
+        &[
+            "src/orders.test.ts",
+            "src/types.d.ts",
+            "dist/bundle.js",
+            "node_modules/left-pad/index.js",
+            "README.md",
+        ],
+    );
+
+    let model = TYPESCRIPT.refused(&project, None, ScriptedModel::default()).await;
+    assert!(model.seen().is_empty(), "no turn is spent on a tree with no module");
+}
+
+// A tree the survey names no surface in — no bootstrap, no registration, no
+// decorator, and no entry export — is cut mechanically, never refused:
+// within the budget, one extract over every module, told no surface was
+// found and held to the one stem the manifest's package name gives.
+#[tokio::test]
+async fn ts_no_surface() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"@acme/shared-helpers\"}\n"),
+            ("src/lib/db.ts", "export const pool = 1;\n"),
+            ("src/lib/config.ts", "export const retries = 3;\nexport type Mode = \"fast\";\n"),
+        ],
+    );
+    let survey = inventory(&[], &["src/lib/config.ts", "src/lib/db.ts"]);
+    let claimed = claim("shared-helpers.pool");
+
+    let model =
+        TYPESCRIPT.run(&project, ScriptedModel::answering([&survey, &claimed, &claimed])).await;
+
+    let turns = TYPESCRIPT.surveyed(&model, 1);
+    assert!(surfaces(&turns[0]).is_empty(), "no surface is named: {}", turns[0]);
+    assert!(turns[0].contains("No surface was found"), "{}", turns[0]);
+    assert!(turns[0].contains("the one stem `shared-helpers`"), "{}", turns[0]);
+    inlined(&turns[0], &["src/lib/config.ts", "src/lib/db.ts"], &[]);
+
+    // past the budget
+    {
+        let project = scratch();
+        modules(
+            &project,
+            &[
+                ("src/index.ts", "export const version = \"1\";\n"),
+                ("src/lib/config.ts", "export const retries = 3;\n"),
+                ("src/util/format.ts", "export const SEPARATOR = \", \";\n"),
+            ],
+        );
+        bulk(&project, "src/lib/db.ts", "export const pool = 1;\n");
+        let survey = inventory(&[], &["src/index.ts", "src/lib/config.ts", "src/lib/db.ts"]);
+        let neutral = decision();
+        let extract = answer();
+
+        let model = TYPESCRIPT
+            .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &extract]))
+            .await;
+
+        let turns = TYPESCRIPT.surveyed(&model, 2);
+        let seam = |stem: &str| {
+            let naming: Vec<&String> =
+                turns.iter().filter(|turn| turn.contains(&format!("the stem `{stem}`"))).collect();
+            assert_eq!(naming.len(), 1, "`{stem}` is one seam's alone, got {naming:?}");
+            naming[0]
+        };
+        let lib = seam("lib");
+        assert!(lib.contains("`src/lib/`, with the root's own modules"), "{lib}");
+        inlined(lib, &["src/index.ts", "src/lib/config.ts"], &["src/util/format.ts"]);
+        assert!(lib.contains("- `src/lib/db.ts`"), "the store past the budget is listed: {lib}");
+        let util = seam("util");
+        inlined(
+            util,
+            &["src/util/format.ts"],
+            &["src/index.ts", "src/lib/config.ts", "src/lib/db.ts"],
+        );
+    }
 }
