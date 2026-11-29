@@ -234,7 +234,6 @@ const INTENT: Shipped =
     Shipped::new("intent", test_programs::ADAPTER_EMERY_INTENT, emery_intent::PROSE);
 const TYPESCRIPT: Shipped =
     Shipped::new("typescript", test_programs::ADAPTER_EMERY_TYPESCRIPT, emery_typescript::PROSE);
-#[expect(dead_code, reason = "py scenarios port in B6–B7")]
 const PYTHON: Shipped =
     Shipped::new("python", test_programs::ADAPTER_EMERY_PYTHON, emery_python::PROSE);
 
@@ -359,7 +358,6 @@ fn bulk(project: &Scratch, file: &str, head: &str) {
 }
 
 // `bulk`, for a Python module.
-#[expect(dead_code, reason = "py scenarios port in B6–B7")]
 fn py_bulk(project: &Scratch, file: &str, head: &str) {
     padded(project, file, head, "# padding\n");
 }
@@ -3713,4 +3711,1746 @@ async fn ts_no_surface() {
             &["src/index.ts", "src/lib/config.ts", "src/lib/db.ts"],
         );
     }
+}
+
+// A FastAPI service the way one is written: the entry includes two routers
+// under a prefix, each router declares its routes under a package's
+// decorator, and the orders routes reach a service and its store.
+const PY_APP: [(&str, &str); 7] = [
+    ("app/__init__.py", ""),
+    (
+        "app/main.py",
+        "from fastapi import FastAPI\n\nfrom .routers import health, orders\n\napp = \
+         FastAPI()\napp.include_router(orders.router, prefix=\"/api\")\n\
+         app.include_router(health.router)\n",
+    ),
+    ("app/routers/__init__.py", ""),
+    (
+        "app/routers/orders.py",
+        "from fastapi import APIRouter\n\nfrom ..services.orders import create_order, \
+         find_order\n\nrouter = APIRouter(prefix=\"/orders\")\n\n\n@router.post(\"\")\nasync def \
+         create(body: dict) -> dict:\n    return await create_order(body)\n\n\n\
+         @router.get(\"/{order_id}\")\nasync def get(order_id: str) -> dict:\n    return \
+         find_order(order_id)\n",
+    ),
+    (
+        "app/routers/health.py",
+        "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"/health\")\ndef \
+         health() -> dict:\n    return {\"ok\": True}\n",
+    ),
+    (
+        "app/services/orders.py",
+        "from ..db import pool\n\n\nasync def create_order(body: dict) -> dict:\n    return \
+         {\"id\": pool, \"body\": body}\n\n\ndef find_order(order_id: str) -> dict:\n    return \
+         {\"id\": order_id, \"pool\": pool}\n",
+    ),
+    ("app/db.py", "pool = \"o-1\"\n"),
+];
+
+// The survey answer over `PY_APP`: the three routes, each at its decorated
+// function.
+fn py_app_inventory() -> String {
+    inventory(
+        &[
+            ("POST /api/orders", "app/routers/orders.py#L8-L10", "orders"),
+            ("GET /api/orders/{order_id}", "app/routers/orders.py#L13-L15", "orders"),
+            ("GET /health", "app/routers/health.py#L6-L8", "health"),
+        ],
+        &[],
+    )
+}
+
+// A Python workspace opens one survey turn before it is mined, and the
+// inline value none. A tree whose modules fit within the SDK's inline budget
+// is one extract over every module, inlined into the turn, told every surface
+// the survey named and held to every stem; the conventional entry — a
+// package's `main.py` constructing the application at load — is the
+// bootstrap when no script names one, and the caller's `start` leads the
+// surfaces. Each surface line carries what the code read at its anchor —
+// the decorated `def`, its decorator, the package the decorator's head was
+// constructed from — the id its requirements lead with (the stem alone for
+// a stem's one surface; under a shared stem, the verb and the path past the
+// resource) and the modules it reaches beyond its entry. The inline value
+// spends one turn more.
+#[tokio::test]
+async fn python() {
+    let project = scratch();
+    modules(&project, &PY_APP);
+
+    let model = PYTHON.mined(&project, &py_app_inventory(), 1).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "app/main.py", "start"),
+            ("POST /api/orders", "app/routers/orders.py", "orders"),
+            ("GET /api/orders/{order_id}", "app/routers/orders.py", "orders"),
+            ("GET /health", "app/routers/health.py", "health"),
+        ]
+    );
+    for note in [
+        "- Surface `start` — entry `app/main.py` — stem `start`: the process bootstrap, run at \
+         load: claimed for what those the program serves observe of it as a whole — a rule \
+         applied to every request, a health or status answer, a setting it refuses to run \
+         without; how it readies itself, reaches other systems, and shuts down is the design's, \
+         in `excerpt` and `call` claims; id `start`; reaches `app/routers/orders.py`, \
+         `app/routers/health.py`.",
+        ": def `create` L8–L10; under `@router.post(\"\")`; through `fastapi`; id `orders.post`; \
+         reaches `app/services/orders.py`, `app/db.py`.",
+        ": def `get` L13–L15; under `@router.get(\"/{order_id}\")`; through `fastapi`; id \
+         `orders.get-order-id`; reaches `app/services/orders.py`, `app/db.py`.",
+        ": def `health` L6–L8; under `@router.get(\"/health\")`; through `fastapi`; id `health`; \
+         reaches nothing beyond its entry.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    inlined(
+        &turns[0],
+        &[
+            "app/main.py",
+            "app/routers/orders.py",
+            "app/routers/health.py",
+            "app/services/orders.py",
+            "app/db.py",
+        ],
+        &[],
+    );
+    assert!(turns[0].contains("1|from fastapi import FastAPI"), "numbered: {}", turns[0]);
+}
+
+// The seam's stems hold the call's ids: an id under another stem is the SDK's
+// finding, naming the stems the adapter chose, and the corrected answer is the
+// seam's; the inline value is held to none.
+#[tokio::test]
+async fn py_stem() {
+    let project = scratch();
+    modules(&project, &PY_APP);
+    let survey = py_app_inventory();
+    let strayed = claim("reconciliation.nightly");
+    let corrected = claim("orders.create");
+
+    let model = PYTHON
+        .run(&project, ScriptedModel::answering([&survey, &strayed, &corrected, &strayed]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "the survey, two rounds for the one seam, one for the inline value");
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("the stray stem is refused");
+    assert!(
+        correction.contains("`reconciliation.nightly`")
+            && correction.contains("`orders`")
+            && correction.contains("`health`")
+            && correction.contains("`start`"),
+        "the finding names the id and the seam's stems: {correction}"
+    );
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected answer is accepted");
+    assert_eq!(exchanges[2].outcome, Ok(String::new()), "the inline value is held to no stem");
+}
+
+// A tree past the budget is one extract per stem over the modules its
+// surfaces reach: the orders routes' seam reaches the service and the store
+// from the router, never the entry; the bootstrap's reaches the routers it
+// includes and stops there; the health route's reaches nothing — and each
+// surface line says so. A module past the budget is listed, the rest inlined.
+#[tokio::test]
+async fn py_closure() {
+    let project = scratch();
+    modules(&project, &PY_APP);
+    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    let survey = py_app_inventory();
+    let neutral = decision();
+    let answer = answer();
+
+    let model = PYTHON
+        .run(&project, ScriptedModel::answering([&survey, &neutral, &neutral, &neutral, &answer]))
+        .await;
+
+    let turns = PYTHON.surveyed(&model, 3);
+    let start = turn_for(&turns, "start");
+    assert_eq!(surfaces(start), [("start", "app/main.py", "start")]);
+    assert!(
+        start.contains("; id `start`; reaches `app/routers/orders.py`, `app/routers/health.py`."),
+        "{start}"
+    );
+    inlined(
+        start,
+        &["app/main.py", "app/routers/orders.py", "app/routers/health.py"],
+        &["app/services/orders.py", "app/db.py"],
+    );
+    let orders = turn_for(&turns, "POST /api/orders");
+    assert!(orders.contains("This call mines the 2 surfaces under the stem `orders` alone:"));
+    assert_eq!(
+        surfaces(orders),
+        [
+            ("POST /api/orders", "app/routers/orders.py", "orders"),
+            ("GET /api/orders/{order_id}", "app/routers/orders.py", "orders"),
+        ]
+    );
+    assert!(
+        orders.contains("; id `orders.post`; reaches `app/services/orders.py`, `app/db.py`."),
+        "{orders}"
+    );
+    inlined(orders, &["app/routers/orders.py", "app/services/orders.py"], &["app/main.py"]);
+    assert!(orders.contains("- `app/db.py`"), "the store past the budget is listed: {orders}");
+    let health = turn_for(&turns, "GET /health");
+    assert!(health.contains("This call mines the surface under the stem `health` alone:"));
+    inlined(health, &["app/routers/health.py"], &["app/main.py", "app/routers/orders.py"]);
+}
+
+// The bootstrap is the first entry that runs something: the module a
+// console script names, run by the script's call of the function it names,
+// over the conventional entry constructing the application at load; with
+// no manifest, the conventional entry that runs under its `__main__` guard.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "bootstrap shapes for console script, guard, import target, and factory share one test"
+)]
+async fn py_bootstrap() {
+    const SHOP: [(&str, &str); 3] = [
+        ("shop/__init__.py", ""),
+        (
+            "shop/app.py",
+            "from fastapi import FastAPI\n\nfrom .routes import router\n\napp = FastAPI()\n\
+             app.include_router(router)\n",
+        ),
+        (
+            "shop/routes.py",
+            "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n\
+             @router.get(\"/orders/{order_id}\")\ndef get_order(order_id: str) -> dict:\n    \
+             return {\"id\": order_id}\n",
+        ),
+    ];
+    let survey = inventory(&[("GET /orders/{order_id}", "shop/routes.py#L6-L8", "orders")], &[]);
+
+    // the console script
+    let project = scratch();
+    modules(&project, &SHOP);
+    modules(
+        &project,
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"shop\"\n\n[project.scripts]\nshop = \"shop.cli:main\"\n",
+            ),
+            ("shop/cli.py", "from .app import app\n\n\ndef main() -> None:\n    app.run()\n"),
+        ],
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    for fact in [
+        "The manifest names the package `shop`; installs the console scripts `shop` runs \
+         `shop.cli:main`.",
+        "The bootstrap — the entry that runs something — is `shop/cli.py`: the console script \
+         `shop` calls its `main()`.",
+    ] {
+        assert!(facts.contains(fact), "{fact} is among the facts: {facts}");
+    }
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("start", "shop/cli.py", "start"), ("GET /orders/{order_id}", "shop/routes.py", "orders")]
+    );
+    assert!(
+        turns[0].contains(
+            "the process bootstrap, run by the console script `shop`, which calls `main()`: "
+        ) && turns[0].contains("; id `start`; reaches `shop/app.py`, `shop/routes.py`."),
+        "{}",
+        turns[0]
+    );
+
+    // the guard
+    let project = scratch();
+    modules(&project, &SHOP);
+    project.write(
+        "manage.py",
+        "import sys\n\nfrom shop.app import app\n\nif __name__ == \"__main__\":\n    \
+         app.run(sys.argv)\n",
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    for fact in [
+        "The tree has no `pyproject.toml` or `setup.cfg` the parser could read.",
+        "The bootstrap — the entry that runs something — is `manage.py`: it runs under its \
+         `__main__` guard.",
+    ] {
+        assert!(facts.contains(fact), "{fact} is among the facts: {facts}");
+    }
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("start", "manage.py", "start"), ("GET /orders/{order_id}", "shop/routes.py", "orders")]
+    );
+    assert!(
+        turns[0].contains("the process bootstrap, run under its `__main__` guard: "),
+        "{}",
+        turns[0]
+    );
+
+    // the imported script target
+    {
+        let project = scratch();
+        modules(
+            &project,
+            &[
+                (
+                    "pyproject.toml",
+                    "[project]\nname = \"ledger\"\n\n[project.scripts]\nledger = \"ledger.cli:cli\"\n",
+                ),
+                ("ledger/__init__.py", ""),
+                ("ledger/cli.py", "from .app import cli\n"),
+                (
+                    "ledger/app.py",
+                    "import click\n\nfrom .importer import run_import\n\n\n@click.group()\ndef cli() -> \
+                         None:\n    pass\n\n\n@cli.command(\"import\")\n@click.argument(\"file\")\ndef \
+                         import_command(file: str) -> None:\n    run_import(file)\n",
+                ),
+                ("ledger/importer.py", "def run_import(file: str) -> None:\n    print(file)\n"),
+            ],
+        );
+        let survey =
+            inventory(&[("import command", "ledger/app.py#L11-L14", "ledger-import")], &[]);
+        let answer = claim("import.file");
+
+        let model =
+            PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+        let seen = model.seen();
+        let facts = &seen[0].messages[0];
+        assert!(
+            facts.contains(
+                "The bootstrap — the entry that runs something — is `ledger/cli.py`: the console \
+                     script `ledger` calls its `cli()`."
+            ),
+            "{facts}"
+        );
+        let turns = PYTHON.surveyed(&model, 1);
+        assert_eq!(
+            surfaces(&turns[0]),
+            [("start", "ledger/cli.py", "start"), ("import command", "ledger/app.py", "import")]
+        );
+        assert!(
+            turns[0].contains(
+                "the process bootstrap, run by the console script `ledger`, which calls `cli()`: "
+            ) && turns[0].contains("; id `start`; reaches `ledger/app.py`."),
+            "{}",
+            turns[0]
+        );
+    }
+
+    // the factory
+    {
+        let project = scratch();
+        modules(
+            &project,
+            &[
+                ("app/__init__.py", ""),
+                (
+                    "app/main.py",
+                    "from flask import Flask\n\nfrom .views import health\n\n\ndef create_app() -> \
+                         Flask:\n    app = Flask(__name__)\n    app.add_url_rule(\"/health\", \
+                         view_func=health)\n    return app\n",
+                ),
+                ("app/views.py", "def health() -> dict:\n    return {\"ok\": True}\n"),
+            ],
+        );
+        let survey = inventory(&[("GET /health", "app/main.py#L8", "health")], &[]);
+        let answer = claim("health.ok");
+
+        let model =
+            PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+        let seen = model.seen();
+        let facts = &seen[0].messages[0];
+        assert!(facts.contains("No bootstrap runs at load"), "{facts}");
+        assert!(
+            facts.contains(
+                "- `app/main.py#L8` — `app.add_url_rule` led by `\"/health\"` handed a function, \
+                     through `flask` as `Flask`"
+            ),
+            "{facts}"
+        );
+        let turns = PYTHON.surveyed(&model, 1);
+        assert_eq!(surfaces(&turns[0]), [("GET /health", "app/main.py", "health")]);
+        assert!(
+            turns[0].contains(
+                ": registered L8 in `create_app`; through `flask`; id `health`; reaches \
+                     `app/views.py`."
+            ),
+            "{}",
+            turns[0]
+        );
+    }
+}
+
+// An upstream API client and a secret retriever the bootstrap alone
+// constructs and hands on are mechanisms, not surfaces: the facts carry no
+// section offering them, the survey names the route alone, and both modules
+// sit in `start`'s closure under the note that claims the bootstrap for what
+// those it serves observe and leaves its readiness to the design.
+#[tokio::test]
+async fn py_bootstrap_clients() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"quotes\"\n\n[project.scripts]\nquotes = \
+                 \"quotes.main:run\"\n",
+            ),
+            ("quotes/__init__.py", ""),
+            (
+                "quotes/main.py",
+                "from fastapi import FastAPI\n\nfrom .config import load_config\nfrom .rates \
+                 import RatesApi\nfrom .routes import router\nfrom .secrets import \
+                 SecretRetriever\n\nconfig = load_config()\nsecrets = \
+                 SecretRetriever(config[\"vault\"])\nrates = RatesApi(config[\"rates_url\"], \
+                 secrets)\napp = FastAPI()\napp.include_router(router)\n\n\ndef run() -> \
+                 None:\n    app.run()\n",
+            ),
+            (
+                "quotes/rates.py",
+                "import httpx\n\nfrom .secrets import SecretRetriever\n\n\nclass RatesApi:\n    \
+                 def __init__(self, url: str, secrets: SecretRetriever) -> None:\n        \
+                 self.url = url\n        self.secrets = secrets\n\n    def latest(self) -> \
+                 list[str]:\n        token = self.secrets.token()\n        response = \
+                 httpx.get(self.url, headers={\"token\": token})\n        return \
+                 response.json()\n",
+            ),
+            (
+                "quotes/secrets.py",
+                "import hvac\n\n\nclass SecretRetriever:\n    def __init__(self, url: str) -> \
+                 None:\n        self.client = hvac.Client(url=url)\n\n    def token(self) -> \
+                 str:\n        secret = \
+                 self.client.secrets.kv.read_secret_version(path=\"token\")\n        return \
+                 secret[\"data\"][\"data\"][\"value\"] or \"\"\n",
+            ),
+            (
+                "quotes/config.py",
+                "import os\n\n\ndef load_config() -> dict[str, str]:\n    return {\"vault\": \
+                 os.environ.get(\"VAULT_URL\", \"\"), \"rates_url\": \
+                 os.environ.get(\"RATES_URL\", \"\")}\n",
+            ),
+            (
+                "quotes/routes.py",
+                "from fastapi import APIRouter\n\nrouter = APIRouter(prefix=\"/api\")\n\n\n\
+                 @router.get(\"/rates\")\ndef list_rates() -> list[str]:\n    return []\n",
+            ),
+        ],
+    );
+    let survey = inventory(&[("GET /api/rates", "quotes/routes.py#L6-L8", "rates")], &[]);
+    let answer = claim("rates.latest");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    assert!(
+        facts.contains("The bootstrap — the entry that runs something — is `quotes/main.py`"),
+        "{facts}"
+    );
+    for absent in [
+        "Modules only the bootstrap reaches",
+        "- `quotes/rates.py` exports",
+        "- `quotes/secrets.py` exports",
+        "- `quotes/config.py` exports",
+    ] {
+        assert!(!facts.contains(absent), "{absent} is offered by no fact: {facts}");
+    }
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("start", "quotes/main.py", "start"), ("GET /api/rates", "quotes/routes.py", "rates")]
+    );
+    for note in [
+        "- Surface `start` — entry `quotes/main.py` — stem `start`: the process bootstrap, run \
+         by the console script `quotes`, which calls `run()`: claimed for what those the \
+         program serves observe of it as a whole — a rule applied to every request, a health or \
+         status answer, a setting it refuses to run without; how it readies itself, reaches \
+         other systems, and shuts down is the design's, in `excerpt` and `call` claims; id \
+         `start`; reaches `quotes/config.py`, `quotes/secrets.py`, `quotes/rates.py`, \
+         `quotes/routes.py`.",
+        ": def `list_rates` L6–L8; under `@router.get(\"/rates\")`; through `fastapi`; id \
+         `rates`; reaches nothing beyond its entry.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    inlined(
+        &turns[0],
+        &[
+            "quotes/main.py",
+            "quotes/config.py",
+            "quotes/secrets.py",
+            "quotes/rates.py",
+            "quotes/routes.py",
+        ],
+        &[],
+    );
+}
+
+// A Django project the way one is written: `manage.py` names its settings
+// by a string, the settings name the URL configuration by one, which
+// includes an application's URL module by one more; the application's
+// routes hand a view function and a view class by name, a signal receiver
+// hooks a model, an admin module registers the model with the admin site
+// and declares an action and a display on it, and a management command is
+// a module under `management/commands/`.
+const DJANGO: [(&str, &str); 14] = [
+    (
+        "manage.py",
+        "import os\nimport sys\n\n\ndef main() -> None:\n    \
+         os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"shop.settings\")\n    from \
+         django.core.management import execute_from_command_line\n\n    \
+         execute_from_command_line(sys.argv)\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    ),
+    ("shop/__init__.py", ""),
+    (
+        "shop/settings.py",
+        "import os\n\nSECRET_KEY = os.environ[\"SECRET_KEY\"]\nINSTALLED_APPS = \
+         [\"django.contrib.admin\", \"orders\"]\nROOT_URLCONF = \"shop.urls\"\n\
+         ORDER_CANCEL_WINDOW_HOURS = 24\n",
+    ),
+    (
+        "shop/urls.py",
+        "from django.urls import include, path\n\nurlpatterns = [\n    path(\"orders/\", \
+         include(\"orders.urls\")),\n]\n",
+    ),
+    ("orders/__init__.py", ""),
+    (
+        "orders/urls.py",
+        "from django.urls import path\n\nfrom . import views\n\nurlpatterns = [\n    path(\"\", \
+         views.list_orders),\n    path(\"<int:pk>/cancel/\", views.CancelView.as_view()),\n]\n",
+    ),
+    (
+        "orders/views.py",
+        "from django.http import JsonResponse\nfrom django.views import View\n\nfrom .services \
+         import cancel, recent\n\n\ndef list_orders(request):\n    return JsonResponse({\"orders\": \
+         recent()})\n\n\nclass CancelView(View):\n    def post(self, request, pk: int):\n        \
+         cancel(pk)\n        return JsonResponse({\"id\": pk})\n",
+    ),
+    (
+        "orders/services.py",
+        "from django.conf import settings\n\n\ndef recent() -> list:\n    return []\n\n\ndef \
+         cancel(pk: int) -> None:\n    if settings.ORDER_CANCEL_WINDOW_HOURS < 1:\n        raise \
+         ValueError(\"closed\")\n",
+    ),
+    (
+        "orders/signals.py",
+        "from django.db.models.signals import post_save\nfrom django.dispatch import \
+         receiver\n\nfrom .models import Order\n\n\n@receiver(post_save, sender=Order)\ndef \
+         on_saved(sender, instance, **kwargs):\n    pass\n",
+    ),
+    (
+        "orders/models.py",
+        "from django.db import models\n\n\nclass Order(models.Model):\n    status = \
+         models.CharField(max_length=16)\n",
+    ),
+    (
+        "orders/admin.py",
+        "from django.contrib import admin\n\nfrom .models import Order\nfrom .services import \
+         cancel\n\n\n@admin.register(Order)\nclass OrderAdmin(admin.ModelAdmin):\n    \
+         list_display = [\"id\", \"status\"]\n    actions = [\"cancel_orders\"]\n\n    \
+         @admin.action(description=\"Cancel selected orders.\")\n    def cancel_orders(self, \
+         request, queryset):\n        for order in queryset:\n            cancel(order.pk)\n\n    \
+         @admin.display(description=\"State\")\n    def state(self, order):\n        return \
+         order.status\n",
+    ),
+    ("orders/management/__init__.py", ""),
+    ("orders/management/commands/__init__.py", ""),
+    (
+        "orders/management/commands/import_orders.py",
+        "from django.core.management.base import BaseCommand\n\nfrom orders.services import \
+         recent\n\n\nclass Command(BaseCommand):\n    def handle(self, *args, **options):\n        \
+         self.stdout.write(str(len(recent())))\n",
+    ),
+];
+
+// The survey answer over `DJANGO`: the two routes at their registrations,
+// the command at its class, the receiver and the model under no surface.
+fn django_inventory() -> String {
+    inventory(
+        &[
+            ("GET /orders/", "orders/urls.py#L6", "orders"),
+            ("POST /orders/<int:pk>/cancel/", "orders/urls.py#L7", "orders"),
+            (
+                "import_orders command",
+                "orders/management/commands/import_orders.py#L6-L8",
+                "import-orders",
+            ),
+        ],
+        &["orders/signals.py", "orders/models.py"],
+    )
+}
+
+// A string that spells a module path is an import: the bootstrap reaches
+// the settings it names, the URL configuration the settings name, and the
+// application's URL module that includes — another surface's entry, where
+// it stops. The include mounts that module's routes under its path, so a
+// route on `""` there is `orders`, told apart by the view handed by name;
+// a view class handed by `as_view()` carries its verb methods as ids; a
+// module under `management/commands/` is a command named by its file,
+// declared by its `Command` class; a migration and a `tests.py` are no
+// modules. The admin site's `register`, `action`, and `display` decorators
+// hook what they decorate onto a site a package serves, so none is a fact
+// and the admin module is asked after by no finding.
+#[tokio::test]
+async fn py_string_imports() {
+    let project = scratch();
+    modules(&project, &DJANGO);
+    modules(
+        &project,
+        &[
+            ("orders/migrations/0001_initial.py", "from django.db import migrations\n"),
+            ("orders/tests.py", "def test_recent():\n    assert True\n"),
+        ],
+    );
+
+    let model = PYTHON.mined(&project, &django_inventory(), 1).await;
+
+    let facts = &model.seen()[0].messages[0];
+    assert!(!facts.contains("`@admin."), "the admin site's decorators register nothing: {facts}");
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "manage.py", "start"),
+            ("GET /orders/", "orders/urls.py", "orders"),
+            ("POST /orders/<int:pk>/cancel/", "orders/urls.py", "orders"),
+            (
+                "import_orders command",
+                "orders/management/commands/import_orders.py",
+                "import-orders"
+            ),
+        ]
+    );
+    for note in [
+        "; id `start`; reaches `shop/settings.py`, `shop/urls.py`, `orders/urls.py`.",
+        ": registered L6 at module level; through `django`; id `orders.list-orders`; reaches \
+         `orders/views.py`, `orders/services.py`.",
+        ": registered L7 at module level; through `django`; class `CancelView` handed; methods \
+         `post` L12–L14; ids `orders.cancel-view`, `orders.cancel-view.post`; reaches \
+         `orders/views.py`, `orders/services.py`.",
+        ": management command `import_orders.py` by its path; class `Command` L6–L8; id \
+         `import-orders`; reaches `orders/services.py`.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    inlined(
+        &turns[0],
+        &[
+            "manage.py",
+            "shop/settings.py",
+            "shop/urls.py",
+            "orders/urls.py",
+            "orders/views.py",
+            "orders/services.py",
+            "orders/signals.py",
+            "orders/models.py",
+            "orders/admin.py",
+            "orders/management/commands/import_orders.py",
+        ],
+        &["orders/migrations/0001_initial.py"],
+    );
+    assert!(
+        turns[0].contains("- `orders/tests.py#L1` — recent"),
+        "the application's tests state behaviours: {}",
+        turns[0]
+    );
+    let last_module = turns[0].find("### `shop/__init__.py`").expect("the modules are inlined");
+    let tests = turns[0].find("### `orders/tests.py`").expect("the tests are inlined");
+    assert!(last_module < tests, "a `tests.py` is inlined after the modules, never among them");
+}
+
+// A Flask service built by a factory: the server constructs the application
+// at load from the tree's own factory, which registers two blueprints — one
+// under a prefix of its own choosing, one under none — and each blueprint
+// declares its routes with a prefix of its own.
+const FLASK: [(&str, &str); 6] = [
+    ("wsgi.py", "from app import create_app\n\napp = create_app()\n"),
+    (
+        "app/__init__.py",
+        "from flask import Flask\n\nfrom .auth.routes import bp as auth_bp\nfrom .orders.routes \
+         import bp as orders_bp\n\n\ndef create_app() -> Flask:\n    app = Flask(__name__)\n    \
+         app.register_blueprint(orders_bp, url_prefix=\"/orders\")\n    \
+         app.register_blueprint(auth_bp)\n    return app\n",
+    ),
+    ("app/auth/__init__.py", ""),
+    (
+        "app/auth/routes.py",
+        "from flask import Blueprint\n\nbp = Blueprint(\"auth\", __name__, \
+         url_prefix=\"/auth\")\n\n\n@bp.post(\"/login\")\ndef login() -> dict:\n    return \
+         {\"token\": \"t\"}\n",
+    ),
+    ("app/orders/__init__.py", ""),
+    (
+        "app/orders/routes.py",
+        "from flask import Blueprint, request\n\nbp = Blueprint(\"orders\", __name__, \
+         url_prefix=\"/legacy\")\n\n\n@bp.route(\"/\", methods=[\"POST\"])\ndef create() -> \
+         dict:\n    return request.json\n\n\n@bp.get(\"/<int:order_id>\")\ndef \
+         get_order(order_id: int) -> dict:\n    return {\"id\": order_id}\n",
+    ),
+];
+
+// A blueprint registered under a prefix mounts its module's routes there,
+// over the prefix the blueprint names for itself; one registered under none
+// keeps its own. A route's resource under its mount is the stem, in place
+// of the survey's, and the verb and the path past the resource tell the
+// routes under one stem apart — a `route` by its `methods=`, a parameter by
+// its bare name. The factory's construction at load makes the server the
+// bootstrap.
+#[tokio::test]
+async fn py_mounts() {
+    let project = scratch();
+    modules(&project, &FLASK);
+    let survey = inventory(
+        &[
+            ("POST /orders/", "app/orders/routes.py#L6-L8", "legacy"),
+            ("GET /orders/<int:order_id>", "app/orders/routes.py#L11-L13", "legacy"),
+            ("POST /auth/login", "app/auth/routes.py#L6-L8", "login"),
+        ],
+        &[],
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "wsgi.py", "start"),
+            ("POST /orders/", "app/orders/routes.py", "orders"),
+            ("GET /orders/<int:order_id>", "app/orders/routes.py", "orders"),
+            ("POST /auth/login", "app/auth/routes.py", "auth"),
+        ]
+    );
+    for note in [
+        "the process bootstrap, run at load: ",
+        "; id `start`; reaches `app/__init__.py`, `app/auth/routes.py`, `app/orders/routes.py`.",
+        ": def `create` L6–L8; under `@bp.route(\"/\")`; through `flask`; id `orders.post`; \
+         reaches nothing beyond its entry.",
+        ": def `get_order` L11–L13; under `@bp.get(\"/<int:order_id>\")`; through `flask`; id \
+         `orders.get-order-id`; reaches nothing beyond its entry.",
+        ": def `login` L6–L8; under `@bp.post(\"/login\")`; through `flask`; id `auth`; reaches \
+         nothing beyond its entry.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    for stem in ["`legacy`", "`login`"] {
+        assert!(!turns[0].contains(&format!("stem {stem}")), "gave way: {}", turns[0]);
+    }
+}
+
+// A router included beneath a router: the entry includes the package's
+// router under the resource, and that router includes the versioned one
+// under it. The inner module's mount joins the outer prefix however the
+// modules sort — the package's `__init__` reads before the entry — so the
+// stem its routes spell is the resource the outer include names, and the
+// path past it tells them apart.
+#[tokio::test]
+async fn py_mounts_nested() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("app/__init__.py", ""),
+            (
+                "app/main.py",
+                "from fastapi import FastAPI\n\nfrom .billing import router\n\napp = \
+                 FastAPI()\napp.include_router(router, prefix=\"/billing\")\n",
+            ),
+            (
+                "app/billing/__init__.py",
+                "from fastapi import APIRouter\n\nfrom . import v1\n\nrouter = \
+                 APIRouter()\nrouter.include_router(v1.router, prefix=\"/v1\")\n",
+            ),
+            (
+                "app/billing/v1.py",
+                "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n\n@router.get(\"\")\ndef \
+                 list_invoices() -> list:\n    return []\n\n\n@router.post(\"/{invoice_id}/pay\")\n\
+                 def pay(invoice_id: str) -> dict:\n    return {\"id\": invoice_id}\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("GET /billing/v1", "app/billing/v1.py#L6-L8", "invoices"),
+            ("POST /billing/v1/{invoice_id}/pay", "app/billing/v1.py#L11-L13", "pay"),
+        ],
+        &[],
+    );
+    let answer = claim("billing.get-v1");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "app/main.py", "start"),
+            ("GET /billing/v1", "app/billing/v1.py", "billing"),
+            ("POST /billing/v1/{invoice_id}/pay", "app/billing/v1.py", "billing"),
+        ]
+    );
+    for note in [
+        ": def `list_invoices` L6–L8; under `@router.get(\"\")`; through `fastapi`; id \
+         `billing.get-v1`;",
+        ": def `pay` L11–L13; under `@router.post(\"/{invoice_id}/pay\")`; through `fastapi`; id \
+         `billing.post-v1-invoice-id-pay`;",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+}
+
+// A router declared in the module that includes it: the module is mounted
+// under the prefix the include passes, as it is under one that imports the
+// router, so the resource that prefix spells is the stem its routes lead
+// with — in place of the survey's — and the verb and the path past it tell
+// them apart.
+#[tokio::test]
+async fn py_mounts_local() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("app/__init__.py", ""),
+            (
+                "app/main.py",
+                "from fastapi import APIRouter, FastAPI\n\napp = FastAPI()\nrouter = \
+                 APIRouter()\n\n\n@router.get(\"\")\ndef list_orders() -> list:\n    return \
+                 []\n\n\n@router.post(\"/{order_id}/pay\")\ndef pay(order_id: str) -> dict:\n    \
+                 return {\"id\": order_id}\n\n\napp.include_router(router, prefix=\"/orders\")\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("GET /orders", "app/main.py#L7-L9", "listing"),
+            ("POST /orders/{order_id}/pay", "app/main.py#L12-L14", "pay"),
+        ],
+        &[],
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "app/main.py", "start"),
+            ("GET /orders", "app/main.py", "orders"),
+            ("POST /orders/{order_id}/pay", "app/main.py", "orders"),
+        ]
+    );
+    for note in [
+        ": def `list_orders` L7–L9; under `@router.get(\"\")`; through `fastapi`; id \
+         `orders.get`;",
+        ": def `pay` L12–L14; under `@router.post(\"/{order_id}/pay\")`; through `fastapi`; id \
+         `orders.post-order-id-pay`;",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    for stem in ["`listing`", "`pay`"] {
+        assert!(!turns[0].contains(&format!("stem {stem}")), "gave way: {}", turns[0]);
+    }
+}
+
+// Django's namespaced include — `include((module, namespace))`, the module
+// the first element of a tuple — mounts the module it names as the bare
+// string does, through two levels: the project's `urls.py` includes the
+// API's under `api/`, the API's includes the application's under
+// `orders/`, so a route on `create/` there is `orders`, the resource past
+// `api`, in place of the survey's own.
+#[tokio::test]
+async fn py_mounts_namespaced() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            (
+                "manage.py",
+                "import os\nimport sys\n\n\ndef main() -> None:\n    \
+                 os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"shop.settings\")\n    from \
+                 django.core.management import execute_from_command_line\n\n    \
+                 execute_from_command_line(sys.argv)\n\n\nif __name__ == \"__main__\":\n    \
+                 main()\n",
+            ),
+            ("shop/__init__.py", ""),
+            ("shop/settings.py", "ROOT_URLCONF = \"shop.urls\"\n"),
+            (
+                "shop/urls.py",
+                "from django.urls import include, path\n\nurlpatterns = [\n    path(\"api/\", \
+                 include((\"shop.api.urls\", \"api\"))),\n]\n",
+            ),
+            ("shop/api/__init__.py", ""),
+            (
+                "shop/api/urls.py",
+                "from django.urls import include, path\n\nurlpatterns = [\n    \
+                 path(\"orders/\", include((\"orders.urls\", \"orders\"))),\n]\n",
+            ),
+            ("orders/__init__.py", ""),
+            (
+                "orders/urls.py",
+                "from django.urls import path\n\nfrom . import views\n\nurlpatterns = [\n    \
+                 path(\"\", views.list_orders, name=\"list\"),\n    path(\"create/\", \
+                 views.create_order, name=\"create\"),\n]\n",
+            ),
+            (
+                "orders/views.py",
+                "from django.http import JsonResponse\n\n\ndef list_orders(request):\n    return \
+                 JsonResponse({\"orders\": []})\n\n\ndef create_order(request):\n    return \
+                 JsonResponse({\"id\": 1}, status=201)\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("GET /api/orders/", "orders/urls.py#L6", "orders"),
+            ("POST /api/orders/create/", "orders/urls.py#L7", "create"),
+        ],
+        &[],
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "manage.py", "start"),
+            ("GET /api/orders/", "orders/urls.py", "orders"),
+            ("POST /api/orders/create/", "orders/urls.py", "orders"),
+        ]
+    );
+    for note in [
+        "; id `start`; reaches `shop/settings.py`, `shop/urls.py`, `shop/api/urls.py`, \
+         `orders/urls.py`.",
+        ": registered L6 at module level; through `django`; id `orders.list-orders`; reaches \
+         `orders/views.py`.",
+        ": registered L7 at module level; through `django`; id `orders.create-order`; reaches \
+         `orders/views.py`.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+    assert!(!turns[0].contains("stem `create`"), "gave way: {}", turns[0]);
+}
+
+// A decorator's head is a binding of the tree, not an import: it is traced
+// through the module-level construction (`app = Flask(..)`) and one import
+// hop (`from .app import app`) to the package, so the `def` under it is a
+// surface through `flask`. A decorator that hooks the application's
+// lifecycle (`errorhandler`, `before_request`) or shapes a class or a
+// member (`dataclass`, attrs' `define`, pydantic's `computed_field`)
+// registers nothing, and is no fact.
+#[tokio::test]
+async fn py_decorated() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("wsgi.py", "from app import views\nfrom app.app import app\n\napp.run()\n"),
+            ("app/__init__.py", ""),
+            ("app/app.py", "from flask import Flask\n\napp = Flask(__name__)\n"),
+            (
+                "app/views.py",
+                "from dataclasses import dataclass\n\nfrom attrs import define\nfrom pydantic \
+                 import BaseModel, computed_field\n\nfrom .app import app\n\n\n@dataclass\nclass \
+                 Page:\n    size: int = 20\n\n\n@define\nclass Cursor:\n    after: str\n\n\nclass \
+                 Window(BaseModel):\n    size: int = 20\n\n    @computed_field\n    @property\n    \
+                 def wide(self) -> bool:\n        return self.size > 50\n\n\n@app.get(\"/users\")\n\
+                 def list_users() -> dict:\n    return {\"page\": Page().size}\n\n\n\
+                 @app.errorhandler(404)\ndef not_found(error) -> dict:\n    return {\"error\": \
+                 \"not-found\"}\n\n\n@app.before_request\ndef audit() -> None:\n    pass\n",
+            ),
+        ],
+    );
+    let survey = inventory(&[("GET /users", "app/views.py#L28-L30", "users")], &[]);
+    let answer = claim("users.list");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    assert!(
+        facts.contains(
+            "- `app/views.py#L28-L30` — `@app.get(\"/users\")` on `list_users`, through \
+                        `flask`"
+        ),
+        "{facts}"
+    );
+    for absent in ["errorhandler", "before_request", "dataclass", "define", "computed_field"] {
+        assert!(!facts.contains(&format!("`@{absent}")), "`{absent}` registers nothing: {facts}");
+        assert!(!facts.contains(&format!("`@app.{absent}")), "`{absent}` is a hook: {facts}");
+    }
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("start", "wsgi.py", "start"), ("GET /users", "app/views.py", "users")]
+    );
+    assert!(
+        turns[0].contains(
+            ": def `list_users` L28–L30; under `@app.get(\"/users\")`; through `flask`; id \
+             `users`; reaches `app/app.py`."
+        ),
+        "{}",
+        turns[0]
+    );
+}
+
+// A command-line tool with jobs beside it, in the `src` layout: the manifest
+// installs a console script onto a `click` group, whose commands are the
+// group's decorated functions; a scheduler is handed a job inside a plain
+// function, and a listener beside it; a worker module declares a task under
+// its application's decorator; a hooks module hands functions to the
+// process, the lifecycle, and wrappers, registering nothing.
+const LEDGER: [(&str, &str); 8] = [
+    (
+        "pyproject.toml",
+        "[project]\nname = \"ledger\"\n\n[project.scripts]\nledger = \"ledger.cli:cli\"\n",
+    ),
+    ("src/ledger/__init__.py", ""),
+    (
+        "src/ledger/cli.py",
+        "import click\n\nfrom .importer import run_import\nfrom .jobs import \
+         schedule\n\n\n@click.group()\ndef cli() -> None:\n    pass\n\n\n@cli.command(\"import\")\n\
+         @click.argument(\"file\")\ndef import_command(file: str) -> None:\n    \
+         run_import(file)\n\n\n@cli.command()\ndef serve() -> None:\n    \
+         schedule().start()\n\n\nif __name__ == \"__main__\":\n    cli()\n",
+    ),
+    (
+        "src/ledger/jobs.py",
+        "from apscheduler.schedulers.blocking import BlockingScheduler\n\nfrom .bus import \
+         Bus\n\n\ndef schedule() -> BlockingScheduler:\n    scheduler = BlockingScheduler()\n    \
+         scheduler.add_job(nightly, \"cron\", hour=2)\n    scheduler.add_listener(on_error, \
+         mask=1)\n    Bus().on(\"paid\", lambda id: print(id))\n    return scheduler\n\n\ndef \
+         nightly() -> None:\n    print(\"swept\")\n\n\ndef on_error(event) -> None:\n    \
+         print(event)\n\n\ndef retried(fn):\n    return sorted([fn], key=lambda f: f.__name__)\n",
+    ),
+    ("src/ledger/importer.py", "def run_import(file: str) -> None:\n    print(file)\n"),
+    (
+        "src/ledger/bus.py",
+        "class Bus:\n    def on(self, event: str, handler) -> None:\n        handler(event)\n",
+    ),
+    (
+        "src/ledger/worker.py",
+        "from celery import Celery\n\nfrom .bus import Bus\n\napp = Celery(\"ledger\")\n\n\n\
+         @app.task(name=\"invoices.send\", max_retries=3)\ndef send_invoice(order_id: int) -> \
+         None:\n    Bus().on(\"sent\", lambda id: None)\n",
+    ),
+    (
+        "src/ledger/hooks.py",
+        "import atexit\nimport signal\nfrom functools import partial\n\nfrom fastapi import \
+         Depends, FastAPI\n\nfrom .bus import Bus\n\napp = FastAPI(lifespan=lambda app: \
+         None)\n\n\ndef shutdown() -> None:\n    pass\n\n\ndef get_bus() -> Bus:\n    return \
+         Bus()\n\n\natexit.register(shutdown)\nsignal.signal(signal.SIGTERM, lambda signum, \
+         frame: shutdown())\napp.add_event_handler(\"startup\", shutdown)\nretry = \
+         partial(shutdown)\ndependency = Depends(get_bus)\n",
+    ),
+];
+
+// The survey answer over `LEDGER`: the two commands at their decorated
+// functions, the job at its registration, the task at its decorated
+// function; the hooks module under no surface.
+fn ledger_inventory() -> String {
+    inventory(
+        &[
+            ("import command", "src/ledger/cli.py#L12-L15", "ledger-import"),
+            ("serve command", "src/ledger/cli.py#L18-L20", "serve"),
+            ("nightly job", "src/ledger/jobs.py#L8", "nightly"),
+            ("invoices task", "src/ledger/worker.py#L8-L10", "invoices"),
+        ],
+        &["src/ledger/hooks.py"],
+    )
+}
+
+// A decorated `def` the survey anchors is read for what its decorator
+// spells: the command's literal gives the stem, in place of the survey's
+// where the two differ; a task's `name=` gives its own by its first
+// segment; a decorator spelling none leaves the survey's standing. A job
+// handed to a scheduler by name is read at its registration. A listener
+// handed to the scheduler the survey left unnamed is no surface, and
+// neither is the handler handed to the tree's own class (`Bus().on`).
+#[tokio::test]
+async fn py_registrations() {
+    let project = scratch();
+    modules(&project, &LEDGER);
+    let survey = ledger_inventory();
+    let answer = claim("invoices.send");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "src/ledger/cli.py", "start"),
+            ("import command", "src/ledger/cli.py", "import"),
+            ("serve command", "src/ledger/cli.py", "serve"),
+            ("nightly job", "src/ledger/jobs.py", "nightly"),
+            ("invoices task", "src/ledger/worker.py", "invoices"),
+        ]
+    );
+    for note in [
+        "the process bootstrap, run by the console script `ledger`, which calls `cli()`: ",
+        "; id `start`; reaches `src/ledger/importer.py`, `src/ledger/jobs.py`.",
+        ": def `import_command` L12–L15; under `@cli.command(\"import\")`; through `click`; id \
+         `import`; reaches `src/ledger/importer.py`, `src/ledger/jobs.py`, `src/ledger/bus.py`.",
+        ": def `serve` L18–L20; under `@cli.command`; through `click`; id `serve`; reaches",
+        ": registered L8 in `schedule`; through `apscheduler`; id `nightly`; reaches \
+         `src/ledger/bus.py`.",
+        ": def `send_invoice` L8–L10; under `@app.task(\"invoices.send\")`; through `celery`; id \
+         `invoices`; reaches `src/ledger/bus.py`.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+}
+
+// A route registered by a call named for its verb is a registration under
+// every verb alike: `web.patch(..)` hands its handler as `web.post(..)`
+// does. `patch` is structural only spelled as `unittest.mock`'s — bare or
+// through `mock` — so a stubs module handing lambdas to it registers
+// nothing.
+#[tokio::test]
+async fn py_patch_routes() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("app/__init__.py", ""),
+            (
+                "app/server.py",
+                "from aiohttp import web\n\nfrom .handlers import create, update\n\napp = \
+                 web.Application()\napp.add_routes([\n    web.post(\"/orders\", create),\n    \
+                 web.patch(\"/orders/{id}\", update),\n])\n",
+            ),
+            (
+                "app/handlers.py",
+                "async def create(request):\n    return {}\n\n\nasync def update(request):\n    \
+                 return {}\n",
+            ),
+            (
+                "app/stubs.py",
+                "from unittest import mock\nfrom unittest.mock import patch\n\n\ndef \
+                 stub_create():\n    return patch(\"app.handlers.create\", lambda request: \
+                 {})\n\n\ndef stub_update():\n    return mock.patch(\"app.handlers.update\", \
+                 lambda request: {})\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("POST /orders", "app/server.py#L7", "orders"),
+            ("PATCH /orders/{id}", "app/server.py#L8", "orders"),
+        ],
+        &[],
+    );
+    let answer = claim("orders.update");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    for fact in [
+        "- `app/server.py#L7` — `web.post` led by `\"/orders\"` handed a function, through \
+         `aiohttp`",
+        "- `app/server.py#L8` — `web.patch` led by `\"/orders/{id}\"` handed a function, through \
+         `aiohttp`",
+    ] {
+        assert!(facts.contains(fact), "{fact} is among the facts: {facts}");
+    }
+    assert!(!facts.contains("app/stubs.py#"), "a mock's `patch` registers nothing: {facts}");
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("POST /orders", "app/server.py", "orders"),
+            ("PATCH /orders/{id}", "app/server.py", "orders"),
+        ]
+    );
+    for note in [
+        ": registered L7 at module level; through `aiohttp`; id `orders.create`; reaches \
+         `app/handlers.py`.",
+        ": registered L8 at module level; through `aiohttp`; id `orders.update`; reaches \
+         `app/handlers.py`.",
+    ] {
+        assert!(turns[0].contains(note), "{note} is in the brief: {}", turns[0]);
+    }
+}
+
+// The survey turn carries what the parser read of the tree, for the model to
+// name its surfaces from: the manifest and the scripts it installs, the
+// bootstrap and how it runs, every call outside a handler that hands a
+// function to something a package provides — with the package and the
+// class the receiver was constructed as — every `def` under a package's
+// decorator, what the entry modules export, and the production modules;
+// the manifest and the modules that locate a surface are inlined into it
+// whole. A function handed to the tree's own class, a wrapper, a lifecycle
+// hook, or a hook keyword is no fact.
+#[tokio::test]
+async fn py_survey_facts() {
+    let project = scratch();
+    modules(&project, &LEDGER);
+    let survey = ledger_inventory();
+    let answer = claim("import.run-import");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let seen = model.seen();
+    let survey = &seen[0].messages[0];
+    for fact in [
+        "The manifest names the package `ledger`; installs the console scripts `ledger` runs \
+         `ledger.cli:cli`.",
+        "The bootstrap — the entry that runs something — is `src/ledger/cli.py`: the console \
+         script `ledger` calls its `cli()`.",
+        "- `src/ledger/jobs.py#L8` — `scheduler.add_job` handed a function, through `apscheduler` \
+         as `BlockingScheduler`",
+        "- `src/ledger/jobs.py#L9` — `scheduler.add_listener` handed a function, through \
+         `apscheduler` as `BlockingScheduler`",
+        "- `src/ledger/cli.py#L7-L9` — `@click.group` on `cli`, through `click`",
+        "- `src/ledger/cli.py#L12-L15` — `@cli.command(\"import\")` on `import_command`, through \
+         `click`",
+        "- `src/ledger/cli.py#L18-L20` — `@cli.command` on `serve`, through `click`",
+        "- `src/ledger/worker.py#L8-L10` — `@app.task(\"invoices.send\")` on `send_invoice`, \
+         through `celery`",
+        "- `src/ledger/cli.py` exports `cli` (function) L7–L9, `import_command` (function) \
+         L12–L15, `serve` (function) L18–L20",
+        "- `src/ledger/worker.py` exports `app` (value) L5, `send_invoice` (function) L8–L10",
+        "- `src/ledger/bus.py`",
+    ] {
+        assert!(survey.contains(fact), "{fact} is among the facts: {survey}");
+    }
+    assert!(!survey.contains("`Bus"), "the tree's own receiver is no fact: {survey}");
+    assert!(!survey.contains("src/ledger/hooks.py#"), "nothing in the hooks registers: {survey}");
+    assert!(
+        !survey.contains("src/ledger/cli.py#L24"),
+        "a call handed no function is none: {survey}"
+    );
+    let at = |file: &str| {
+        survey
+            .find(&format!("### `{file}` ("))
+            .unwrap_or_else(|| panic!("`{file}` is inlined: {survey}"))
+    };
+    assert!(
+        at("pyproject.toml") < at("src/ledger/cli.py")
+            && at("src/ledger/cli.py") < at("src/ledger/jobs.py"),
+        "the manifest, the bootstrap, then the modules that locate a surface: {survey}"
+    );
+    assert!(seen[0].workspace.is_some(), "the tree is lent to the survey");
+    assert!(seen[2].workspace.is_none(), "the inline value lends nothing and is not surveyed");
+}
+
+// The survey's stem stands where the code spells none at the anchor — a
+// command decorator with no literal, a job led by a function — and gives
+// way where it does: a command's literal, a task's `name=`, and a route's
+// resource under its router's prefix and the prefix it is included under
+// replace the survey's reading, so the seam's stems are the code's.
+#[tokio::test]
+async fn py_derived_stem() {
+    let project = scratch();
+    modules(&project, &LEDGER);
+    let survey = inventory(
+        &[
+            ("import command", "src/ledger/cli.py#L12-L15", "ledger-import"),
+            ("serve command", "src/ledger/cli.py#L18-L20", "serving"),
+            ("nightly job", "src/ledger/jobs.py#L8", "sweep"),
+            ("invoices task", "src/ledger/worker.py#L8-L10", "send-invoice"),
+        ],
+        &["src/ledger/hooks.py"],
+    );
+    let answer = claim("invoices.send");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "src/ledger/cli.py", "start"),
+            ("import command", "src/ledger/cli.py", "import"),
+            ("serve command", "src/ledger/cli.py", "serving"),
+            ("nightly job", "src/ledger/jobs.py", "sweep"),
+            ("invoices task", "src/ledger/worker.py", "invoices"),
+        ]
+    );
+    for stem in ["`ledger-import`", "`send-invoice`"] {
+        assert!(!turns[0].contains(&format!("stem {stem}")), "gave way: {}", turns[0]);
+    }
+
+    // a route under a prefixed router included under a prefix
+    let project = scratch();
+    modules(&project, &PY_APP);
+    let survey = inventory(
+        &[
+            ("POST /api/orders", "app/routers/orders.py#L8-L10", "api-orders"),
+            ("GET /api/orders/{order_id}", "app/routers/orders.py#L13-L15", "api-orders"),
+            ("GET /health", "app/routers/health.py#L6-L8", "health"),
+        ],
+        &[],
+    );
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    for id in ["id `orders.post`;", "id `orders.get-order-id`;", "id `health`;"] {
+        assert!(turns[0].contains(id), "{id} is in the brief: {}", turns[0]);
+    }
+    assert!(!turns[0].contains("api-orders"), "the survey's stem gave way: {}", turns[0]);
+}
+
+// A router that declares no prefix and is included under none groups its
+// routes under its first tag, whatever each path spells, so one router is
+// one stem; a prefix, its own or its inclusion's, stands over the tag.
+#[tokio::test]
+async fn py_tagged_router() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("app/__init__.py", ""),
+            (
+                "app/main.py",
+                "from fastapi import FastAPI\n\nfrom .routes import items, login\n\napp = \
+                 FastAPI()\napp.include_router(login.router)\napp.include_router(items.router)\n",
+            ),
+            ("app/routes/__init__.py", ""),
+            (
+                "app/routes/login.py",
+                "from fastapi import APIRouter\n\nrouter = APIRouter(tags=[\"login\"])\n\n\n\
+                 @router.post(\"/login/access-token\")\ndef login_access_token() -> dict:\n    \
+                 return {}\n\n\n@router.post(\"/password-recovery/{email}\")\ndef \
+                 recover_password(email: str) -> dict:\n    return {\"email\": email}\n",
+            ),
+            (
+                "app/routes/items.py",
+                "from fastapi import APIRouter\n\nrouter = APIRouter(prefix=\"/items\", \
+                 tags=[\"things\"])\n\n\n@router.get(\"/\")\ndef read_items() -> list:\n    \
+                 return []\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("POST /login/access-token", "app/routes/login.py#L6-L8", "login"),
+            ("POST /password-recovery/{email}", "app/routes/login.py#L11-L13", "password-recovery"),
+            ("GET /items/", "app/routes/items.py#L6-L8", "things"),
+        ],
+        &[],
+    );
+    let answer = claim("login.post-access-token");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [
+            ("start", "app/main.py", "start"),
+            ("POST /login/access-token", "app/routes/login.py", "login"),
+            ("POST /password-recovery/{email}", "app/routes/login.py", "login"),
+            ("GET /items/", "app/routes/items.py", "items"),
+        ]
+    );
+    for id in
+        ["id `login.post-access-token`;", "id `login.post-password-recovery-email`;", "id `items`;"]
+    {
+        assert!(turns[0].contains(id), "{id} is in the brief: {}", turns[0]);
+    }
+    for stem in ["`password-recovery`", "`things`"] {
+        assert!(!turns[0].contains(&format!("stem {stem}")), "gave way: {}", turns[0]);
+    }
+}
+
+// The survey names a surface under `start` — the bootstrap's stem, which
+// the caller names itself — and the finding sends the answer back for the
+// stem of what a caller does through the surface; the corrected answer is
+// accepted, and the run goes on to mine.
+#[tokio::test]
+async fn py_start_stem() {
+    let project = scratch();
+    modules(&project, &PY_APP);
+    let strayed = inventory(
+        &[
+            ("POST /api/orders", "app/routers/orders.py#L8-L10", "start"),
+            ("GET /api/orders/{order_id}", "app/routers/orders.py#L13-L15", "orders"),
+            ("GET /health", "app/routers/health.py#L6-L8", "health"),
+        ],
+        &[],
+    );
+    let corrected = py_app_inventory();
+    let answer = answer();
+
+    let model = PYTHON
+        .run(&project, ScriptedModel::answering([&strayed, &corrected, &answer, &answer]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "two survey rounds, one seam, one for the inline value");
+    for request in &seen[..2] {
+        system(request, prompt::survey(emery_python::PROSE));
+    }
+    system(&seen[2], prompt::extract(emery_python::PROSE));
+    let exchanges = model.exchanges();
+    let finding = exchanges[0].outcome.as_ref().expect_err("the `start` stem is refused");
+    assert!(
+        finding.contains(
+            "- surface `POST /api/orders`: `start` is the bootstrap's stem, which the caller names \
+             itself; give the surface the stem of what a caller does through it"
+        ),
+        "the finding names the surface and the stem: {finding}"
+    );
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected inventory is accepted");
+    assert_eq!(surfaces(&seen[2].messages[0]).len(), 4, "{}", seen[2].messages[0]);
+}
+
+// A module the facts list a decorated task in — a worker nothing imports —
+// that no named surface reaches and the answer does not list under
+// `unreached` is a finding, naming the module; the answer that names the
+// task's surface is accepted, and the module is that surface's to reach.
+#[tokio::test]
+async fn py_unplaced() {
+    let project = scratch();
+    modules(&project, &LEDGER);
+    let partial = inventory(
+        &[
+            ("import command", "src/ledger/cli.py#L12-L15", "import"),
+            ("serve command", "src/ledger/cli.py#L18-L20", "serve"),
+            ("nightly job", "src/ledger/jobs.py#L8", "nightly"),
+        ],
+        &["src/ledger/hooks.py"],
+    );
+    let complete = ledger_inventory();
+    let answer = claim("invoices.remind");
+
+    let model = PYTHON
+        .run(&project, ScriptedModel::answering([&partial, &complete, &answer, &answer]))
+        .await;
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 4, "two survey rounds, one seam, one for the inline value");
+    let exchanges = model.exchanges();
+    let finding = exchanges[0].outcome.as_ref().expect_err("the unplaced worker is refused");
+    assert!(
+        finding.contains(
+            "- one module the facts list a registration or declaration in is reached by no \
+             surface you named and not listed under `unreached`: `src/ledger/worker.py`;"
+        ),
+        "the finding names the module: {finding}"
+    );
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the completed inventory is accepted");
+    let turn = &seen[2].messages[0];
+    assert_eq!(surfaces(turn).len(), 5, "{turn}");
+    assert!(turn.contains("id `invoices`; reaches `src/ledger/bus.py`."), "{turn}");
+}
+
+// A view set handed to a router by name is one surface at the registration:
+// the literal gives the stem, the class's actions each give an id beside
+// the surface's own — a verb method would, an undecorated or private one
+// does not — and the survey's facts list the registration alone, never an
+// action's decorator as a surface of its own.
+#[tokio::test]
+async fn py_viewset() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            DJANGO[0],
+            ("shop/__init__.py", ""),
+            ("shop/settings.py", "ROOT_URLCONF = \"shop.urls\"\n"),
+            (
+                "shop/urls.py",
+                "from rest_framework.routers import DefaultRouter\n\nfrom orders.views import \
+                 OrderViewSet\n\nrouter = DefaultRouter()\nrouter.register(\"orders\", \
+                 OrderViewSet)\nurlpatterns = router.urls\n",
+            ),
+            ("orders/__init__.py", ""),
+            (
+                "orders/views.py",
+                "from rest_framework.decorators import action\nfrom rest_framework.viewsets \
+                 import ViewSet\n\nfrom .services import cancel, recent\n\n\nclass \
+                 OrderViewSet(ViewSet):\n    def list(self, request):\n        return \
+                 recent()\n\n    @action(detail=True, methods=[\"post\"])\n    def cancel(self, \
+                 request, pk=None):\n        return cancel(pk)\n\n    def _audit(self) -> \
+                 None:\n        pass\n",
+            ),
+            (
+                "orders/services.py",
+                "def recent() -> list:\n    return []\n\n\ndef cancel(pk: int) -> dict:\n    \
+                 return {\"id\": pk}\n",
+            ),
+        ],
+    );
+    let survey = inventory(&[("orders view set", "shop/urls.py#L6", "orders")], &[]);
+
+    let model = PYTHON.mined(&project, &survey, 1).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    let registration = "- `shop/urls.py#L6` — `router.register` led by `\"orders\"` handed a \
+                        function, through `rest_framework` as `DefaultRouter`";
+    assert!(facts.contains(registration), "{registration} is among the facts: {facts}");
+    assert!(
+        !facts.contains("`@action` on `OrderViewSet.cancel`"),
+        "an action of a handed view set is the registration's to carry, not a decorated surface \
+         of its own: {facts}"
+    );
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("start", "manage.py", "start"), ("orders view set", "shop/urls.py", "orders")]
+    );
+    assert!(
+        turns[0].contains(
+            ": registered L6 at module level; through `rest_framework`; class `OrderViewSet` \
+             handed; methods `cancel` L11–L13; ids `orders`, `orders.cancel`; reaches \
+             `orders/views.py`, `orders/services.py`."
+        ),
+        "the class carries its actions as ids: {}",
+        turns[0]
+    );
+}
+
+// A library's package `__init__` only imports and lists `__all__`, so the
+// tree has no bootstrap; the survey turn lists what it re-exports, one hop,
+// at the modules that declare them — an enumeration and a dataclass of
+// fields and properties alone declare data, and are none — and the surfaces
+// the survey names there are read at their declarations: a class carries an
+// id per public method beside its own, a private or a dunder method none; a
+// function reaches what it imports.
+#[tokio::test]
+async fn py_exports() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("pyproject.toml", "[project]\nname = \"money\"\n"),
+            (
+                "src/money/__init__.py",
+                "from .money import Currency, Money, Rate\nfrom .parse import ParseError, parse\n\n\
+                 __all__ = [\"Currency\", \"Money\", \"Rate\", \"parse\", \"ParseError\"]\n",
+            ),
+            (
+                "src/money/money.py",
+                "from dataclasses import dataclass\nfrom enum import Enum\n\n\nclass Currency(str, \
+                 Enum):\n    GBP = \"GBP\"\n    EUR = \"EUR\"\n\n    @property\n    def symbol(self) \
+                 -> str:\n        return self.value.lower()\n\n\n@dataclass(frozen=True)\nclass \
+                 Rate:\n    currency: Currency\n    value: int\n\n    @property\n    def \
+                 inverse(self) -> int:\n        return -self.value\n\n\n@dataclass(frozen=True)\n\
+                 class Money:\n    amount: int\n    currency: Currency\n\n    def add(self, other: \
+                 \"Money\") -> \"Money\":\n        return Money(self.amount + other.amount, \
+                 self.currency)\n\n    def _check(self) -> None:\n        pass\n\n    def \
+                 __str__(self) -> str:\n        return str(self.amount)\n",
+            ),
+            (
+                "src/money/parse.py",
+                "from .money import Money\n\n\nclass ParseError(ValueError):\n    pass\n\n\ndef \
+                 parse(text: str) -> Money:\n    return Money(int(text), \"GBP\")\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("Money", "src/money/money.py#L24-L36", "money"),
+            ("parse", "src/money/parse.py#L8-L9", "parse"),
+        ],
+        &["src/money/__init__.py"],
+    );
+    let answer = claim("parse.text");
+
+    let model = PYTHON.run(&project, ScriptedModel::answering([&survey, &answer, &answer])).await;
+
+    let seen = model.seen();
+    let facts = &seen[0].messages[0];
+    for fact in [
+        "No bootstrap runs at load",
+        "- `src/money/__init__.py` re-exports from `src/money/money.py`, where each is declared: \
+         `Money` (class) L24–L36",
+        "- `src/money/__init__.py` re-exports from `src/money/parse.py`, where each is declared: \
+         `ParseError` (class) L4–L5, `parse` (function) L8–L9",
+    ] {
+        assert!(facts.contains(fact), "{fact} is among the facts: {facts}");
+    }
+    for data in ["`Currency`", "`Rate`"] {
+        assert!(
+            !facts.contains(data),
+            "{data} declares data alone, no export a caller calls: {facts}"
+        );
+    }
+    let turns = PYTHON.surveyed(&model, 1);
+    assert_eq!(
+        surfaces(&turns[0]),
+        [("Money", "src/money/money.py", "money"), ("parse", "src/money/parse.py", "parse")]
+    );
+    assert!(
+        turns[0].contains(
+            ": exported class L24–L36; methods `add` L29–L30; ids `money`, `money.add`; reaches \
+             nothing beyond its entry."
+        ),
+        "public methods only, each an id — a private or a dunder one none: {}",
+        turns[0]
+    );
+    assert!(
+        turns[0].contains(": exported function L8–L9; id `parse`; reaches `src/money/money.py`."),
+        "{}",
+        turns[0]
+    );
+}
+
+// The `type` claims are the declarations the parser read — every exported
+// enum, alias, dataclass, and model class of the modules the seams reach,
+// anchored at its lines; one a module keeps to itself is none — and a
+// `type` the model answers gives way to them; an inline value's
+// declarations are copied too, with no file to anchor in.
+#[tokio::test]
+async fn py_types() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("pyproject.toml", "[project]\nname = \"money\"\n"),
+            ("src/money/__init__.py", "from .money import Money, parse\n"),
+            (
+                "src/money/money.py",
+                "from dataclasses import dataclass\nfrom enum import Enum\nfrom typing import \
+                 Literal\n\nfrom pydantic import BaseModel\n\nCurrency = Literal[\"GBP\", \
+                 \"EUR\"]\n\n\nclass Rounding(Enum):\n    BANKERS = 1\n    HALF_UP = 2\n\n\ntype \
+                 Adjust = int\n\n\n@dataclass\nclass Money:\n    amount: int\n    currency: \
+                 Currency\n\n    def add(self, other: \"Money\") -> \"Money\":\n        return \
+                 Money(self.amount + other.amount, self.currency)\n\n\nclass Order(BaseModel):\n    \
+                 id: str\n    total: Money\n\n\nclass _Ledger:\n    entries: list = []\n\n\ndef \
+                 parse(text: str) -> Money:\n    return Money(int(text), \"GBP\")\n",
+            ),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("Money", "src/money/money.py#L18-L24", "money"),
+            ("parse", "src/money/money.py#L36-L37", "parse"),
+        ],
+        &["src/money/__init__.py"],
+    );
+    let answered = serde_json::json!({
+        "claims": [
+            { "kind": "requirement", "id": "parse.text", "statement": "Parses an amount." },
+            { "kind": "type", "name": "Phantom", "signature": "class Phantom: ..." }
+        ]
+    })
+    .to_string();
+
+    let model = PYTHON
+        .types(
+            &project,
+            "class Inline:\n    id: str\n\n\nclass _Local:\n    n: int\n",
+            "Inline",
+            &["Currency", "Rounding", "Adjust", "Money", "Order"],
+            ScriptedModel::answering([&survey, &answered, &answered]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A decorated `def` serves a typed route under its blueprint's mount: a
+// verb decorator by its verb, a `route` by its `methods=`, a trailing `/`
+// dropped and a typed parameter spelled `{name}`; the bootstrap serves none,
+// and a value is never surveyed, so it carries none.
+#[tokio::test]
+async fn py_contracts() {
+    let project = scratch();
+    modules(&project, &FLASK);
+    let survey = inventory(
+        &[
+            ("POST /orders/", "app/orders/routes.py#L6-L8", "orders"),
+            ("GET /orders/<int:order_id>", "app/orders/routes.py#L11-L13", "orders"),
+            ("POST /auth/login", "app/auth/routes.py#L6-L8", "auth"),
+        ],
+        &[],
+    );
+    let answer = claim("orders.create");
+
+    let model = PYTHON
+        .contracts(
+            &project,
+            "POOL = \"o-1\"\n",
+            &[
+                ("auth", "route", "POST /auth/login", "app/auth/routes.py#L6-L8"),
+                (
+                    "orders.get-order-id",
+                    "route",
+                    "GET /orders/{order_id}",
+                    "app/orders/routes.py#L11-L13",
+                ),
+                ("orders.post", "route", "POST /orders", "app/orders/routes.py#L6-L8"),
+            ],
+            ScriptedModel::answering([&survey, &answer, &answer]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
+}
+
+// A registration by a call named for its verb serves a typed route at the
+// call, a `{id}` parameter kept as spelled; a route a `path` or `url`
+// registers, or an `add_url_rule` whose `methods=` lists more than one verb
+// or is non-literal, is left unrouted rather than typed `GET`.
+#[tokio::test]
+async fn py_route_calls() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("app/__init__.py", ""),
+            (
+                "app/server.py",
+                "from aiohttp import web\n\nfrom .handlers import create, update\n\nALLOWED = \
+                 [\"POST\"]\napp = web.Application()\napp.add_routes([\n    web.post(\"/orders\", \
+                 create),\n    web.patch(\"/orders/{id}\", update),\n])\n\
+                 app.add_url_rule(\"/multi\", view_func=create, methods=[\"GET\", \"POST\"])\n\
+                 app.add_url_rule(\"/dynamic\", view_func=create, methods=ALLOWED)\n",
+            ),
+            (
+                "app/handlers.py",
+                "async def create(request):\n    return {}\n\n\nasync def update(request):\n    \
+                 return {}\n",
+            ),
+            (
+                "app/urls.py",
+                "from django.urls import path\n\nfrom .views import index\n\nurlpatterns = \
+                 [\n    path(\"\", index, name=\"index\"),\n]\n",
+            ),
+            ("app/views.py", "def index(request):\n    return {}\n"),
+        ],
+    );
+    let survey = inventory(
+        &[
+            ("POST /orders", "app/server.py#L8", "orders"),
+            ("PATCH /orders/{id}", "app/server.py#L9", "orders"),
+            ("multi", "app/server.py#L11", "multi"),
+            ("dynamic", "app/server.py#L12", "dynamic"),
+            ("index", "app/urls.py#L6", "index"),
+        ],
+        &[],
+    );
+    let answer = claim("orders.create");
+
+    let model = PYTHON
+        .contracts(
+            &project,
+            "POOL = \"o-1\"\n",
+            &[
+                ("orders.create", "route", "POST /orders", "app/server.py#L8"),
+                ("orders.update", "route", "PATCH /orders/{id}", "app/server.py#L9"),
+            ],
+            ScriptedModel::answering([&survey, &answer, &answer]),
+        )
+        .await;
+
+    assert_eq!(model.seen().len(), 3, "the survey, one seam over the tree, one over the value");
 }
