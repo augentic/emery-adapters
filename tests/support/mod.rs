@@ -2,12 +2,13 @@
 
 #![expect(dead_code, reason = "shared by suites that each use a subset")]
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnia::{ExitStatus, FutureResult, Telemetry};
-use omnia_test::host::{Backends, Deployment, Scratch, ScriptedModel};
+use omnia::{ExitStatus, FutureResult, SourceSpec, Telemetry};
+use omnia_test::host::{Backends, Deployment, Run, Scratch, ScriptedModel, precompiled};
 use omnia_wasi_model::{Answer, Error, Limits, ModelClient, Request, ToolHost, WasiModel};
 use omnia_wasi_otel::OtelClient;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
@@ -143,6 +144,26 @@ pub async fn run<M: Strict>(adapter: &str, project: &Scratch, args: &[&str], mod
     drive(test_programs::SOURCE_EXTRACT, adapter, project, false, args, model).await
 }
 
+/// Runs the source driver with captured streams and returns the [`Run`].
+///
+/// `project` is mounted read-only as `.`. Neither the exit status nor the
+/// model script is asserted, so the caller inspects refusals or shares one
+/// [`ScriptedModel`] across invocations.
+///
+/// # Panics
+///
+/// Panics when deployment fails or the guest traps.
+pub async fn run_captured<M: ModelClient + Clone + 'static>(
+    adapter: &str, project: &Scratch, args: &[&str], model: M,
+) -> Run {
+    let backends = Backends::defaults().await.model(model);
+    deployment(test_programs::SOURCE_EXTRACT, adapter, project, false, args)
+        .captured()
+        .run_host::<WasiModel, _>(backends)
+        .await
+        .expect("the caller runs")
+}
+
 /// Runs the target driver in the mode `args` names against `adapter`.
 ///
 /// `project` is mounted writable as `.`, since an init scaffolds the layout in
@@ -171,16 +192,39 @@ async fn drive<M: Strict>(
     model
 }
 
+/// Extracts the trailing JSON failure envelope from `stderr` past guest tracing lines.
+#[must_use]
+pub fn envelope(stderr: &str) -> &str {
+    for marker in ["\n{\n  \"error\"", "\n{\"error\"", "{\n  \"error\"", "{\"error\""] {
+        if let Some(idx) = stderr.rfind(marker) {
+            let start = idx + usize::from(marker.starts_with('\n'));
+            return &stderr[start..];
+        }
+    }
+    stderr.rfind('{').map_or(stderr, |start| &stderr[start..])
+}
+
 // No level is named: command mode's `info` default is the shipped runtime's on a bare run.
 fn deployment(
     driver: &str, adapter: &str, project: &Scratch, writable: bool, args: &[&str],
 ) -> Deployment {
     Deployment::new()
-        .guest("caller", driver)
-        .guest(test_programs::ADAPTER, adapter)
+        .guest("caller", cached(driver))
+        .guest(test_programs::ADAPTER, cached(adapter))
         .command("caller")
         .mount(project.mount(writable))
         .args(args.iter().copied())
+}
+
+fn cached(wasm: &str) -> SourceSpec {
+    static CACHE: Mutex<BTreeMap<String, SourceSpec>> = Mutex::new(BTreeMap::new());
+    let hit = CACHE.lock().expect("precompiled cache").get(wasm).cloned();
+    if let Some(spec) = hit {
+        return spec;
+    }
+    let spec = precompiled(wasm).expect("component precompiles");
+    CACHE.lock().expect("precompiled cache").insert(wasm.to_owned(), spec.clone());
+    spec
 }
 
 /// Runs an adapter under recording telemetry and returns its model and spans.
