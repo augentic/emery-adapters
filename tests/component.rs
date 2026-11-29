@@ -140,6 +140,48 @@ fn omnia_union_rules_follow_template() {
     }
 }
 
+fn assert_omnia_stem(project: &Scratch) {
+    for path in [
+        "crates/orders/Cargo.toml",
+        "crates/orders/build.rs",
+        "crates/orders/guest.rs",
+        "crates/orders/src/lib.rs",
+        "crates/orders/tests/support/mod.rs",
+    ] {
+        assert!(
+            project.read(path).is_some(),
+            "the tree holds `{path}`, scaffolded through the lend"
+        );
+    }
+    let text = |path: &str| {
+        String::from_utf8(project.read(path).unwrap_or_else(|| panic!("the tree holds `{path}`")))
+            .expect("UTF-8")
+    };
+    let manifest = text("crates/orders/Cargo.toml");
+    for line in [
+        "name = \"orders-guest\"\npath = \"guest.rs\"\ncrate-type = [\"cdylib\"]\n",
+        "omnia-test = { workspace = true, features = [\"build\"] }\n",
+        "omnia-test = { workspace = true, features = [\"host\"] }\n",
+        "omnia-wasi-websocket.workspace = true\n",
+    ] {
+        assert!(manifest.contains(line), "the stem manifest carries `{line}`: {manifest}");
+    }
+    assert!(
+        text("crates/orders/build.rs")
+            .contains(".package(\"orders\")\n        .examples([\"orders-guest\"])"),
+        "the stem's `build.rs` compiles `orders-guest`"
+    );
+    assert!(
+        text("crates/orders/guest.rs").contains("orders::handlers().into_router()"),
+        "the stem's `guest.rs` exports the stem's handlers"
+    );
+    assert!(
+        text("crates/orders/tests/support/mod.rs")
+            .contains("precompiled(ORDERS_GUEST).expect(\"guest precompiles\")"),
+        "the stem's test support boots `ORDERS_GUEST`"
+    );
+}
+
 // The survey turn opens first under `survey.md`, and the subject the code
 // derives at the anchor the answer named reaches the seam: the outline
 // reader ran as a guest over the lent tree.
@@ -361,12 +403,12 @@ async fn emery_omnia() {
         "the brief carries the scaffold section: {}",
         seen[0].messages[0]
     );
-    for path in ["crates/orders/Cargo.toml", "crates/orders/src/lib.rs"] {
-        assert!(
-            project.read(path).is_some(),
-            "the tree holds `{path}`, scaffolded through the lend"
-        );
-    }
+    assert!(
+        seen[0].messages[0].contains("cargo check --target wasm32-wasip3"),
+        "the check loop targets `wasm32-wasip3`: {}",
+        seen[0].messages[0]
+    );
+    assert_omnia_stem(&project);
     let text = |path: &str| {
         String::from_utf8(project.read(path).unwrap_or_else(|| panic!("the tree holds `{path}`")))
             .expect("UTF-8")

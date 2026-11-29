@@ -1,10 +1,10 @@
 //! Builds each slice of a plan into an Omnia guest in Rust, and verifies the integrated tree.
 //!
 //! Initialises the repository with the guest template of [`omnia_template`],
-//! scaffolds each slice into its stem's member crate whose routers the root
+//! scaffolds each slice into its stem's member crate whose handlers the root
 //! component merges, holds the tree to the layout's rules before accepting a
 //! report or verdict, and runs `cargo clippy`, `cargo test`, and the
-//! `wasm32-wasip2` check at each slice and wave.
+//! `wasm32-wasip3` check at each slice and wave.
 
 mod layout;
 mod scaffold;

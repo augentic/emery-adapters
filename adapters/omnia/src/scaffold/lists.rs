@@ -69,7 +69,7 @@ pub enum Place {
     // on the line after the anchor's, or, for an anchor opening an array,
     // as the array's last entry.
     After(&'static str),
-    // The topic table: the end of the file.
+    // The topic table or a stem's `[dependencies]`: the end of the file.
     FileEnd,
     // Among the `pub mod` lines of a stem's entry, in the order the
     // formatter keeps them; before its first `use`, a blank line between,

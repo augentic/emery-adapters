@@ -14,9 +14,7 @@ use super::names::escape;
 use super::reference::{self, Gate, Laid, Needs, Wire};
 use super::stem::{Consumer, Handler, Kind, Stem};
 use super::{Scaffold, registration, render, trigger};
-use crate::layout::{ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
-
-const CHECK: &str = "cargo check --target wasm32-wasip2 && cargo +nightly fmt --all -- --check";
+use crate::layout::{CHECK, ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
 
 const HELD: &str =
     "The tree already held it, so nothing was written over it; read it for what stands.";

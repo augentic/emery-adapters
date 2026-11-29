@@ -20,10 +20,14 @@ use crate::syntax;
 pub const ENTRY: &str = "src/lib.rs";
 pub const TOPICS: &str = "crates/common/src/topic.rs";
 
+// The guest and formatter tail of a slice's loop command.
+pub const CHECK: &str = "cargo check --target wasm32-wasip3 && cargo +nightly fmt --all -- --check";
+
 // The stem's manifest before `[dependencies]`, as the layout reference
-// spells it: `[package]`, `[lints]`, `[target..dev-dependencies]`, and the
-// `[dependencies]` header itself. Every line outside `[dependencies]`'s
-// entries stands as scaffolded whichever slice's turn edits the manifest.
+// spells it: `[package]`, `[lints]`, `[[example]]`, `[build-dependencies]`,
+// `[target..dev-dependencies]`, and the `[dependencies]` header itself.
+// Every line outside `[dependencies]`'s entries stands as scaffolded
+// whichever slice's turn edits the manifest.
 pub const STEM_MANIFEST_HEADER: &str = r#"[package]
 name = "<package>"
 description = "The `<stem>` stem"
@@ -35,18 +39,147 @@ version.workspace = true
 [lints]
 workspace = true
 
-# Target-gated so the guest's wasm32 dependency graph never sees the doubles.
+[[example]]
+name = "<package>-guest"
+path = "guest.rs"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+omnia-test = { workspace = true, features = ["build"] }
+
+# Target-gated so the guest's wasm32 dependency graph never sees the host.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-omnia-test = { workspace = true, features = ["guest"] }
+bytes.workspace = true
+omnia.workspace = true
+omnia-test = { workspace = true, features = ["host"] }
+omnia-wasi-blobstore.workspace = true
+omnia-wasi-config.workspace = true
+omnia-wasi-docstore.workspace = true
+omnia-wasi-http.workspace = true
+omnia-wasi-identity.workspace = true
+omnia-wasi-keyvalue.workspace = true
+omnia-wasi-messaging.workspace = true
+omnia-wasi-otel.workspace = true
+omnia-wasi-sql.workspace = true
+omnia-wasi-websocket.workspace = true
 tokio.workspace = true
 
 # One line per crate the stem's files use, each added at the end.
 [dependencies]"#;
 
+const STEM_BUILD_SCRIPT: &str = r#"//! Compiles `guest.rs`, the stem's handlers as one component, to
+//! `wasm32-wasip3` for the suites under `tests/`, and generates `gen.rs`
+//! with its path constant (`<guest_const>`) for them to `include!`.
+
+fn main() {
+    omnia_test::build::Components::in_workspace("../..")
+        .package("<package>")
+        .examples(["<package>-guest"])
+        // `Cargo.lock` is outside the dep-info the nested build emits.
+        .track(["Cargo.lock"])
+        .build()
+        .write_gen("gen.rs");
+}
+"#;
+
+const STEM_GUEST: &str = r#"//! The stem's handlers as one component, for the suites under `tests/`.
+
+#![cfg(target_arch = "wasm32")]
+
+use omnia_sdk::{Router, http, messaging};
+
+fn router() -> Router {
+    <ident>::handlers().into_router()
+}
+
+http::export!(router);
+messaging::export!(router);
+"#;
+
+const STEM_TEST_SUPPORT: &str = r#"//! The stem's component, booted over the backends a suite seeds.
+
+use omnia::{Provides, Runtime};
+use omnia_test::host::{Backends, Deployment, precompiled};
+use omnia_wasi_blobstore::WasiBlobStore;
+use omnia_wasi_config::WasiConfig;
+use omnia_wasi_docstore::WasiDocStore;
+use omnia_wasi_http::WasiHttp;
+use omnia_wasi_identity::WasiIdentity;
+use omnia_wasi_keyvalue::WasiKeyValue;
+use omnia_wasi_messaging::WasiMessaging;
+use omnia_wasi_otel::WasiOtel;
+use omnia_wasi_sql::WasiSql;
+use omnia_wasi_websocket::WasiWebSocket;
+
+include!(concat!(env!("OUT_DIR"), "/gen.rs"));
+
+const _: () = {
+    let _ = boot::<Backends>;
+};
+
+/// Boots the stem's component over `backends`, with every host it imports.
+pub async fn boot<B>(backends: B) -> Runtime<B>
+where
+    B: Provides<WasiBlobStore>
+        + Provides<WasiConfig>
+        + Provides<WasiDocStore>
+        + Provides<WasiHttp>
+        + Provides<WasiIdentity>
+        + Provides<WasiKeyValue>
+        + Provides<WasiMessaging>
+        + Provides<WasiOtel>
+        + Provides<WasiSql>
+        + Provides<WasiWebSocket>,
+{
+    let guest = precompiled(<guest_const>).expect("guest precompiles");
+    Deployment::new()
+        .guest("<package>", guest)
+        .boot(backends, |deployment| {
+            deployment.host::<WasiBlobStore>()?;
+            deployment.host::<WasiConfig>()?;
+            deployment.host::<WasiDocStore>()?;
+            deployment.host::<WasiHttp>()?;
+            deployment.host::<WasiIdentity>()?;
+            deployment.host::<WasiKeyValue>()?;
+            deployment.host::<WasiMessaging>()?;
+            deployment.host::<WasiOtel>()?;
+            deployment.host::<WasiSql>()?;
+            deployment.host::<WasiWebSocket>()?;
+            Ok(())
+        })
+        .await
+        .expect("runtime boots")
+}
+"#;
+
+fn stem_of_dir(dir: &str) -> &str {
+    if dir == "common-stem" { "common" } else { dir }
+}
+
 // The stem's manifest header for `dir`, a crate directory under `crates/`.
 pub fn stem_manifest_header(dir: &str) -> String {
-    let stem = if dir == "common-stem" { "common" } else { dir };
+    let stem = stem_of_dir(dir);
     STEM_MANIFEST_HEADER.replace("<package>", &package(stem)).replace("<stem>", stem)
+}
+
+// The stem's `build.rs` for `dir`, a crate directory under `crates/`.
+pub fn stem_build_script(dir: &str) -> String {
+    let pkg = package(stem_of_dir(dir));
+    let guest_const = format!("{}_GUEST", pkg.replace('-', "_").to_uppercase());
+    STEM_BUILD_SCRIPT.replace("<package>", &pkg).replace("<guest_const>", &guest_const)
+}
+
+// The stem's `guest.rs` for `dir`, a crate directory under `crates/`.
+pub fn stem_guest(dir: &str) -> String {
+    let ident = package(stem_of_dir(dir)).replace('-', "_");
+    STEM_GUEST.replace("<ident>", &ident)
+}
+
+// The stem's `tests/support/mod.rs` for `dir`, a crate directory under `crates/`.
+pub fn stem_test_support(dir: &str) -> String {
+    let pkg = package(stem_of_dir(dir));
+    let guest_const = format!("{}_GUEST", pkg.replace('-', "_").to_uppercase());
+    STEM_TEST_SUPPORT.replace("<package>", &pkg).replace("<guest_const>", &guest_const)
 }
 
 // The crates every stem's manifest names, whether or not each module
