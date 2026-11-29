@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnia::{ExitStatus, FutureResult, HostCtx, Provides, Telemetry};
+use omnia::{ExitStatus, FutureResult, Telemetry};
 use omnia_test::host::{Backends, Deployment, Scratch, ScriptedModel};
 use omnia_wasi_model::{Answer, Error, Limits, ModelClient, Request, ToolHost, WasiModel};
-use omnia_wasi_otel::{OtelClient, WasiOtel};
+use omnia_wasi_otel::OtelClient;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use tracing::Instrument as _;
@@ -48,7 +48,7 @@ impl Barrier {
 
     // The diagnostic once a hold has expired.
     fn serialised(&self) -> Error {
-        Error::Backend(format!(
+        Error::Unavailable(format!(
             "completion held {HOLD:?} without {} pending at once: the host serialises one \
              guest's completions",
             self.parties
@@ -200,38 +200,13 @@ pub async fn traced<M: Strict>(
     Telemetry::new("adapter-tests").filter("info").build().expect("host telemetry installs");
 
     let otel = Recording::default();
-    let backends = Traced {
-        model: model.clone(),
-        otel: otel.clone(),
-    };
+    let backends = Backends::defaults().await.model(model.clone()).otel(otel.clone());
     let status = deployment(test_programs::SOURCE_EXTRACT, adapter, project, false, args)
-        .run(backends, |deployment| {
-            deployment.host::<WasiModel, Traced<M>>()?;
-            deployment.host::<WasiOtel, Traced<M>>()?;
-            Ok(())
-        })
+        .run_host::<WasiModel, _>(backends)
         .instrument(tracing::info_span!("adapter_test"))
         .await
         .expect("the caller runs");
     assert_eq!(status, ExitStatus::SUCCESS, "the driver's checks failed against `{adapter}`");
     model.script().assert_exhausted();
     (model, otel)
-}
-
-#[derive(Clone, Debug)]
-struct Traced<M> {
-    model: M,
-    otel: Recording,
-}
-
-impl<M: ModelClient + Clone> Provides<WasiModel> for Traced<M> {
-    fn borrow(&mut self) -> <WasiModel as HostCtx>::Borrow<'_> {
-        &mut self.model
-    }
-}
-
-impl<M: ModelClient + Clone> Provides<WasiOtel> for Traced<M> {
-    fn borrow(&mut self) -> <WasiOtel as HostCtx>::Borrow<'_> {
-        &mut self.otel
-    }
 }

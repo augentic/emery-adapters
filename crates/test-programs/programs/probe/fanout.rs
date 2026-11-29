@@ -2,7 +2,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use emery_sdk::{Context, Doc, Error, Evidence, Metadata, Model, Seam, SourceAdapter, SourceKind};
+use emery_sdk::{Context, Doc, Error, Evidence, Metadata, Seam, SourceAdapter, SourceKind};
 
 const PROSE: &[Doc] = &[Doc {
     path: "extract.md",
@@ -18,7 +18,7 @@ impl SourceAdapter for Adapter {
         }
     }
 
-    async fn extract<P: Model>(ctx: &Context<'_, P>) -> Result<Evidence, Error> {
+    async fn extract(ctx: &Context) -> Result<Evidence, Error> {
         let seams = [
             Seam::note("The first half of the source."),
             Seam::note("The second half of the source."),

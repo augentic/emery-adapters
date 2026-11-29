@@ -7,37 +7,10 @@
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
-use std::num::NonZeroU32;
 use std::path::Path;
 
 use emery_sdk::target::{self, Grant, MergeRule, Metadata, Outcome, TargetAdapter, Task};
-use emery_sdk::{Doc, Error, Model, server_error, tracing};
-
-const RULES: &[MergeRule] = &[
-    MergeRule::ours("package-lock.json"),
-    MergeRule::union("src/index.ts"),
-    MergeRule::union("**/index.ts"),
-];
-const NPM: Grant = Grant {
-    egress: &["registry.npmjs.org"],
-    read: &[],
-    env: &[],
-};
-const NVM: Grant = Grant {
-    egress: &[],
-    read: &["~/.nvm/versions/node"],
-    env: &[],
-};
-const VOLTA: Grant = Grant {
-    egress: &[],
-    read: &["~/.volta"],
-    env: &[("VOLTA_HOME", "~/.volta")],
-};
-const FNM: Grant = Grant {
-    egress: &[],
-    read: &["~/.local/share/fnm"],
-    env: &[],
-};
+use emery_sdk::{Doc, Error, server_error, tracing};
 
 /// The adapter implementation.
 pub struct Adapter;
@@ -45,15 +18,24 @@ pub struct Adapter;
 impl TargetAdapter for Adapter {
     fn metadata() -> Metadata {
         Metadata {
-            rules: RULES,
-            grants: &[NPM, NVM, VOLTA, FNM],
-            budget: NonZeroU32::new(12),
+            rules: vec![
+                MergeRule::ours("package-lock.json"),
+                MergeRule::union("src/index.ts"),
+                MergeRule::union("**/index.ts"),
+            ],
+            grants: vec![
+                Grant::new().egress(["registry.npmjs.org"]),
+                Grant::new().read(["~/.nvm/versions/node"]),
+                Grant::new().read(["~/.volta"]).env([("VOLTA_HOME", "~/.volta")]),
+                Grant::new().read(["~/.local/share/fnm"]),
+            ],
+            budget: Some(12),
         }
     }
 
-    async fn run<P: Model>(task: Task<'_, P>) -> Result<Outcome, Error> {
+    async fn run(task: Task) -> Result<Outcome, Error> {
         match task {
-            Task::Init(ctx) => init(ctx.workspace).map(|()| Outcome::Initialised),
+            Task::Init(ctx) => init(&ctx.workspace).map(|()| Outcome::Initialised),
             Task::Build(ctx) => {
                 target::build(&ctx, PROSE, |_| Ok(Vec::new())).await.map(Outcome::Built)
             }

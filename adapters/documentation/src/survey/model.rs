@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use emery_sdk::survey::{Facts, Inventory, Lines, Surface};
-use emery_sdk::{Context, Error, Model, serde_json, tracing};
+use emery_sdk::{Context, Doc, Error, serde_json, tracing};
 
 use super::structure::{self, Kind};
 use super::subjects::Prepared;
@@ -20,9 +20,7 @@ pub struct Subject {
 }
 
 impl Prepared<'_> {
-    pub async fn inventory<P: Model>(
-        &self, ctx: &Context<'_, P>, docs: &'static [emery_sdk::Doc],
-    ) -> Result<Inventory, Error> {
+    pub async fn inventory(&self, ctx: &Context, docs: &[Doc]) -> Result<Inventory, Error> {
         let source = self.source;
         let modules: Vec<String> = self.documents.iter().map(|doc| doc.path.clone()).collect();
         let text = self.facts();

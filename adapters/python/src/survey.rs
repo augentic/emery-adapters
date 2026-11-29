@@ -10,7 +10,7 @@ use std::path::Path;
 use emery_sdk::survey::code::{Listing, Parsed};
 use emery_sdk::survey::{self, Survey};
 use emery_sdk::workspace::{self, Entry};
-use emery_sdk::{Context, Error, Model, SourceContent, bad_request};
+use emery_sdk::{Context, Error, SourceContent, bad_request};
 
 use self::dialect::DIALECT;
 use self::parse::Module;
@@ -19,7 +19,7 @@ use crate::PROSE;
 
 pub const DATA_EXTENSIONS: &[&str] = &["json", "yaml", "yml", "toml", "csv", "ini"];
 
-pub async fn survey<P: Model>(ctx: &Context<'_, P>) -> Result<Survey, Error> {
+pub async fn survey(ctx: &Context) -> Result<Survey, Error> {
     let source = &ctx.input.name;
 
     let workspace = match &ctx.input.content {

@@ -87,8 +87,12 @@ fn led(request: &Seen, docs: &[Doc], prompt: &str) {
 // its turns, as the host records it.
 fn granted<A: TargetAdapter>(seen: &[Seen]) {
     let grants = A::metadata().grants;
-    assert_eq!(Grant::findings(grants), Vec::<String>::new());
-    let grant = Grant::union(grants).map(SeenWorker::from);
+    assert_eq!(Grant::findings(&grants), Vec::<String>::new());
+    let grant = Grant::union(&grants).map(|grant| SeenWorker {
+        egress: grant.egress,
+        read: grant.read,
+        env: grant.env,
+    });
     assert!(grant.is_some(), "the shipped target spells what its worker reaches");
     for request in seen {
         assert_eq!(request.worker, grant, "the turn carries the adapter's worker grant");
@@ -98,11 +102,12 @@ fn granted<A: TargetAdapter>(seen: &[Seen]) {
 // Every file the template scaffolds as a list is union-merged; static seed
 // files are not; the glob rules are a stem's manifest and its entry.
 fn omnia_union_rules_follow_template() {
-    let union: Vec<&str> = emery_omnia::Adapter::metadata()
+    let metadata = emery_omnia::Adapter::metadata();
+    let union: Vec<&str> = metadata
         .rules
         .iter()
         .filter(|rule| rule.strategy == MergeStrategy::Union)
-        .map(|rule| rule.paths.as_ref())
+        .map(|rule| rule.paths.as_str())
         .collect();
     let listed: BTreeSet<&str> = omnia_template::ENTRIES
         .iter()
@@ -391,7 +396,7 @@ async fn emery_omnia() {
         text("src/lib.rs").contains(
             "    Handlers::from([\n        // one `<stem>::handlers(),` per stem, each added at \
              the end\n        orders::handlers(),\n    ])\n    \
-             .with_state(Client::new(provider))\n"
+             .into_router()\n"
         ),
         "the seeded root router holds the stem's entry the guest added under its comment"
     );

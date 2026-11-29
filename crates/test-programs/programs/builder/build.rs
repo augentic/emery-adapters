@@ -4,17 +4,17 @@
 
 use std::path::Path;
 
-use emery_sdk::target::capability::{Target, Task};
+use emery_sdk::target::capability::{self, Task};
 use emery_sdk::target::{
     DesignType, MergeRule, MergeStrategy, Outcome, Report, Requirement, Scenario, Slice, Verdict,
 };
 use emery_sdk::{Standing, Trigger, standing};
-use test_programs::{ADAPTER, Caller, WORKSPACE, arguments, check_version};
+use test_programs::{ADAPTER, WORKSPACE, arguments, check_version};
 
-omnia_sdk::api::command::export!(scenario);
+omnia_sdk::command::export!(scenario);
 
 async fn scenario() {
-    let metadata = Caller.metadata(ADAPTER);
+    let metadata = capability::metadata(ADAPTER);
     check_version(metadata.emery_version.as_deref());
 
     let args = arguments();
@@ -79,8 +79,7 @@ async fn scenario() {
 }
 
 async fn run(task: &Task) -> Outcome {
-    Caller
-        .run(ADAPTER, WORKSPACE, task)
+    capability::run(ADAPTER, WORKSPACE, task)
         .await
         .unwrap_or_else(|err| panic!("{task} over the lent workspace failed: {err}"))
 }

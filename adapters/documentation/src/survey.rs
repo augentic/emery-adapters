@@ -6,12 +6,12 @@ mod subjects;
 
 use std::collections::BTreeMap;
 
-use emery_sdk::{Context, Error, Model, Seam, SourceContent};
+use emery_sdk::{Context, Error, Seam, SourceContent};
 
 use self::subjects::Prepared;
 use crate::PROSE;
 
-pub async fn survey<P: Model>(ctx: &Context<'_, P>) -> Result<Vec<Seam>, Error> {
+pub async fn survey(ctx: &Context) -> Result<Vec<Seam>, Error> {
     let SourceContent::Workspace(root) = &ctx.input.content else {
         return Ok(vec![Seam::whole()]);
     };

@@ -11,33 +11,13 @@ mod scaffold;
 mod syntax;
 mod tree;
 
-use std::num::NonZeroU32;
 use std::path::Path;
 
 use emery_sdk::target::{self, Grant, MergeRule, Metadata, Outcome, Report, TargetAdapter, Task};
-use emery_sdk::{Error, Model, tracing};
+use emery_sdk::{Error, tracing};
 
 use self::scaffold::Scaffold;
 use self::tree::Tree;
-
-const RULES: &[MergeRule] = &[
-    MergeRule::ours("Cargo.lock"),
-    MergeRule::union("Cargo.toml"),
-    MergeRule::union("src/lib.rs"),
-    MergeRule::union("crates/common/src/topic.rs"),
-    MergeRule::union("crates/*/Cargo.toml"),
-    MergeRule::union("crates/*/src/lib.rs"),
-];
-const CARGO: Grant = Grant {
-    egress: &["index.crates.io", "static.crates.io", "github.com"],
-    read: &[],
-    env: &[],
-};
-const RUSTUP: Grant = Grant {
-    egress: &[],
-    read: &["~/.rustup", "~/.cargo/bin"],
-    env: &[("RUSTUP_HOME", "~/.rustup")],
-};
 
 /// The adapter implementation.
 pub struct Adapter;
@@ -45,23 +25,34 @@ pub struct Adapter;
 impl TargetAdapter for Adapter {
     fn metadata() -> Metadata {
         Metadata {
-            rules: RULES,
-            grants: &[CARGO, RUSTUP],
-            budget: NonZeroU32::new(12),
+            rules: vec![
+                MergeRule::ours("Cargo.lock"),
+                MergeRule::union("Cargo.toml"),
+                MergeRule::union("src/lib.rs"),
+                MergeRule::union("crates/common/src/topic.rs"),
+                MergeRule::union("crates/*/Cargo.toml"),
+                MergeRule::union("crates/*/src/lib.rs"),
+            ],
+            grants: vec![
+                Grant::new().egress(["index.crates.io", "static.crates.io", "github.com"]),
+                Grant::new()
+                    .read(["~/.rustup", "~/.cargo/bin"])
+                    .env([("RUSTUP_HOME", "~/.rustup")]),
+            ],
+            budget: Some(12),
         }
     }
 
-    async fn run<P: Model>(task: Task<'_, P>) -> Result<Outcome, Error> {
+    async fn run(task: Task) -> Result<Outcome, Error> {
         match task {
             Task::Init(ctx) => {
-                let scaffolded = omnia_template::scaffold(Path::new(ctx.workspace))
+                let scaffolded = omnia_template::scaffold(Path::new(&ctx.workspace))
                     .map_err(|err| layout::refusal(&err))?;
                 tracing::info!(scaffolded = scaffolded.len(), "scaffolded the guest template");
                 Ok(Outcome::Initialised)
             }
             Task::Build(ctx) => {
-                let root = Path::new(ctx.workspace);
-                let plan = Scaffold::plan(ctx.slice, root)?;
+                let plan = Scaffold::plan(&ctx.slice, Path::new(&ctx.workspace))?;
                 if plan.is_empty() {
                     tracing::info!(
                         slice = ctx.slice.id,
@@ -72,13 +63,13 @@ impl TargetAdapter for Adapter {
                         written: Vec::new(),
                     }));
                 }
-                let scaffold = plan.write(root)?;
+                let scaffold = plan.write(Path::new(&ctx.workspace))?;
                 tracing::info!(
                     scaffolded = scaffold.written().len(),
                     "scaffolded the slice's skeleton"
                 );
-                let prepared = scaffold.prepare(PROSE);
-                let ctx = ctx.with_scaffold(prepared.as_target());
+                let ctx = ctx.with_scaffold(scaffold.prepare(PROSE));
+                let root = Path::new(&ctx.workspace);
                 target::build(&ctx, PROSE, |report| {
                     Tree::read(root)?.check_build(&scaffold, report)
                 })
@@ -86,7 +77,7 @@ impl TargetAdapter for Adapter {
                 .map(Outcome::Built)
             }
             Task::Verify(ctx) => {
-                let root = Path::new(ctx.workspace);
+                let root = Path::new(&ctx.workspace);
                 target::verify(&ctx, PROSE, |_| Tree::read(root)?.check_verify())
                     .await
                     .map(Outcome::Verified)

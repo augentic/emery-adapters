@@ -2,15 +2,15 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use emery_sdk::{Evidence, Source, SourceInput, SourceKind};
-use test_programs::{ADAPTER, Caller, WORKSPACE, arguments, check_version, maximal};
+use emery_sdk::{Evidence, SourceInput, SourceKind, capability};
+use test_programs::{ADAPTER, WORKSPACE, arguments, check_version, maximal};
 
 const SOURCE: &str = "source";
 
-omnia_sdk::api::command::export!(scenario);
+omnia_sdk::command::export!(scenario);
 
 async fn scenario() {
-    let metadata = Caller.metadata(ADAPTER);
+    let metadata = capability::metadata(ADAPTER);
     check_version(metadata.emery_version.as_deref());
 
     let args = arguments();
@@ -25,7 +25,8 @@ async fn scenario() {
                 [text] => value(text),
                 more => panic!("`refused <code>` takes one inline value at most; got {more:?}"),
             };
-            let refusal = Caller.extract(ADAPTER, &input).await.expect_err("extract is refused");
+            let refusal =
+                capability::extract(ADAPTER, &input).await.expect_err("extract is refused");
             assert_eq!(
                 refusal.code(),
                 *expected,
@@ -59,8 +60,7 @@ fn value(text: &str) -> SourceInput {
 }
 
 async fn extract(input: &SourceInput) -> Evidence {
-    let evidence = Caller
-        .extract(ADAPTER, input)
+    let evidence = capability::extract(ADAPTER, input)
         .await
         .unwrap_or_else(|err| panic!("extract for `{}` failed: {err}", input.name));
     check_evidence(&evidence);

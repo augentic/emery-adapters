@@ -609,7 +609,7 @@ impl<'a> Tree<'a> {
     // The topic table as the tree holds it; empty where the tree lacks it
     // or `syn` refused it, which `unparsed` reports.
     fn topics(&self) -> TopicTable {
-        self.module(layout::TOPICS).and_then(Module::file).map(TopicTable::of).unwrap_or_default()
+        self.module(layout::TOPICS).and_then(Module::file).map_or_default(TopicTable::of)
     }
 }
 
@@ -627,7 +627,7 @@ impl Module {
         let path = layout::relative(root, file);
         let text = layout::read(file)?;
         let parsed = syntax::parse(&text);
-        let mentions = parsed.as_ref().ok().map(Mentions::of).unwrap_or_default();
+        let mentions = parsed.as_ref().ok().map_or_default(Mentions::of);
         Ok(Self {
             path,
             text,

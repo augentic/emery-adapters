@@ -6,8 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use emery_sdk::target::{self, Guarded};
-use emery_sdk::{Doc, INLINE_BYTES};
+use emery_sdk::{Doc, INLINE_BYTES, target};
 
 use super::gate::{self, Gating};
 use super::lists::{Line, Placement};
@@ -22,37 +21,16 @@ const CHECK: &str = "cargo check --target wasm32-wasip2 && cargo +nightly fmt --
 const HELD: &str =
     "The tree already held it, so nothing was written over it; read it for what stands.";
 
-// What the turn reads of the scaffold, owned so the SDK's `Scaffold` borrows
-// it: the brief and the passages under one budget, the guarded files, and
-// the design types laid.
-pub struct Prepared {
-    brief: String,
-    passages: String,
-    files: Vec<Guarded>,
-    types: Vec<String>,
-}
-
-impl Prepared {
-    pub fn as_target(&self) -> target::Scaffold<'_> {
-        target::Scaffold {
-            brief: &self.brief,
-            passages: &self.passages,
-            files: &self.files,
-            types: &self.types,
-        }
-    }
-}
-
 impl Scaffold {
     // The brief and, apart from it, the passages the slice's shapes select
     // from the references, so the SDK renders the brief as the slice's own
     // text and the passages after it as no text of the slice; the guarded
     // files and the laid design types beside them.
-    pub fn prepare(&self, docs: &[Doc]) -> Prepared {
+    pub fn prepare(&self, docs: &[Doc]) -> target::Scaffold {
         let mut budget = Budget { left: INLINE_BYTES };
         let brief = self.brief(&mut budget);
         let passages = self.passages(docs, &mut budget);
-        Prepared {
+        target::Scaffold {
             brief,
             passages,
             files: self.guarded(),

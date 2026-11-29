@@ -7,7 +7,7 @@
 
 mod survey;
 
-use emery_sdk::{Context, Error, Evidence, Metadata, Model, SourceAdapter, SourceKind};
+use emery_sdk::{Context, Error, Evidence, Metadata, SourceAdapter, SourceKind};
 
 /// The adapter implementation.
 pub struct Adapter;
@@ -19,7 +19,7 @@ impl SourceAdapter for Adapter {
         }
     }
 
-    async fn extract<P: Model>(ctx: &Context<'_, P>) -> Result<Evidence, Error> {
+    async fn extract(ctx: &Context) -> Result<Evidence, Error> {
         let seams = survey::survey(ctx).await?;
         emery_sdk::extract(ctx, PROSE, &seams).await
     }
