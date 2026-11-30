@@ -3,8 +3,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use emery_sdk::{Evidence, SourceInput, SourceKind, capability};
-use omnia_sdk::command::{Failure, Format, Response};
-use test_programs::{ADAPTER, WORKSPACE, arguments, check_version, maximal};
+use omnia_sdk::command::Response;
+use test_programs::{ADAPTER, Arguments, WORKSPACE, check_version, failure, maximal};
 
 const SOURCE: &str = "source";
 
@@ -14,24 +14,20 @@ async fn scenario() -> Response {
     let metadata = capability::metadata(ADAPTER);
     check_version(metadata.emery_version.as_deref());
 
-    let args = arguments();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let args = Arguments::read();
+    match &*args.slices() {
         [] => {
             extract(&workspace()).await;
             extract(&value("Ship the orders API with idempotent retries.")).await;
-            Response::success(Vec::new())
         }
         ["evidence", inline @ ..] => {
             let input = input_from(inline, "evidence");
-            match capability::extract(ADAPTER, &input).await {
+            return match capability::extract(ADAPTER, &input).await {
                 Ok(evidence) => {
                     Response::success(serde_json::to_vec(&evidence).expect("evidence serialises"))
                 }
-                Err(error) => {
-                    let failure = Failure::from(error);
-                    Response::failure(Format::Json.encode(&failure).bytes, failure.exit_code())
-                }
-            }
+                Err(error) => failure(error),
+            };
         }
         ["refused", expected, inline @ ..] => {
             let input = input_from(inline, "refused <code>");
@@ -43,18 +39,15 @@ async fn scenario() -> Response {
                 "extract refused with the wrong class: {}",
                 refusal.description()
             );
-            Response::success(Vec::new())
         }
         ["echoed"] => {
             assert_eq!(metadata.kind, SourceKind::Behaviour, "metadata carries the probe's kind");
             let evidence = extract(&value("")).await;
             assert_eq!(evidence, maximal(), "evidence survives the WIT round-trip intact");
-            Response::success(Vec::new())
         }
         ["together"] => {
             let input = workspace();
             futures::join!(extract(&input), extract(&input));
-            Response::success(Vec::new())
         }
         other => {
             panic!(
@@ -63,6 +56,7 @@ async fn scenario() -> Response {
             )
         }
     }
+    Response::success(Vec::new())
 }
 
 fn input_from(inline: &[&str], usage: &str) -> SourceInput {

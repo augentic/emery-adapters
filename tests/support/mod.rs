@@ -19,14 +19,8 @@ use tracing::Instrument as _;
 // guest issued together.
 const HOLD: Duration = Duration::from_secs(5);
 
-/// A [`ScriptedModel`] that answers a completion only once `parties` are pending.
-///
-/// Concurrent requests pass the barrier together. A serial host reaches the
-/// bounded [`HOLD`] timeout instead, which identifies the missing party, and
-/// every completion after that fails at once. A party the guest fills late
-/// proves nothing about what the host ran together, since the SDK puts a
-/// seam whose turn failed upstream once more. The barrier resets for each
-/// party.
+// A party filled late proves nothing about concurrent execution once the SDK
+// retries a failed seam, so an expired hold fails every completion after it.
 #[derive(Clone, Debug)]
 pub struct Barrier {
     inner: ScriptedModel,
@@ -36,7 +30,6 @@ pub struct Barrier {
 }
 
 impl Barrier {
-    /// Holds each of `model`'s completions until `parties` are pending.
     #[must_use]
     pub fn new(model: ScriptedModel, parties: usize) -> Self {
         Self {
@@ -47,7 +40,6 @@ impl Barrier {
         }
     }
 
-    // The diagnostic once a hold has expired.
     fn serialised(&self) -> Error {
         Error::Unavailable(format!(
             "completion held {HOLD:?} without {} pending at once: the host serialises one \
@@ -78,11 +70,7 @@ impl ModelClient for Barrier {
     }
 }
 
-/// A host model the runner holds to its script.
-///
-/// Every scripted turn is consumed, and none is requested past it.
 pub trait Strict: ModelClient + Clone {
-    /// Returns the script and its consumption record.
     fn script(&self) -> &ScriptedModel;
 }
 
@@ -98,14 +86,12 @@ impl Strict for Barrier {
     }
 }
 
-/// Guest spans exported during one traced adapter run.
 #[derive(Clone, Debug, Default)]
 pub struct Recording {
     traces: Arc<Mutex<Vec<ExportTraceServiceRequest>>>,
 }
 
 impl Recording {
-    /// Returns every exported span name in arrival order.
     #[must_use]
     pub fn span_names(&self) -> Vec<String> {
         self.traces
@@ -131,133 +117,93 @@ impl OtelClient for Recording {
     }
 }
 
-/// Runs the source driver in the mode `args` names against `adapter`.
-///
-/// `project` is mounted read-only as `.`. A clean exit and an exactly
-/// consumed script are required; the model's record is returned.
-///
-/// # Panics
-///
-/// Panics when deployment fails, the driver exits unsuccessfully, or the
-/// model script is not consumed exactly.
+#[derive(Clone, Copy)]
+enum Driver {
+    Source,
+    Target,
+}
+
+impl Driver {
+    // No level is named: command mode's `info` default is the shipped runtime's on a bare run.
+    fn deployment(self, adapter: &str, project: &Scratch, args: &[&str]) -> Deployment {
+        let (wasm, writable) = match self {
+            Self::Source => (test_programs::SOURCE_EXTRACT, false),
+            Self::Target => (test_programs::BUILDER_BUILD, true),
+        };
+        Deployment::new()
+            .guest("caller", cached(wasm))
+            .guest(test_programs::ADAPTER, cached(adapter))
+            .command("caller")
+            .mount(project.mount(writable))
+            .args(args.iter().copied())
+    }
+
+    async fn drive<M: Strict>(
+        self, adapter: &str, project: &Scratch, args: &[&str], model: M,
+    ) -> M {
+        let backends = Backends::defaults().await.model(model.clone());
+        let status = self
+            .deployment(adapter, project, args)
+            .run_host::<WasiModel, _>(backends)
+            .await
+            .expect("the caller runs");
+        assert_eq!(status, ExitStatus::SUCCESS, "the driver's checks failed against `{adapter}`");
+        model.script().assert_exhausted();
+        model
+    }
+
+    async fn captured<M: Strict>(
+        self, adapter: &str, project: &Scratch, args: &[&str], model: M,
+    ) -> Run {
+        let backends = Backends::defaults().await.model(model);
+        self.deployment(adapter, project, args)
+            .captured()
+            .run_host::<WasiModel, _>(backends)
+            .await
+            .expect("the caller runs")
+    }
+}
+
 pub async fn run<M: Strict>(adapter: &str, project: &Scratch, args: &[&str], model: M) -> M {
-    drive(test_programs::SOURCE_EXTRACT, adapter, project, false, args, model).await
+    Driver::Source.drive(adapter, project, args, model).await
 }
 
-/// Runs the source driver with captured streams and returns the [`Run`].
-///
-/// `project` is mounted read-only as `.`. Neither the exit status nor the
-/// model script is asserted, so the caller inspects refusals or shares one
-/// [`ScriptedModel`] across invocations.
-///
-/// # Panics
-///
-/// Panics when deployment fails or the guest traps.
-pub async fn run_captured<M: ModelClient + Clone + 'static>(
+pub async fn run_captured<M: Strict>(
     adapter: &str, project: &Scratch, args: &[&str], model: M,
 ) -> Run {
-    let backends = Backends::defaults().await.model(model);
-    deployment(test_programs::SOURCE_EXTRACT, adapter, project, false, args)
-        .captured()
-        .run_host::<WasiModel, _>(backends)
-        .await
-        .expect("the caller runs")
+    Driver::Source.captured(adapter, project, args, model).await
 }
 
-/// Runs the target driver in the mode `args` names against `adapter`.
-///
-/// `project` is mounted writable as `.`, since an init scaffolds the layout in
-/// the lent tree and a build writes it through the adapter's `write_files`
-/// tool. A clean exit and an exactly consumed script are required; the
-/// model's record is returned.
-///
-/// # Panics
-///
-/// Panics when deployment fails, the driver exits unsuccessfully, or the
-/// model script is not consumed exactly.
 pub async fn build<M: Strict>(adapter: &str, project: &Scratch, args: &[&str], model: M) -> M {
-    drive(test_programs::BUILDER_BUILD, adapter, project, true, args, model).await
+    Driver::Target.drive(adapter, project, args, model).await
 }
 
-/// Runs the target driver with captured streams and returns the [`Run`].
-///
-/// `project` is mounted writable as `.`. Neither the exit status nor the
-/// model script is asserted, so the caller inspects refusals or shares one
-/// [`ScriptedModel`] across invocations.
-///
-/// # Panics
-///
-/// Panics when deployment fails or the guest traps.
-pub async fn build_captured<M: ModelClient + Clone + 'static>(
+pub async fn build_captured<M: Strict>(
     adapter: &str, project: &Scratch, args: &[&str], model: M,
 ) -> Run {
-    let backends = Backends::defaults().await.model(model);
-    deployment(test_programs::BUILDER_BUILD, adapter, project, true, args)
-        .captured()
-        .run_host::<WasiModel, _>(backends)
-        .await
-        .expect("the caller runs")
+    Driver::Target.captured(adapter, project, args, model).await
 }
 
-async fn drive<M: Strict>(
-    driver: &str, adapter: &str, project: &Scratch, writable: bool, args: &[&str], model: M,
-) -> M {
-    let backends = Backends::defaults().await.model(model.clone());
-    let status = deployment(driver, adapter, project, writable, args)
-        .run_host::<WasiModel, _>(backends)
-        .await
-        .expect("the caller runs");
-    assert_eq!(status, ExitStatus::SUCCESS, "the driver's checks failed against `{adapter}`");
-    model.script().assert_exhausted();
-    model
-}
-
-/// Extracts the trailing JSON failure envelope from `stderr` past guest tracing lines.
+// Guest tracing lines precede the fatal JSON envelope on stderr.
 #[must_use]
 pub fn envelope(stderr: &str) -> &str {
-    for marker in ["\n{\n  \"error\"", "\n{\"error\"", "{\n  \"error\"", "{\"error\""] {
-        if let Some(idx) = stderr.rfind(marker) {
-            let start = idx + usize::from(marker.starts_with('\n'));
-            return &stderr[start..];
-        }
-    }
-    stderr.rfind('{').map_or(stderr, |start| &stderr[start..])
-}
-
-// No level is named: command mode's `info` default is the shipped runtime's on a bare run.
-fn deployment(
-    driver: &str, adapter: &str, project: &Scratch, writable: bool, args: &[&str],
-) -> Deployment {
-    Deployment::new()
-        .guest("caller", cached(driver))
-        .guest(test_programs::ADAPTER, cached(adapter))
-        .command("caller")
-        .mount(project.mount(writable))
-        .args(args.iter().copied())
+    stderr.rfind("\n{").map_or(stderr, |idx| &stderr[idx + 1..])
 }
 
 fn cached(wasm: &str) -> SourceSpec {
     static CACHE: Mutex<BTreeMap<String, SourceSpec>> = Mutex::new(BTreeMap::new());
-    let hit = CACHE.lock().expect("precompiled cache").get(wasm).cloned();
-    if let Some(spec) = hit {
-        return spec;
+    let mut cache = CACHE.lock().expect("precompiled cache");
+    if let Some(spec) = cache.get(wasm) {
+        return spec.clone();
     }
     let spec = precompiled(wasm).expect("component precompiles");
-    CACHE.lock().expect("precompiled cache").insert(wasm.to_owned(), spec.clone());
+    cache.insert(wasm.to_owned(), spec.clone());
     spec
 }
 
-/// Runs an adapter under recording telemetry and returns its model and spans.
-///
-/// Host telemetry is installed here, once per test process. The host grafts
-/// a guest's spans onto its own live span and drops them without one, so the
-/// run is driven inside a host span. `cargo nextest` gives every test its own
-/// process, and a second call in one process fails at the install.
-///
-/// # Panics
-///
-/// Panics when telemetry installation or deployment fails, the driver exits
-/// unsuccessfully, or the model script is not consumed exactly.
+// Host telemetry grafts a guest's spans onto its own live span and drops them
+// without one; a second install in one process fails, and nextest gives every
+// test its own process.
 pub async fn traced<M: Strict>(
     adapter: &str, project: &Scratch, args: &[&str], model: M,
 ) -> (M, Recording) {
@@ -265,7 +211,8 @@ pub async fn traced<M: Strict>(
 
     let otel = Recording::default();
     let backends = Backends::defaults().await.model(model.clone()).otel(otel.clone());
-    let status = deployment(test_programs::SOURCE_EXTRACT, adapter, project, false, args)
+    let status = Driver::Source
+        .deployment(adapter, project, args)
         .run_host::<WasiModel, _>(backends)
         .instrument(tracing::info_span!("adapter_test"))
         .await

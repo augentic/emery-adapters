@@ -25,8 +25,9 @@ impl Prepared<'_> {
         let modules: Vec<String> = self.documents.iter().map(|doc| doc.path.clone()).collect();
         let text = self.facts();
 
-        if tracing::enabled!(tracing::Level::TRACE) {
-            let json = serde_json::Value::String(text.clone()).to_string();
+        if tracing::enabled!(tracing::Level::TRACE)
+            && let Ok(json) = serde_json::to_string(&text)
+        {
             tracing::trace!(%source, facts = %json, "survey facts");
         }
         let facts = Facts {

@@ -1,13 +1,33 @@
-use emery_sdk::{Backing, Claim, ClaimKind, Evidence};
+use emery_sdk::{Backing, Claim, ClaimKind, Error, Evidence};
+use omnia_sdk::command::{Failure, Format, Response};
 use serde_json::{Value, json};
 
 /// The mount point of the lent workspace inside a driver guest.
 pub const WORKSPACE: &str = ".";
 
-/// Returns the program's arguments past its own name.
+/// Process arguments past the binary name.
+#[derive(Debug)]
+pub struct Arguments(Vec<String>);
+
+impl Arguments {
+    /// Reads the process arguments past the binary name.
+    #[must_use]
+    pub fn read() -> Self {
+        Self(wasip3::cli::environment::get_arguments().into_iter().skip(1).collect())
+    }
+
+    /// Borrows the arguments as string slices for pattern matching.
+    #[must_use]
+    pub fn slices(&self) -> Vec<&str> {
+        self.0.iter().map(String::as_str).collect()
+    }
+}
+
+/// Encodes `error` as a JSON command failure [`Response`].
 #[must_use]
-pub fn arguments() -> Vec<String> {
-    wasip3::cli::environment::get_arguments().into_iter().skip(1).collect()
+pub fn failure(error: Error) -> Response {
+    let failure = Failure::from(error);
+    Response::failure(Format::Json.encode(&failure).bytes, failure.exit_code())
 }
 
 /// Asserts an `emery-version` pin, where there is one, is exact semver.

@@ -7,7 +7,7 @@
 
 mod survey;
 
-use emery_sdk::{Context, Error, Evidence, Metadata, SourceAdapter, SourceKind};
+use emery_sdk::{Context, Doc, Error, Evidence, Metadata, SourceAdapter, SourceKind};
 
 /// The adapter implementation.
 pub struct Adapter;
@@ -26,8 +26,7 @@ impl SourceAdapter for Adapter {
 }
 
 /// The prompts embedded in the adapter.
-pub static PROSE: &[emery_sdk::Doc] =
-    emery_sdk::prose!["../prose/extract.md", "../prose/survey.md"];
+pub static PROSE: &[Doc] = emery_sdk::prose!["../prose/extract.md", "../prose/survey.md"];
 
 #[cfg(target_arch = "wasm32")]
 emery_sdk::export_source!(Adapter);
