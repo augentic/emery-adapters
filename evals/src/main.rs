@@ -199,7 +199,7 @@ impl Settings {
             // the crate is `emery-<kind>`; cargo spells the hyphen as an underscore
             let artifact = format!("emery_{component}");
             let name = format!("{}_WASM", artifact.to_uppercase());
-            let path = given(&name, format!("target/wasm32-wasip2/release/{artifact}.wasm"));
+            let path = given(&name, format!("target/wasm32-wasip3/release/{artifact}.wasm"));
             if !path.is_file() {
                 return Err(format!("{name}: no file at `{}`", path.display()));
             }
@@ -1289,12 +1289,12 @@ mod tests {
     // as spaces; a helper fn, and an attribute between, are passed over.
     #[test]
     fn scenario_matching() {
-        let text = "fn app(provider: Provider) -> Router {}\n\
+        let text = "fn app() -> Router {}\n\
                     \n#[tokio::test]\n\
                     async fn an_order_with_no_items_is_refused() {}\n\
                     \n#[test]\n#[should_panic]\nfn a_paid_order_ships() {}\n\
                     \n#[tokio::test(flavor = \"current_thread\")]\n\
-                    async fn the_service_reports_it_is_up<P>() {}\n";
+                    async fn the_service_reports_it_is_up<T>() {}\n";
         let names = declared_rust_tests(text);
         assert_eq!(
             names,
@@ -1403,9 +1403,9 @@ mod tests {
             &[
                 (
                     "src/lib.rs",
-                    "pub fn router<P: Capabilities>(provider: P) -> Router<P> {\n    \
+                    "pub fn router() -> Router {\n    \
                      Handlers::from([order_items::handlers(), health::handlers()])\n        \
-                     .with_state(Client::new(provider))\n}\n",
+                     .into_router()\n}\n",
                 ),
                 (
                     "crates/common/src/topic.rs",
@@ -1417,39 +1417,33 @@ mod tests {
                 (
                     "crates/order-items/src/lib.rs",
                     "pub mod fulfilment;\npub mod placing;\npub mod reading;\n\n\
-                     pub fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+                     pub fn handlers() -> Handlers {\n    \
                      Handlers::from([reading::handlers(), fulfilment::handlers()])\n}\n",
                 ),
                 ("crates/key-vault/Cargo.toml", "[package]\nname = \"key-vault\"\n"),
                 ("crates/key-vault/src/lib.rs", "pub mod secrets;\n"),
-                (
-                    "crates/key-vault/src/secrets.rs",
-                    "pub async fn fetch<P: Config>(provider: &P) -> Result<String> {}\n",
-                ),
+                ("crates/key-vault/src/secrets.rs", "pub async fn fetch() -> Result<String> {}\n"),
                 (
                     "crates/key-vault/tests/secrets.rs",
                     "use key_vault::secrets::fetch;\n#[tokio::test]\nasync fn fetches() {}\n",
                 ),
                 (
                     "crates/order-items/src/reading.rs",
-                    "pub(crate) async fn list<P>(context: Context<P>) -> Result<Json<Vec<Item>>> {}\n",
+                    "pub(crate) async fn list() -> Result<Json<Vec<Item>>> {}\n",
                 ),
                 (
                     "crates/order-items/src/fulfilment.rs",
-                    "pub(crate) async fn on_placed<P>(context: Context<P>, input: Item) -> Result<()> {\n    \
+                    "pub(crate) async fn on_placed(_ctx: Context, input: Item) -> Result<()> {\n    \
                      let _ = topic::ITEM_SHIPPED;\n    let _ = topic::ITEM_PLACED;\n}\n",
                 ),
                 (
                     "crates/order-items/src/placing.rs",
-                    "pub(crate) async fn place<P>(context: Context<P>, Json(input): Json<Place>) -> Result<Json<Item>> {}\n",
+                    "pub(crate) async fn place(Json(input): Json<Place>) -> Result<Json<Item>> {}\n",
                 ),
                 ("crates/order-items/src/types.rs", "pub struct Item;\n"),
                 ("crates/health/Cargo.toml", "[package]\nname = \"health\"\n"),
                 ("crates/health/src/lib.rs", "pub mod health;\n"),
-                (
-                    "crates/health/src/health.rs",
-                    "pub(crate) async fn live<P>(context: Context<P>) -> Result<()> {}\n",
-                ),
+                ("crates/health/src/health.rs", "pub(crate) async fn live() -> Result<()> {}\n"),
             ],
         );
         let unreached = Target::Omnia.unreached(&root).unwrap();
@@ -1509,7 +1503,7 @@ mod tests {
                     "crates/orders/src/reading.rs",
                     "pub(crate) const ORDER: &str = \"/orders/{id}\";\n\
                      pub(crate) const ORDERS: &str = \"/orders\";\n\n\
-                     pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+                     pub(crate) fn handlers() -> Handlers {\n    \
                      Handlers::new()\n        .route(ORDER, get(get_order))\n        \
                      .route(ORDER, delete(cancel_order))\n        \
                      .route(ORDERS, get(list_orders))\n}\n",
@@ -1518,7 +1512,7 @@ mod tests {
                     "crates/orders/src/placing.rs",
                     "pub(crate) const ORDERS: &str = \"/orders\";\n\
                      pub(crate) const ORDER_NOTES: &str = \"/orders/{id}/notes\";\n\n\
-                     pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+                     pub(crate) fn handlers() -> Handlers {\n    \
                      Handlers::new()\n        .route(ORDERS, post(place_order))\n        \
                      .route(ORDER_NOTES, notes())\n        \
                      .topic(topic::ORDER_PLACED, on_placed)\n        \
@@ -1527,12 +1521,12 @@ mod tests {
                 (
                     "crates/architecture/src/architecture.rs",
                     "pub(crate) const LAYERING: &str = \"/architecture/layering\";\n\n\
-                     pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+                     pub(crate) fn handlers() -> Handlers {\n    \
                      Handlers::new().route(LAYERING, get(describe))\n}\n",
                 ),
                 (
                     "crates/health/src/health.rs",
-                    "pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+                    "pub(crate) fn handlers() -> Handlers {\n    \
                      Handlers::new().route(\"/health/ready\", get(ready))\n}\n",
                 ),
             ],
@@ -1891,8 +1885,11 @@ mod tests {
             "crates/common/src/lib.rs",
             "crates/common/src/topic.rs",
             "crates/orders/Cargo.toml",
+            "crates/orders/build.rs",
+            "crates/orders/guest.rs",
             "crates/orders/src/reading.rs",
             "crates/orders/tests/reading.rs",
+            "crates/orders/tests/support/mod.rs",
             "crates/start/src/lib.rs",
             "spec/design.json",
         ] {

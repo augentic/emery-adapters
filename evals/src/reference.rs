@@ -58,12 +58,17 @@ impl Reference {
         };
         let (oracle, log) = match staged {
             Ok(fixtures) => {
-                let check = host_check(
-                    export,
-                    "cargo test",
-                    &["--test", HARNESS, "--", "--nocapture", "--test-threads=1"],
-                );
-                (Oracle::read(&check, fixtures), check.output)
+                let compiled = host_check(export, "cargo build", &["--target", "wasm32-wasip3"]);
+                if compiled.passed() {
+                    let check = host_check(
+                        export,
+                        "cargo test",
+                        &["--test", HARNESS, "--", "--nocapture", "--test-threads=1"],
+                    );
+                    (Oracle::read(&check, fixtures), check.output)
+                } else {
+                    (Oracle::read(&compiled, fixtures), compiled.output)
+                }
             }
             Err(why) => (Oracle::not_run(why), String::new()),
         };
@@ -121,13 +126,21 @@ impl Reference {
         for group in GROUPS {
             fs::create_dir_all(oracle.join(group))?;
         }
+        let mut loaded = Vec::with_capacity(fixtures.len());
         for (name, path) in &fixtures {
             fs::copy(path, oracle.join(format!("{name}.json")))?;
+            let fixture: Value = serde_json::from_str(&fs::read_to_string(path)?)
+                .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
+            loaded.push(serde_json::json!({
+                "name": name,
+                "fixture": fixture,
+            }));
         }
         let config = config_seed(&built.config);
         let settings = serde_json::json!({
             "inbound": inbound_candidates(&built.topics, &config),
             "config": config,
+            "fixtures": loaded,
         });
         fs::write(oracle.join("oracle.json"), serde_json::to_string_pretty(&settings)?)?;
 
@@ -565,13 +578,29 @@ impl Dependency {
 }
 
 // What every harness reads.
-const SHARED_DEPENDENCIES: [Dependency; 6] = [
+const SHARED_DEPENDENCIES: [Dependency; 18] = [
+    Dependency::plain("anyhow", "1"),
     Dependency::plain("bytes", "1"),
-    Dependency::plain("chrono", "0.4"),
-    Dependency::plain("chrono-tz", "0.10"),
     Dependency::plain("http", "1"),
+    Dependency::plain("jiff", "1"),
+    Dependency::plain("omnia", "0.38.1"),
+    Dependency {
+        name: "omnia-test",
+        version: "0.38.1",
+        features: &["host"],
+    },
+    Dependency::plain("omnia-wasi-blobstore", "0.38.1"),
+    Dependency::plain("omnia-wasi-config", "0.38.1"),
+    Dependency::plain("omnia-wasi-docstore", "0.38.1"),
+    Dependency::plain("omnia-wasi-http", "0.38.1"),
+    Dependency::plain("omnia-wasi-identity", "0.38.1"),
+    Dependency::plain("omnia-wasi-keyvalue", "0.38.1"),
+    Dependency::plain("omnia-wasi-messaging", "0.38.1"),
+    Dependency::plain("omnia-wasi-otel", "0.38.1"),
+    Dependency::plain("omnia-wasi-sql", "0.38.1"),
+    Dependency::plain("omnia-wasi-vault", "0.38.1"),
+    Dependency::plain("omnia-wasi-websocket", "0.38.1"),
     Dependency::plain("serde_json", "1"),
-    Dependency::plain("tracing", "0.1"),
 ];
 
 // What the scenario harness reads besides: the in-memory database its
@@ -580,14 +609,14 @@ const SHARED_DEPENDENCIES: [Dependency; 6] = [
 // through `functions`.
 const SCENARIO_DEPENDENCIES: [Dependency; 1] = [Dependency {
     name: "rusqlite",
-    version: "0.41",
+    version: "0.43",
     features: &["bundled", "column_decltype", "functions"],
 }];
 
 // The TOML the harness's dev-dependencies are appended to the built tree's
 // root manifest as, one table per crate the root package depends on under
 // no table: the workspace's pin where it carries one, a version otherwise.
-// `omnia-test` and `tokio` are the layout's own and are never added, since
+// `omnia-sdk` and `tokio` are the layout's own and are never added, since
 // their versions and features are the tree's to pin.
 fn dev_dependency_additions(
     manifest: &toml::Table, extra: &[Dependency],
@@ -595,11 +624,9 @@ fn dev_dependency_additions(
     const NATIVE: &str = "target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies";
 
     let present = package_dependency_names(manifest);
-    for required in ["omnia-test", "tokio"] {
+    for (required, kind) in [("omnia-sdk", "dependency"), ("tokio", "dev-dependency")] {
         if !present.contains(required) {
-            return Err(format!(
-                "the built tree's root package has no `{required}` dev-dependency"
-            ));
+            return Err(format!("the built tree's root package has no `{required}` {kind}"));
         }
     }
     let workspace: BTreeSet<&str> = manifest
@@ -627,18 +654,31 @@ fn dev_dependency_additions(
     Ok(additions)
 }
 
-// Every crate the manifest's package depends on, as a dependency or a
-// dev-dependency, under any target; the workspace's table declares none.
+// Every crate the manifest's package unconditionally depends on, as a
+// non-optional dependency or a dev-dependency, under any target; optional
+// dependencies behind inactive features do not serve an integration test.
 fn package_dependency_names(manifest: &toml::Table) -> BTreeSet<String> {
-    const TABLES: [&str; 2] = ["dependencies", "dev-dependencies"];
     let mut names: BTreeSet<String> = BTreeSet::new();
-    for table in TABLES {
-        names.extend(table_keys(manifest.get(table)));
-        for target in manifest.get("target").and_then(toml::Value::as_table).into_iter().flatten() {
-            names.extend(table_keys(target.1.get(table)));
-        }
+    names.extend(non_optional_keys(manifest.get("dependencies")));
+    names.extend(table_keys(manifest.get("dev-dependencies")));
+    for target in manifest.get("target").and_then(toml::Value::as_table).into_iter().flatten() {
+        names.extend(non_optional_keys(target.1.get("dependencies")));
+        names.extend(table_keys(target.1.get("dev-dependencies")));
     }
     names
+}
+
+fn non_optional_keys(value: Option<&toml::Value>) -> BTreeSet<String> {
+    value.and_then(toml::Value::as_table).map_or_default(|table| {
+        table
+            .iter()
+            .filter(|(_, entry)| {
+                entry.as_table().and_then(|t| t.get("optional")).and_then(toml::Value::as_bool)
+                    != Some(true)
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    })
 }
 
 fn table_keys(value: Option<&toml::Value>) -> BTreeSet<String> {
@@ -1200,87 +1240,72 @@ struct Outcome {
 
 // The test the eval writes into the built tree as `tests/reference_oracle.rs`,
 // `__CRATE__` the root package's crate name: every fixture under `oracle/`
-// driven through the guest's messaging router over `omnia_test` doubles,
-// its outcome printed in the lines `Oracle::parse` reads.
+// driven through the compiled guest component over `omnia_test::host`
+// backends, its outcome printed in the lines `Oracle::parse` reads.
 const HARNESS_SOURCE: &str = r#"//! The eval's reference oracle: every recorded fixture of the reference
-//! guest driven through this guest's messaging router. Written by the eval
-//! into the exported tree and removed with it.
+//! guest driven through this guest's compiled component. Written by the
+//! eval into the exported tree and removed with it.
+
+#![expect(clippy::print_stdout, reason = "prints oracle lines read by the eval runner")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
 
 use bytes::Bytes;
-use chrono::{Duration, Timelike, Utc};
-use chrono_tz::Pacific::Auckland;
 use http::{Method, Response};
-use omnia_sdk::api::messaging::{Delivery, DeliveryError};
-use omnia_test::guest::{FixedIdentity, MapConfig, MatchedHttp, Provider};
+use jiff::{SignedDuration, Timestamp};
+use omnia::wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+use omnia::{
+    Backends as RuntimeBackends, DeploymentBuilder, GuestEntry, LevelFilter, Manifest, Mode,
+    Provides, Runtime, SourceSpec, Stdio,
+};
+use omnia_test::host::{Backends, FixedIdentity, HandleError, MatchedHttp, Sink, deliver, precompiled};
+use omnia_wasi_blobstore::WasiBlobStore;
+use omnia_wasi_config::WasiConfig;
+use omnia_wasi_docstore::WasiDocStore;
+use omnia_wasi_http::WasiHttp;
+use omnia_wasi_identity::WasiIdentity;
+use omnia_wasi_keyvalue::WasiKeyValue;
+use omnia_wasi_messaging::WasiMessaging;
+use omnia_wasi_otel::WasiOtel;
+use omnia_wasi_sql::WasiSql;
+use omnia_wasi_vault::WasiVault;
+use omnia_wasi_websocket::WasiWebSocket;
 use serde_json::Value;
-use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Metadata, Subscriber, span};
 
 const BASE_URL: &str = "http://api.test";
-
-// The longest a logged event is quoted at in a fixture's reasons.
+const CAPTURE_BYTES: usize = 4 << 20;
 const LOGGED_CHARS: usize = 240;
+const ORACLE_JSON: &str = include_str!("../oracle/oracle.json");
 
-// The guest's warn and error events as one fixture runs, since a handler
-// that logs a failure and answers `Ok(())` publishes nothing and says why
-// here alone.
-#[derive(Clone, Default)]
-struct Logged(Arc<Mutex<Vec<String>>>);
-
-impl Logged {
-    fn last(&self) -> Option<String> {
-        self.0.lock().expect("logged").last().cloned()
-    }
+// Strips ANSI CSI escape sequences and extracts the last guest `WARN` or
+// `ERROR` line written to WASI stderr.
+fn last_logged(stderr: &[u8]) -> Option<String> {
+    let text = strip_ansi(&String::from_utf8_lossy(stderr));
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let trimmed = line
+        .find(" WARN ")
+        .or_else(|| line.find(" ERROR "))
+        .map_or(line, |at| line[at + 1..].trim_start());
+    Some(trimmed.to_owned())
 }
 
-impl Subscriber for Logged {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= Level::WARN
-    }
-
-    fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        let line = format!(
-            "{} {}: {}",
-            event.metadata().level(),
-            event.metadata().target(),
-            fields.0.trim()
-        );
-        self.0.lock().expect("logged").push(line);
-    }
-
-    fn enter(&self, _span: &span::Id) {}
-
-    fn exit(&self, _span: &span::Id) {}
-}
-
-// An event's fields spelled as text, its message first.
-#[derive(Default)]
-struct Fields(String);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.0.insert_str(0, &format!("{value:?} "));
-        } else {
-            let _ = write!(self.0, "{}={value:?} ", field.name());
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let _ = chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
         }
+        out.push(ch);
     }
+    out
 }
 
 // A logged line as a reason reads it: one line, within the quote length,
@@ -1299,46 +1324,87 @@ fn quoted(line: &str) -> String {
     flat
 }
 
-fn oracle_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("oracle")
+fn link_hosts<B>(deployment: &mut omnia::Deployment<B>) -> anyhow::Result<()>
+where
+    B: RuntimeBackends
+        + Provides<WasiBlobStore>
+        + Provides<WasiConfig>
+        + Provides<WasiDocStore>
+        + Provides<WasiHttp>
+        + Provides<WasiIdentity>
+        + Provides<WasiKeyValue>
+        + Provides<WasiMessaging>
+        + Provides<WasiOtel>
+        + Provides<WasiSql>
+        + Provides<WasiVault>
+        + Provides<WasiWebSocket>,
+{
+    deployment.host::<WasiBlobStore>()?;
+    deployment.host::<WasiConfig>()?;
+    deployment.host::<WasiDocStore>()?;
+    deployment.host::<WasiHttp>()?;
+    deployment.host::<WasiIdentity>()?;
+    deployment.host::<WasiKeyValue>()?;
+    deployment.host::<WasiMessaging>()?;
+    deployment.host::<WasiOtel>()?;
+    deployment.host::<WasiSql>()?;
+    deployment.host::<WasiVault>()?;
+    deployment.host::<WasiWebSocket>()?;
+    Ok(())
 }
 
-fn delivery(topic: String, payload: Vec<u8>) -> Delivery {
-    Delivery {
-        topic: Some(topic),
-        payload,
-        ..Delivery::default()
-    }
+async fn boot<B>(guest: &SourceSpec, backends: B) -> (Runtime<B>, MemoryOutputPipe)
+where
+    B: RuntimeBackends
+        + Provides<WasiBlobStore>
+        + Provides<WasiConfig>
+        + Provides<WasiDocStore>
+        + Provides<WasiHttp>
+        + Provides<WasiIdentity>
+        + Provides<WasiKeyValue>
+        + Provides<WasiMessaging>
+        + Provides<WasiOtel>
+        + Provides<WasiSql>
+        + Provides<WasiVault>
+        + Provides<WasiWebSocket>,
+{
+    let stdout = MemoryOutputPipe::new(CAPTURE_BYTES);
+    let stderr = MemoryOutputPipe::new(CAPTURE_BYTES);
+    let manifest = Manifest::default().guest(GuestEntry::new("guest", guest.clone()));
+    let mut deployment = DeploymentBuilder::new()
+        .manifest(manifest)
+        .mode(Mode::Command)
+        .level(LevelFilter::WARN)
+        .stdio(Stdio::new(stdout, stderr.clone()))
+        .build::<B>()
+        .await
+        .expect("deployment builds");
+    link_hosts(&mut deployment).expect("hosts link");
+    let runtime = deployment.assemble(backends).await.expect("runtime boots");
+    (runtime, stderr)
 }
 
-fn provider(config: &[(String, String)], http: MatchedHttp) -> Provider {
-    Provider::default()
-        .config(MapConfig::default().with(config.iter().cloned()))
-        .http(http)
-        .identity(FixedIdentity::new("test-token"))
-}
-
-fn panic_text(join: tokio::task::JoinError) -> String {
-    match join.try_into_panic() {
-        Ok(payload) => payload
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-            .unwrap_or_else(|| "panicked".to_owned()),
-        Err(join) => join.to_string(),
+fn is_unhandled(error: &HandleError) -> bool {
+    match error {
+        HandleError::Unavailable(_) => true,
+        HandleError::Released { reason, .. } => {
+            reason.contains("unhandled-topic") || reason.contains("no route for topic")
+        }
+        _ => false,
     }
 }
 
 #[tokio::test]
 async fn reference_fixtures() {
-    tokio::task::LocalSet::new().run_until(run()).await;
+    run().await;
 }
 
 async fn run() {
-    let dir = oracle_dir();
-    let settings: Value =
-        serde_json::from_str(&fs::read_to_string(dir.join("oracle.json")).expect("oracle.json"))
-            .expect("oracle.json parses");
+    let wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(option_env!("CARGO_TARGET_DIR").unwrap_or("target"))
+        .join("wasm32-wasip3/debug/__CRATE__.wasm");
+    let guest = precompiled(&wasm).expect("guest component precompiles");
+    let settings: Value = serde_json::from_str(ORACLE_JSON).expect("oracle.json parses");
     let config: Vec<(String, String)> = settings["config"]
         .as_object()
         .into_iter()
@@ -1353,21 +1419,21 @@ async fn run() {
         .map(str::to_owned)
         .collect();
 
-    // the inbound topic: the first candidate the router consumes
+    // the inbound topic: the first candidate the guest component consumes
+    let probe_backends = Backends::defaults()
+        .await
+        .config(config.iter().cloned())
+        .identity(FixedIdentity::new("test-token"));
+    let (probe_runtime, _) = boot(&guest, probe_backends).await;
     let mut inbound = None;
     for topic in &candidates {
-        let provider = provider(&config, MatchedHttp::default());
-        let probed = topic.clone();
-        let outcome = tokio::task::spawn_local(async move {
-            let router = __CRATE__::router(provider);
-            router.handle(delivery(probed, Vec::new())).await
-        })
-        .await;
-        if !matches!(outcome, Ok(Err(DeliveryError::UnhandledTopic(_)))) {
+        let outcome = deliver(&probe_runtime, topic, Vec::new()).await;
+        if !matches!(&outcome, Err(error) if is_unhandled(error)) {
             inbound = Some(topic.clone());
             break;
         }
     }
+    probe_runtime.shutdown();
     let Some(inbound) = inbound else {
         println!("oracle-none no inbound topic consumed among: {}", candidates.join(", "));
         return;
@@ -1375,28 +1441,22 @@ async fn run() {
     println!("oracle-inbound {inbound}");
 
     // every fixture, in path order, over the recordings they share
-    let mut fixtures: Vec<(String, Value)> = Vec::new();
-    for group in ["static", "replay"] {
-        let mut paths: Vec<PathBuf> = fs::read_dir(dir.join(group))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-            .collect();
-        paths.sort();
-        for path in paths {
-            let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned());
-            let fixture: Value =
-                serde_json::from_str(&fs::read_to_string(&path).expect("fixture")).expect("fixture parses");
-            fixtures.push((format!("{group}/{}", stem.unwrap_or_default()), fixture));
-        }
-    }
+    let fixtures: Vec<(String, Value)> = settings["fixtures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            (
+                entry["name"].as_str().unwrap_or("?").to_owned(),
+                entry["fixture"].clone(),
+            )
+        })
+        .collect();
     let shared = shared_recording(&fixtures);
     let mut outbound = BTreeSet::new();
     let mut answered_shared = BTreeSet::new();
     for (name, fixture) in &fixtures {
-        let driven = drive(&inbound, &config, fixture, &shared).await;
+        let driven = drive(&guest, &inbound, &config, fixture, &shared).await;
         outbound.extend(driven.topics);
         answered_shared.extend(driven.shared);
         if driven.reasons.is_empty() {
@@ -1435,7 +1495,7 @@ fn shared_recording(fixtures: &[(String, Value)]) -> Vec<Value> {
 
 fn request_key(request: &Value) -> String {
     let path = request["path"].as_str().unwrap_or("/");
-    let query = request["request"].as_str().map(|query| format!("?{query}")).unwrap_or_default();
+    let query = request["request"].as_str().map_or_default(|query| format!("?{query}"));
     format!("{path}{query}")
 }
 
@@ -1462,7 +1522,13 @@ struct Driven {
 // One fixture through the guest: what it recorded, every difference in
 // the guest's answer, the topics the guest published to, and the shared
 // reads the fixture's own recording lacked that answered the guest.
-async fn drive(inbound: &str, config: &[(String, String)], fixture: &Value, shared: &[Value]) -> Driven {
+async fn drive(
+    guest: &SourceSpec,
+    inbound: &str,
+    config: &[(String, String)],
+    fixture: &Value,
+    shared: &[Value],
+) -> Driven {
     let expected = Expected::of(fixture);
     let mut xml = fixture["input"].as_str().unwrap_or("").to_owned();
     if let Some(delay) = fixture["params"]["delay"].as_i64() {
@@ -1476,22 +1542,20 @@ async fn drive(inbound: &str, config: &[(String, String)], fixture: &Value, shar
     for request in &fallback {
         http = matched_http_into(http, request);
     }
-    let provider = provider(config, http);
-    let sink = provider.publish.clone();
-    let http = provider.http.clone();
-    let logged = Logged::default();
-    let topic = inbound.to_owned();
-    let payload = xml.into_bytes();
-    let outcome = {
-        let _default = tracing::subscriber::set_default(logged.clone());
-        tokio::task::spawn_local(async move {
-            let router = __CRATE__::router(provider);
-            router.handle(delivery(topic, payload)).await
-        })
+    let sink = Sink::default();
+    let backends = Backends::defaults()
         .await
-    };
+        .config(config.iter().cloned())
+        .http(http.clone())
+        .identity(FixedIdentity::new("test-token"))
+        .messaging(sink.clone())
+        .websocket(sink.clone());
+    let (runtime, stderr) = boot(guest, backends).await;
+    let result = deliver(&runtime, inbound, xml.into_bytes()).await;
+    runtime.shutdown();
+
     let sent = sink.sent();
-    let topics: BTreeSet<String> = sent.iter().map(|(topic, _)| topic.clone()).collect();
+    let topics: BTreeSet<String> = sent.iter().map(|message| message.topic.clone()).collect();
     let own_urls = urls_of(&own);
     let answered: BTreeSet<String> = http
         .requests()
@@ -1502,13 +1566,9 @@ async fn drive(inbound: &str, config: &[(String, String)], fixture: &Value, shar
         .collect();
 
     let mut reasons = BTreeSet::new();
-    let result = match outcome {
-        Ok(result) => result,
-        Err(join) => {
-            reasons.insert(format!("panicked: {}", panic_text(join).replace('\n', " ")));
-            Err(DeliveryError::Rejected("panicked".to_owned()))
-        }
-    };
+    if let Err(HandleError::Trapped(trap)) = &result {
+        reasons.insert(format!("trapped: {}", trap.replace('\n', " ")));
+    }
     match &expected {
         Expected::Refusal => {
             if result.is_ok() && !sent.is_empty() {
@@ -1516,58 +1576,18 @@ async fn drive(inbound: &str, config: &[(String, String)], fixture: &Value, shar
             }
         }
         Expected::Events(events) => {
-            if let Err(error) = &result {
+            if let Err(error) = &result
+                && !matches!(error, HandleError::Trapped(_))
+            {
                 reasons.insert(format!("refused: {}", error.to_string().replace('\n', " ")));
             }
-            let published: Vec<Value> = sent
-                .iter()
-                .filter_map(|(_, message)| serde_json::from_slice(&message.payload).ok())
-                .collect();
-            if published.len() != sent.len() {
-                reasons.insert(format!("{} of {} payloads are not JSON", sent.len() - published.len(), sent.len()));
-            }
-            // the events compared in sorted order, the distinct ones where
-            // the counts differ, so a guest publishing each once is still
-            // told what its events hold
-            let mut recorded = events.clone();
-            recorded.sort_by_key(event_key);
-            let mut got = published.clone();
-            got.sort_by_key(event_key);
-            if got.len() != recorded.len() {
-                reasons.insert(format!("published {} events, {} recorded", got.len(), recorded.len()));
-                recorded.dedup_by_key(|event| event_key(event));
-                got.dedup_by_key(|event| event_key(event));
-            }
-            if got.len() == recorded.len() {
-                for (want, have) in recorded.iter().zip(&got) {
-                    compare_event(want, have, &mut reasons);
-                }
-            } else {
-                reasons.insert(format!(
-                    "{} distinct events published, {} recorded",
-                    got.len(),
-                    recorded.len()
-                ));
-            }
-            for (_, message) in &sent {
-                let event: Option<Value> = serde_json::from_slice(&message.payload).ok();
-                let id = event.as_ref().and_then(|event| text_at(event, &["remoteData", "externalId"]));
-                match (message.headers.get("key"), id) {
-                    (None, Some(id)) => {
-                        reasons.insert(format!("no `key` header on the message for `{id}`"));
-                    }
-                    (Some(key), Some(id)) if *key != id => {
-                        reasons.insert(format!("`key` header `{key}` on the message for `{id}`"));
-                    }
-                    _ => {}
-                }
-            }
+            compare_published_events(events, &sent, &mut reasons);
         }
     }
     // what the guest said as it failed, since a handler that logs and
     // answers `Ok(())` is otherwise silent
     if !reasons.is_empty()
-        && let Some(last) = logged.last()
+        && let Some(last) = last_logged(&stderr.contents())
     {
         reasons.insert(format!("logged: {}", quoted(&last)));
     }
@@ -1576,6 +1596,60 @@ async fn drive(inbound: &str, config: &[(String, String)], fixture: &Value, shar
         reasons: reasons.into_iter().collect(),
         topics: topics.into_iter().collect(),
         shared: answered.into_iter().collect(),
+    }
+}
+
+fn compare_published_events(
+    events: &[Value],
+    sent: &[omnia_wasi_messaging::Message],
+    reasons: &mut BTreeSet<String>,
+) {
+    let mut got: Vec<Value> = sent
+        .iter()
+        .filter_map(|message| serde_json::from_slice(&message.payload).ok())
+        .collect();
+    if got.len() != sent.len() {
+        reasons.insert(format!(
+            "{} of {} payloads are not JSON",
+            sent.len() - got.len(),
+            sent.len()
+        ));
+    }
+    // the events compared in sorted order, the distinct ones where
+    // the counts differ, so a guest publishing each once is still
+    // told what its events hold
+    let mut recorded = events.to_vec();
+    recorded.sort_by_key(event_key);
+    got.sort_by_key(event_key);
+    if got.len() != recorded.len() {
+        reasons.insert(format!("published {} events, {} recorded", got.len(), recorded.len()));
+        recorded.dedup_by_key(|event| event_key(event));
+        got.dedup_by_key(|event| event_key(event));
+    }
+    if got.len() == recorded.len() {
+        for (want, have) in recorded.iter().zip(&got) {
+            compare_event(want, have, reasons);
+        }
+    } else {
+        reasons.insert(format!(
+            "{} distinct events published, {} recorded",
+            got.len(),
+            recorded.len()
+        ));
+    }
+    for message in sent {
+        let event: Option<Value> = serde_json::from_slice(&message.payload).ok();
+        let id = event.as_ref().and_then(|event| text_at(event, &["remoteData", "externalId"]));
+        let key = message.metadata.as_ref().and_then(|meta| meta.get("key"));
+        match (key, id) {
+            (None, Some(id)) => {
+                reasons.insert(format!("no `key` header on the message for `{id}`"));
+            }
+            (Some(key), Some(id)) if *key != id => {
+                reasons.insert(format!("`key` header `{key}` on the message for `{id}`"));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1641,7 +1715,7 @@ fn number_at(value: &Value, path: &[&str]) -> Option<f64> {
 }
 
 fn event_key(event: &Value) -> (String, String, String) {
-    let coordinate = |path: &[&str]| number_at(event, path).map(|n| format!("{n:.6}")).unwrap_or_default();
+    let coordinate = |path: &[&str]| number_at(event, path).map_or_default(|n| format!("{n:.6}"));
     (
         text_at(event, &["remoteData", "externalId"]).unwrap_or_default(),
         coordinate(&["locationData", "latitude"]),
@@ -1697,8 +1771,8 @@ fn matched_http_into(http: MatchedHttp, request: &Value) -> MatchedHttp {
     let method = request["method"].as_str().unwrap_or("GET");
     let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
     let path = request["path"].as_str().unwrap_or("/");
-    let query = request["request"].as_str().map(|query| format!("?{query}")).unwrap_or_default();
-    let status = request["response"]["status"].as_u64().unwrap_or(200) as u16;
+    let query = request["request"].as_str().map_or_default(|query| format!("?{query}"));
+    let status = u16::try_from(request["response"]["status"].as_u64().unwrap_or(200)).unwrap_or(200);
     let body = &request["response"]["body"];
     let answer = |body: &Value| {
         Response::builder()
@@ -1733,9 +1807,13 @@ fn matched_http_into(http: MatchedHttp, request: &Value) -> MatchedHttp {
 // re-anchored to `delay` seconds before now in the source's timezone, as
 // the reference's fixture loader re-anchors them.
 fn shifted(xml: &str, delay: i64) -> String {
-    let event = Utc::now().with_timezone(&Auckland) - Duration::seconds(delay);
-    let date = event.format("%d/%m/%Y").to_string();
-    let seconds = event.num_seconds_from_midnight().to_string();
+    let zone = jiff::tz::TimeZone::get("Pacific/Auckland").expect("Pacific/Auckland");
+    let event = (Timestamp::now() - SignedDuration::from_secs(delay)).to_zoned_datetime(zone);
+    let date = event.strftime("%d/%m/%Y").to_string();
+    let seconds = (i32::from(event.hour()) * 3_600
+        + i32::from(event.minute()) * 60
+        + i32::from(event.second()))
+    .to_string();
     let mut xml = with_text(xml, "fechaCreacion", &date);
     if let Some((start, end)) = inner_span(&xml, "pasoTren") {
         let change = xml[start..end].to_owned();
@@ -1775,72 +1853,58 @@ fn with_text(xml: &str, element: &str, text: &str) -> String {
 
 // The test the eval writes into the built tree for a reference of recorded
 // scenarios, `__CRATE__` the root package's crate name: every scenario of
-// `oracle/oracle.json` driven through the guest's HTTP router over
-// `omnia_test` doubles and an in-memory table store, its outcome printed in
-// the lines `Oracle::parse` reads.
+// `oracle/oracle.json` driven through the compiled guest component over
+// `omnia_test::host` backends and an in-memory table store, its outcome
+// printed in the lines `Oracle::parse` reads.
 const SCENARIO_HARNESS_SOURCE: &str = r#"//! The eval's reference oracle: every recorded scenario of the source
-//! driven through this guest's HTTP router over one fresh store apiece.
+//! driven through this guest's compiled component over one fresh store apiece.
 //! Written by the eval into the exported tree and removed with it.
 
-use std::collections::BTreeMap;
-use std::fmt::{self, Write as _};
-use std::fs;
-use std::future::{Future, ready};
-use std::path::{Path, PathBuf};
+#![expect(clippy::print_stdout, reason = "prints oracle lines read by the eval runner")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::future::ready;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use omnia_sdk::TableStore;
-use omnia_sdk::anyhow::{Result as AnyResult, anyhow};
-use omnia_sdk::axum::body::Body;
-use omnia_sdk::bytes::Bytes;
-use omnia_sdk::http::{Method, Request, Response};
-use omnia_sdk::sql::{DataType, Field, Row};
-use omnia_test::guest::{
-    FixedIdentity, MapConfig, MatchedHttp, Memory, MemoryDocs, ScriptedLoader, ScriptedModel,
-    ScriptedVcs, Sink, send,
+use anyhow::{Result as AnyResult, anyhow};
+use bytes::Bytes;
+use http::{Method, Request, Response};
+use jiff::Timestamp;
+use omnia::wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+use omnia::{
+    Backends as RuntimeBackends, DeploymentBuilder, GuestEntry, LevelFilter, Manifest, Mode,
+    Provides, Runtime, SourceSpec, Stdio,
 };
+use omnia_test::host::{Backends, FixedIdentity, MatchedHttp, Sink, precompiled, send};
+use omnia_wasi_blobstore::WasiBlobStore;
+use omnia_wasi_config::WasiConfig;
+use omnia_wasi_docstore::WasiDocStore;
+use omnia_wasi_http::WasiHttp;
+use omnia_wasi_identity::WasiIdentity;
+use omnia_wasi_keyvalue::WasiKeyValue;
+use omnia_wasi_messaging::WasiMessaging;
+use omnia_wasi_otel::WasiOtel;
+use omnia_wasi_sql::{
+    Connection as SqlConnection, Error as SqlError, Field, FutureResult, Row, SqlClient,
+    Statement as SqlStatement, Value as SqlValue, WasiSql,
+};
+use omnia_wasi_vault::WasiVault;
+use omnia_wasi_websocket::WasiWebSocket;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{Connection, params_from_iter};
 use serde_json::{Map, Value};
-use tracing::field::{Field as LogField, Visit};
-use tracing::{Event, Level, Metadata, Subscriber, span};
 
 // Every upstream the scenarios seed answers under this base; the
 // configuration names it as the endpoint of each.
 const BASE_URL: &str = "http://api.test";
+const CAPTURE_BYTES: usize = 4 << 20;
+const ORACLE_JSON: &str = include_str!("../oracle/oracle.json");
 
 // The longest a quoted body or event is kept at in a reason.
 const QUOTED_CHARS: usize = 240;
-
-// Every capability double the guest reaches, the table store a real
-// in-memory database.
-#[derive(Clone, Debug, omnia_sdk::Provider)]
-struct Oracle {
-    #[provider(Config)]
-    config: MapConfig,
-    #[provider(HttpRequest)]
-    http: MatchedHttp,
-    #[provider(Identity)]
-    identity: FixedIdentity,
-    #[provider(Publish)]
-    publish: Sink,
-    #[provider(Broadcast)]
-    broadcast: Sink,
-    #[provider(StateStore, BlobStore, Vault)]
-    storage: Memory,
-    #[provider(DocumentStore)]
-    docs: MemoryDocs,
-    #[provider(TableStore)]
-    tables: Sqlite,
-    #[provider(Model)]
-    model: ScriptedModel,
-    #[provider(Plugins)]
-    plugins: ScriptedLoader,
-    #[provider(Vcs)]
-    vcs: ScriptedVcs,
-}
 
 // An in-memory database answering the guest's statements under the
 // contract they were written against: `$N` bound by number, each column
@@ -1861,10 +1925,10 @@ impl fmt::Debug for Sqlite {
 }
 
 impl Sqlite {
-    fn open(schema: &str, tables: &Map<String, Value>) -> Self {
+    fn open_seeded(schema: &str, tables: &Map<String, Value>) -> Self {
         let conn = Connection::open_in_memory().expect("an in-memory database");
         conn.create_scalar_function("now", 0, FunctionFlags::SQLITE_UTF8, |_| {
-            Ok(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true))
+            Ok(Timestamp::now().to_string())
         })
         .expect("now()");
         if !schema.trim().is_empty() {
@@ -1901,13 +1965,13 @@ impl Sqlite {
         self.conn
             .as_ref()
             .map(|conn| conn.lock().expect("connection"))
-            .ok_or_else(|| anyhow!("the table store is unavailable"))
+            .ok_or_else(|| SqlError::Unavailable("the table store is unavailable".to_owned()).into())
     }
 
-    fn failed(&self, sql: &str, error: &rusqlite::Error) -> omnia_sdk::anyhow::Error {
+    fn failed(&self, sql: &str, error: &rusqlite::Error) -> anyhow::Error {
         let text = format!("{error} in `{sql}`");
         self.errors.lock().expect("errors").push(text.clone());
-        anyhow!("sql: {text}")
+        SqlError::Other(format!("sql: {text}")).into()
     }
 
     fn last_error(&self) -> Option<String> {
@@ -1920,7 +1984,7 @@ impl Sqlite {
         conn.execute(sql, []).map_err(|error| anyhow!("{error} in `{sql}`"))
     }
 
-    fn select(&self, query: &str, params: &[DataType]) -> AnyResult<Vec<Row>> {
+    fn select_rows(&self, query: &str, params: &[SqlValue]) -> AnyResult<Vec<Row>> {
         let sql = translate(query);
         let conn = self.connection()?;
         let result: rusqlite::Result<Vec<Row>> = (|| {
@@ -1939,34 +2003,65 @@ impl Sqlite {
                         value: typed(row.get_ref(at)?, declared.as_deref()),
                     });
                 }
-                let index = out.len().to_string();
-                out.push(Row { index, fields });
+                out.push(Row { fields });
             }
             Ok(out)
         })();
         result.map_err(|error| self.failed(&sql, &error))
     }
 
-    fn execute(&self, query: &str, params: &[DataType]) -> AnyResult<u32> {
+    fn exec_rows(&self, query: &str, params: &[SqlValue]) -> AnyResult<u64> {
         let sql = translate(query);
         let conn = self.connection()?;
         conn.execute(&sql, params_from_iter(params.iter().map(to_sql)))
-            .map(|changed| u32::try_from(changed).unwrap_or(u32::MAX))
+            .map(|changed| u64::try_from(changed).unwrap_or(u64::MAX))
             .map_err(|error| self.failed(&sql, &error))
+    }
+
+    fn exec_batch(&self, statements: &[SqlStatement]) -> AnyResult<Vec<u64>> {
+        let conn = self.connection()?;
+        conn.execute_batch("BEGIN")
+            .map_err(|error| self.failed("BEGIN", &error))?;
+        let mut counts = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let sql = translate(&statement.sql);
+            match conn.execute(&sql, params_from_iter(statement.params.iter().map(to_sql))) {
+                Ok(changed) => counts.push(u64::try_from(changed).unwrap_or(u64::MAX)),
+                Err(error) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                    drop(conn);
+                    return Err(self.failed(&sql, &error));
+                }
+            }
+        }
+        if let Err(error) = conn.execute_batch("COMMIT") {
+            let _ = conn.execute_batch("ROLLBACK");
+            drop(conn);
+            return Err(self.failed("COMMIT", &error));
+        }
+        drop(conn);
+        Ok(counts)
     }
 }
 
-impl TableStore for Sqlite {
-    fn query(
-        &self, _conn_name: &str, query: &str, params: &[DataType],
-    ) -> impl Future<Output = AnyResult<Vec<Row>>> + Send {
-        ready(self.select(query, params))
+impl SqlClient for Sqlite {
+    fn open(&self, _name: String) -> FutureResult<Arc<dyn SqlConnection>> {
+        let conn: Arc<dyn SqlConnection> = Arc::new(self.clone());
+        Box::pin(ready(Ok(conn)))
+    }
+}
+
+impl SqlConnection for Sqlite {
+    fn query(&self, sql: String, params: Vec<SqlValue>) -> FutureResult<Vec<Row>> {
+        Box::pin(ready(self.select_rows(&sql, &params)))
     }
 
-    fn exec(
-        &self, _conn_name: &str, query: &str, params: &[DataType],
-    ) -> impl Future<Output = AnyResult<u32>> + Send {
-        ready(self.execute(query, params))
+    fn execute(&self, sql: String, params: Vec<SqlValue>) -> FutureResult<u64> {
+        Box::pin(ready(self.exec_rows(&sql, &params)))
+    }
+
+    fn batch(&self, statements: Vec<SqlStatement>) -> FutureResult<Vec<u64>> {
+        Box::pin(ready(self.exec_batch(&statements)))
     }
 }
 
@@ -2026,7 +2121,7 @@ fn unquoted(sql: &str, needle: &str) -> Option<usize> {
     None
 }
 
-fn is_name(byte: u8) -> bool {
+const fn is_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
@@ -2116,20 +2211,20 @@ fn rewrite_word(sql: &str, from: &str, to: &str) -> String {
     out
 }
 
-fn to_sql(value: &DataType) -> Sql {
+fn to_sql(value: &SqlValue) -> Sql {
     match value {
-        DataType::Boolean(Some(b)) => Sql::Integer(i64::from(*b)),
-        DataType::Int32(Some(i)) => Sql::Integer(i64::from(*i)),
-        DataType::Int64(Some(i)) => Sql::Integer(*i),
-        DataType::Uint32(Some(u)) => Sql::Integer(i64::from(*u)),
-        DataType::Uint64(Some(u)) => Sql::Integer(i64::try_from(*u).unwrap_or(i64::MAX)),
-        DataType::Float(Some(f)) => Sql::Real(f64::from(*f)),
-        DataType::Double(Some(f)) => Sql::Real(*f),
-        DataType::Str(Some(s))
-        | DataType::Date(Some(s))
-        | DataType::Time(Some(s))
-        | DataType::Timestamp(Some(s)) => Sql::Text(s.clone()),
-        DataType::Binary(Some(b)) => Sql::Blob(b.clone()),
+        SqlValue::Boolean(Some(b)) => Sql::Integer(i64::from(*b)),
+        SqlValue::Int32(Some(i)) => Sql::Integer(i64::from(*i)),
+        SqlValue::Int64(Some(i)) => Sql::Integer(*i),
+        SqlValue::Uint32(Some(u)) => Sql::Integer(i64::from(*u)),
+        SqlValue::Uint64(Some(u)) => Sql::Integer(i64::try_from(*u).unwrap_or(i64::MAX)),
+        SqlValue::Float(Some(f)) => Sql::Real(f64::from(*f)),
+        SqlValue::Double(Some(f)) => Sql::Real(*f),
+        SqlValue::Str(Some(s))
+        | SqlValue::Date(Some(s))
+        | SqlValue::Time(Some(s))
+        | SqlValue::Timestamp(Some(s)) => Sql::Text(s.clone()),
+        SqlValue::Binary(Some(b)) => Sql::Blob(b.clone()),
         _ => Sql::Null,
     }
 }
@@ -2149,11 +2244,16 @@ fn json_sql(value: &Value) -> Sql {
 
 // A column's value as the type its declaration names; an expression,
 // declared nothing, as the value is stored.
-fn typed(value: ValueRef<'_>, declared: Option<&str>) -> DataType {
-    let declared = declared.map(str::to_ascii_uppercase).unwrap_or_default();
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "SQLite dynamic column values coerce between i64 and f64 when schema demands"
+)]
+fn typed(value: ValueRef<'_>, declared: Option<&str>) -> SqlValue {
+    let declared = declared.map_or_default(str::to_ascii_uppercase);
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     if declared.contains("BOOL") {
-        return DataType::Boolean(match value {
+        return SqlValue::Boolean(match value {
             ValueRef::Integer(i) => Some(i != 0),
             ValueRef::Real(f) => Some(f != 0.0),
             ValueRef::Text(t) => Some(matches!(
@@ -2164,7 +2264,7 @@ fn typed(value: ValueRef<'_>, declared: Option<&str>) -> DataType {
         });
     }
     if declared.contains("INT") {
-        return DataType::Int64(match value {
+        return SqlValue::Int64(match value {
             ValueRef::Integer(i) => Some(i),
             ValueRef::Real(f) => Some(f as i64),
             ValueRef::Text(t) => text(t).parse().ok(),
@@ -2172,7 +2272,7 @@ fn typed(value: ValueRef<'_>, declared: Option<&str>) -> DataType {
         });
     }
     if ["DOUBLE", "REAL", "FLOAT", "NUMERIC", "DECIMAL"].iter().any(|kind| declared.contains(kind)) {
-        return DataType::Double(match value {
+        return SqlValue::Double(match value {
             ValueRef::Integer(i) => Some(i as f64),
             ValueRef::Real(f) => Some(f),
             ValueRef::Text(t) => text(t).parse().ok(),
@@ -2180,23 +2280,23 @@ fn typed(value: ValueRef<'_>, declared: Option<&str>) -> DataType {
         });
     }
     if declared.contains("TIMESTAMP") {
-        return DataType::Timestamp(stored_text(value));
+        return SqlValue::Timestamp(stored_text(value));
     }
     if declared.contains("DATE") {
-        return DataType::Date(stored_text(value));
+        return SqlValue::Date(stored_text(value));
     }
     if declared.contains("TIME") {
-        return DataType::Time(stored_text(value));
+        return SqlValue::Time(stored_text(value));
     }
     if !declared.is_empty() {
-        return DataType::Str(stored_text(value));
+        return SqlValue::Str(stored_text(value));
     }
     match value {
-        ValueRef::Null => DataType::Str(None),
-        ValueRef::Integer(i) => DataType::Int64(Some(i)),
-        ValueRef::Real(f) => DataType::Double(Some(f)),
-        ValueRef::Text(t) => DataType::Str(Some(text(t))),
-        ValueRef::Blob(b) => DataType::Binary(Some(b.to_vec())),
+        ValueRef::Null => SqlValue::Str(None),
+        ValueRef::Integer(i) => SqlValue::Int64(Some(i)),
+        ValueRef::Real(f) => SqlValue::Double(Some(f)),
+        ValueRef::Text(t) => SqlValue::Str(Some(text(t))),
+        ValueRef::Blob(b) => SqlValue::Binary(Some(b.to_vec())),
     }
 }
 
@@ -2210,59 +2310,32 @@ fn stored_text(value: ValueRef<'_>) -> Option<String> {
     }
 }
 
-// The guest's warn and error events as one scenario runs, since a handler
-// that logs a failure and answers an error says why here alone.
-#[derive(Clone, Default)]
-struct Logged(Arc<Mutex<Vec<String>>>);
-
-impl Logged {
-    fn last(&self) -> Option<String> {
-        self.0.lock().expect("logged").last().cloned()
-    }
+fn last_logged(stderr: &[u8]) -> Option<String> {
+    let text = strip_ansi(&String::from_utf8_lossy(stderr));
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    let trimmed = line
+        .find(" WARN ")
+        .or_else(|| line.find(" ERROR "))
+        .map_or(line, |at| line[at + 1..].trim_start());
+    Some(trimmed.to_owned())
 }
 
-impl Subscriber for Logged {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= Level::WARN
-    }
-
-    fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        let line = format!(
-            "{} {}: {}",
-            event.metadata().level(),
-            event.metadata().target(),
-            fields.0.trim()
-        );
-        self.0.lock().expect("logged").push(line);
-    }
-
-    fn enter(&self, _span: &span::Id) {}
-
-    fn exit(&self, _span: &span::Id) {}
-}
-
-// An event's fields spelled as text, its message first.
-#[derive(Default)]
-struct Fields(String);
-
-impl Visit for Fields {
-    fn record_debug(&mut self, field: &LogField, value: &dyn fmt::Debug) {
-        if field.name() == "message" {
-            self.0.insert_str(0, &format!("{value:?} "));
-        } else {
-            let _ = write!(self.0, "{}={value:?} ", field.name());
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let _ = chars.next();
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
         }
+        out.push(ch);
     }
+    out
 }
 
 // A text as a reason reads it: one line, within the quote length, with the
@@ -2283,19 +2356,64 @@ fn shortened(text: &str, chars: usize) -> String {
     short
 }
 
-fn oracle_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("oracle")
+fn link_hosts<B>(deployment: &mut omnia::Deployment<B>) -> AnyResult<()>
+where
+    B: RuntimeBackends
+        + Provides<WasiBlobStore>
+        + Provides<WasiConfig>
+        + Provides<WasiDocStore>
+        + Provides<WasiHttp>
+        + Provides<WasiIdentity>
+        + Provides<WasiKeyValue>
+        + Provides<WasiMessaging>
+        + Provides<WasiOtel>
+        + Provides<WasiSql>
+        + Provides<WasiVault>
+        + Provides<WasiWebSocket>,
+{
+    deployment.host::<WasiBlobStore>()?;
+    deployment.host::<WasiConfig>()?;
+    deployment.host::<WasiDocStore>()?;
+    deployment.host::<WasiHttp>()?;
+    deployment.host::<WasiIdentity>()?;
+    deployment.host::<WasiKeyValue>()?;
+    deployment.host::<WasiMessaging>()?;
+    deployment.host::<WasiOtel>()?;
+    deployment.host::<WasiSql>()?;
+    deployment.host::<WasiVault>()?;
+    deployment.host::<WasiWebSocket>()?;
+    Ok(())
 }
 
-fn panic_text(join: tokio::task::JoinError) -> String {
-    match join.try_into_panic() {
-        Ok(payload) => payload
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-            .unwrap_or_else(|| "panicked".to_owned()),
-        Err(join) => join.to_string(),
-    }
+async fn boot<B>(guest: &SourceSpec, backends: B) -> (Runtime<B>, MemoryOutputPipe)
+where
+    B: RuntimeBackends
+        + Provides<WasiBlobStore>
+        + Provides<WasiConfig>
+        + Provides<WasiDocStore>
+        + Provides<WasiHttp>
+        + Provides<WasiIdentity>
+        + Provides<WasiKeyValue>
+        + Provides<WasiMessaging>
+        + Provides<WasiOtel>
+        + Provides<WasiSql>
+        + Provides<WasiVault>
+        + Provides<WasiWebSocket>,
+{
+    let stdout = MemoryOutputPipe::new(CAPTURE_BYTES);
+    let stderr = MemoryOutputPipe::new(CAPTURE_BYTES);
+    let manifest = Manifest::default().guest(GuestEntry::new("guest", guest.clone()));
+    let mut deployment = DeploymentBuilder::new()
+        .manifest(manifest)
+        .mode(Mode::Command)
+        .level(LevelFilter::WARN)
+        .stdio(Stdio::new(stdout, stderr.clone()))
+        .build::<B>()
+        .await
+        .expect("deployment builds");
+    link_hosts(&mut deployment).expect("hosts link");
+    let runtime = deployment.assemble(backends).await.expect("runtime boots");
+    (runtime, stderr)
 }
 
 // What every scenario runs over: the configuration, the bearer the guarded
@@ -2329,34 +2447,12 @@ impl Settings {
         }
     }
 
-    // The provider one scenario runs over: a fresh store seeded, the
-    // upstream answers the scenario seeds, and the configuration.
-    fn provider(&self, seed: &Value) -> Oracle {
-        let tables = if seed["tables"].as_str() == Some("unavailable") {
-            Sqlite::unavailable()
-        } else {
-            Sqlite::open(&self.schema, &self.tables)
-        };
-        Oracle {
-            config: MapConfig::default().with(self.config.iter().cloned()),
-            http: self.upstream(&seed["http"]),
-            identity: FixedIdentity::new(&self.token),
-            publish: Sink::default(),
-            broadcast: Sink::default(),
-            storage: Memory::default(),
-            docs: MemoryDocs::default(),
-            tables,
-            model: ScriptedModel::default(),
-            plugins: ScriptedLoader::default(),
-            vcs: ScriptedVcs::default(),
-        }
-    }
-
     // Every upstream answer the scenario seeds, at its path and query in the
     // order given and, for two parameters, the other; a body the entry
     // leaves out is the path's default, a status of 4xx or 5xx an error.
-    fn upstream(&self, entries: &Value) -> MatchedHttp {
+    fn upstream(&self, entries: &Value) -> (MatchedHttp, BTreeSet<(String, String)>) {
         let mut http = MatchedHttp::default();
+        let mut seeded = BTreeSet::new();
         for entry in entries.as_array().into_iter().flatten() {
             let method = entry["method"].as_str().unwrap_or("GET");
             let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
@@ -2391,6 +2487,7 @@ impl Settings {
                 } else {
                     format!("{BASE_URL}{path}?{}", query.join("&"))
                 };
+                seeded.insert((method.as_str().to_owned(), url.clone()));
                 let response = Response::builder()
                     .status(status)
                     .header("content-type", "application/json")
@@ -2399,25 +2496,26 @@ impl Settings {
                 http = http.on(method.clone(), url, response);
             }
         }
-        http
+        (http, seeded)
     }
 }
 
 #[tokio::test]
 async fn reference_scenarios() {
-    tokio::task::LocalSet::new().run_until(run()).await;
+    run().await;
 }
 
 async fn run() {
-    let dir = oracle_dir();
-    let oracle: Value =
-        serde_json::from_str(&fs::read_to_string(dir.join("oracle.json")).expect("oracle.json"))
-            .expect("oracle.json parses");
+    let wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(option_env!("CARGO_TARGET_DIR").unwrap_or("target"))
+        .join("wasm32-wasip3/debug/__CRATE__.wasm");
+    let guest = precompiled(&wasm).expect("guest component precompiles");
+    let oracle: Value = serde_json::from_str(ORACLE_JSON).expect("oracle.json parses");
     let settings = Settings::read(&oracle);
     println!("oracle-kind scenarios");
     for scenario in oracle["scenarios"].as_array().into_iter().flatten() {
         let name = scenario["name"].as_str().unwrap_or("?");
-        let driven = drive(&settings, scenario).await;
+        let driven = drive(&guest, &settings, scenario).await;
         if driven.reasons.is_empty() {
             println!("oracle {name} | {} | pass", driven.expected);
         } else {
@@ -2432,10 +2530,10 @@ struct Driven {
     reasons: Vec<String>,
 }
 
-// One scenario through the guest, step by step over one provider: the first
+// One scenario through the guest, step by step over one runtime: the first
 // step whose answer differs ends it, with the last failed statement and the
 // last event the guest logged beside the difference.
-async fn drive(settings: &Settings, scenario: &Value) -> Driven {
+async fn drive(guest: &SourceSpec, settings: &Settings, scenario: &Value) -> Driven {
     let steps: Vec<&Value> = scenario["steps"].as_array().into_iter().flatten().collect();
     let last_status = steps
         .iter()
@@ -2446,12 +2544,25 @@ async fn drive(settings: &Settings, scenario: &Value) -> Driven {
         1 => format!("1 step to {last_status}"),
         count => format!("{count} steps to {last_status}"),
     };
-    let provider = settings.provider(&scenario["seed"]);
-    let tables = provider.tables.clone();
-    let logged = Logged::default();
-    let router = __CRATE__::router(provider);
+    let tables = if scenario["seed"]["tables"].as_str() == Some("unavailable") {
+        Sqlite::unavailable()
+    } else {
+        Sqlite::open_seeded(&settings.schema, &settings.tables)
+    };
+    let (http, seeded) = settings.upstream(&scenario["seed"]["http"]);
+    let sink = Sink::default();
+    let backends = Backends::defaults()
+        .await
+        .config(settings.config.iter().cloned())
+        .http(http.clone())
+        .identity(FixedIdentity::new(&settings.token))
+        .messaging(sink.clone())
+        .websocket(sink)
+        .sql(tables.clone());
+    let (runtime, stderr) = boot(guest, backends).await;
     let mut captures: BTreeMap<String, String> = BTreeMap::new();
     let mut reasons = Vec::new();
+    let mut stderr_offset = 0usize;
 
     for (index, step) in steps.iter().enumerate() {
         let label = format!("step {} of {}", index + 1, steps.len());
@@ -2470,7 +2581,7 @@ async fn drive(settings: &Settings, scenario: &Value) -> Driven {
             break;
         }
 
-        // the request through the router
+        // the request through the runtime
         let request = match build_request(&step["request"], settings, &captures) {
             Ok(request) => request,
             Err(why) => {
@@ -2478,89 +2589,114 @@ async fn drive(settings: &Settings, scenario: &Value) -> Driven {
                 break;
             }
         };
-        let outcome = {
-            let _default = tracing::subscriber::set_default(logged.clone());
-            let router = router.clone();
-            tokio::task::spawn_local(async move { send(&router, request).await }).await
-        };
-        let response = match outcome {
+        let http_offset = http.requests().len();
+        stderr_offset = stderr.contents().len();
+        let response = match send(&runtime, request).await {
             Ok(response) => response,
-            Err(join) => {
-                let text = panic_text(join);
-                let reason = match text.strip_prefix("no response scripted for ") {
-                    Some(fetched) => format!("fetched {fetched}, which the scenario does not seed"),
-                    None => format!("panicked: {text}"),
-                };
-                reasons.push(format!("{label}: {}", quoted(&reason)));
+            Err(error) => {
+                reasons.push(format!("{label}: {}", quoted(&format!("trapped: {error:#}"))));
                 break;
             }
         };
-        let status = response.status().as_u16();
-        let text = String::from_utf8_lossy(response.body()).into_owned();
-        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-
-        // the status first, since an error body answers nothing else asked
-        let expect = &step["expect"];
-        let wanted = expect["status"].as_u64().and_then(|status| u16::try_from(status).ok());
-        if let Some(wanted) = wanted.filter(|wanted| *wanted != status) {
-            reasons.push(format!(
-                "{label}: status {status}, {wanted} expected (answered {})",
-                quoted(text.trim())
-            ));
-            break;
-        }
-        if !expect["body"].is_null() && body.is_null() && !text.trim().is_empty() {
-            reasons.push(format!("{label}: the body is no JSON (answered {})", quoted(text.trim())));
-            break;
-        }
-
-        // the captures, before the expectations name them
-        for (name, path) in step["capture"].as_object().into_iter().flatten() {
-            let path = path.as_str().unwrap_or("");
-            match value_at(&body, path) {
-                Some(Value::String(value)) => {
-                    captures.insert(name.clone(), value.clone());
-                }
-                Some(other) => {
-                    captures.insert(name.clone(), other.to_string());
-                }
-                None => reasons.push(format!("{label}: `{path}` is absent from the body")),
-            }
-        }
-
-        // the headers and the body
-        let mut differences = Vec::new();
-        for (header, want) in expect["headers"].as_object().into_iter().flatten() {
-            let want = substitute(want.as_str().unwrap_or(""), &captures);
-            let have = response.headers().get(header.as_str()).and_then(|value| value.to_str().ok());
-            if have != Some(want.as_str()) {
-                differences.push(format!(
-                    "header `{header}` is {}, `{want}` expected",
-                    have.map_or_else(|| "absent".to_owned(), |have| format!("`{}`", flat(have)))
-                ));
-            }
-        }
-        if !expect["body"].is_null() {
-            compare(&expect["body"], &body, "body", &captures, &mut differences);
-        }
-        if !differences.is_empty() {
-            reasons.push(format!("{label}: {}", differences.join(", ")));
-        }
+        let unseeded = http
+            .requests()
+            .get(http_offset..)
+            .into_iter()
+            .flatten()
+            .find(|req| !seeded.contains(&(req.method.as_str().to_owned(), req.uri.to_string())))
+            .map(|req| format!("fetched {} {}, which the scenario does not seed", req.method, req.uri));
+        check_step_response(
+            &label,
+            step,
+            &response,
+            unseeded.as_deref(),
+            &mut captures,
+            &mut reasons,
+        );
         if !reasons.is_empty() {
             break;
         }
     }
+
+    let stderr_bytes = stderr.contents();
+    runtime.shutdown();
 
     // what the store and the guest said as it failed
     if !reasons.is_empty() {
         if let Some(error) = tables.last_error() {
             reasons.push(format!("sql: {}", quoted(&error)));
         }
-        if let Some(last) = logged.last() {
+        let step_slice = stderr_bytes.get(stderr_offset..).unwrap_or(&stderr_bytes);
+        if let Some(last) = last_logged(step_slice).or_else(|| last_logged(&stderr_bytes)) {
             reasons.push(format!("logged: {}", quoted(&last)));
         }
     }
     Driven { expected, reasons }
+}
+
+fn check_step_response(
+    label: &str,
+    step: &Value,
+    response: &http::Response<Bytes>,
+    unseeded: Option<&str>,
+    captures: &mut BTreeMap<String, String>,
+    reasons: &mut Vec<String>,
+) {
+    let status = response.status().as_u16();
+    let text = String::from_utf8_lossy(response.body()).into_owned();
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+
+    // the status first, since an error body answers nothing else asked
+    let expect = &step["expect"];
+    let wanted = expect["status"].as_u64().and_then(|status| u16::try_from(status).ok());
+    if let Some(wanted) = wanted.filter(|wanted| *wanted != status) {
+        if let Some(unseeded) = unseeded {
+            reasons.push(format!("{label}: {}", quoted(unseeded)));
+        } else {
+            reasons.push(format!(
+                "{label}: status {status}, {wanted} expected (answered {})",
+                quoted(text.trim())
+            ));
+        }
+        return;
+    }
+    if !expect["body"].is_null() && body.is_null() && !text.trim().is_empty() {
+        reasons.push(format!("{label}: the body is no JSON (answered {})", quoted(text.trim())));
+        return;
+    }
+
+    // the captures, before the expectations name them
+    for (name, path) in step["capture"].as_object().into_iter().flatten() {
+        let path = path.as_str().unwrap_or("");
+        match value_at(&body, path) {
+            Some(Value::String(value)) => {
+                captures.insert(name.clone(), value.clone());
+            }
+            Some(other) => {
+                captures.insert(name.clone(), other.to_string());
+            }
+            None => reasons.push(format!("{label}: `{path}` is absent from the body")),
+        }
+    }
+
+    // the headers and the body
+    let mut differences = Vec::new();
+    for (header, want) in expect["headers"].as_object().into_iter().flatten() {
+        let want = substitute(want.as_str().unwrap_or(""), captures);
+        let have = response.headers().get(header.as_str()).and_then(|value| value.to_str().ok());
+        if have != Some(want.as_str()) {
+            differences.push(format!(
+                "header `{header}` is {}, `{want}` expected",
+                have.map_or_else(|| "absent".to_owned(), |have| format!("`{}`", flat(have)))
+            ));
+        }
+    }
+    if !expect["body"].is_null() {
+        compare(&expect["body"], &body, "body", captures, &mut differences);
+    }
+    if !differences.is_empty() {
+        reasons.push(format!("{label}: {}", differences.join(", ")));
+    }
 }
 
 // The step's request: its method, path, headers, and JSON body with every
@@ -2568,7 +2704,7 @@ async fn drive(settings: &Settings, scenario: &Value) -> Driven {
 // the harness.
 fn build_request(
     spec: &Value, settings: &Settings, captures: &BTreeMap<String, String>,
-) -> Result<Request<Body>, String> {
+) -> Result<Request<Bytes>, String> {
     let method = spec["method"].as_str().unwrap_or("GET");
     let path = substitute(spec["path"].as_str().unwrap_or("/"), captures);
     let mut builder = Request::builder().method(method).uri(path.as_str());
@@ -2586,11 +2722,11 @@ fn build_request(
     }
     let body = &spec["body"];
     let request = if body.is_null() {
-        builder.body(Body::empty())
+        builder.body(Bytes::new())
     } else {
         builder
             .header("content-type", "application/json")
-            .body(Body::from(substitute_value(body, captures).to_string()))
+            .body(Bytes::from(substitute_value(body, captures).to_string()))
     };
     request.map_err(|error| format!("the request is malformed: {error}"))
 }
@@ -2674,7 +2810,7 @@ fn compare(
             let agrees = match text.as_str() {
                 "{uuid}" => have.as_str().is_some_and(is_uuid),
                 "{timestamp}" => {
-                    have.as_str().is_some_and(|text| DateTime::parse_from_rfc3339(text).is_ok())
+                    have.as_str().is_some_and(|text| text.parse::<Timestamp>().is_ok())
                 }
                 "{any}" => !have.is_null(),
                 _ => have.as_str() == Some(substitute(text, captures).as_str()),
@@ -2917,58 +3053,72 @@ test reference_fixtures ... ok
         let manifest: toml::Table = "\
 [package]
 name = \"guest\"
+[dependencies]
+omnia-sdk.workspace = true
 [workspace.dependencies]
-chrono = \"0.4\"
+jiff = { version = \"1\", features = [\"serde\"] }
+omnia = \"0.38.1\"
+omnia-sdk = \"0.38.1\"
+omnia-test = \"0.38.1\"
 serde_json = \"1\"
+[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]
+omnia = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]
-omnia-test = { workspace = true }
 tokio = { workspace = true }
 serde_json.workspace = true
 "
         .parse()
         .unwrap();
         let additions = dev_dependency_additions(&manifest, &[]).unwrap();
-        assert!(additions.contains(".dev-dependencies.chrono]\nworkspace = true"), "{additions}");
+        assert!(additions.contains(".dev-dependencies.jiff]\nworkspace = true"), "{additions}");
         assert!(
-            additions.contains(".dev-dependencies.chrono-tz]\nversion = \"0.10\""),
+            additions.contains(".dev-dependencies.omnia]\nworkspace = true"),
+            "optional target dependency is added as non-optional dev-dependency: {additions}"
+        );
+        assert!(
+            additions
+                .contains(".dev-dependencies.omnia-test]\nworkspace = true\nfeatures = [\"host\"]"),
             "{additions}"
         );
-        assert!(additions.contains(".dev-dependencies.tracing]\nversion = \"0.1\""), "{additions}");
+        assert!(
+            additions.contains(".dev-dependencies.omnia-wasi-sql]\nversion = \"0.38.1\""),
+            "{additions}"
+        );
         assert!(!additions.contains("serde_json"), "{additions}");
         assert!(!additions.contains("rusqlite"), "{additions}");
         let appended: toml::Table =
             format!("{}\n{additions}", toml::to_string(&manifest).unwrap()).parse().unwrap();
-        assert_eq!(package_dependency_names(&appended).len(), 8);
+        assert_eq!(package_dependency_names(&appended).len(), 20);
         assert!(dev_dependency_additions(&appended, &[]).unwrap().is_empty(), "added once");
 
         // the scenario harness adds its database with the features it reads
         let scenario = dev_dependency_additions(&manifest, &SCENARIO_DEPENDENCIES).unwrap();
         assert!(
             scenario.contains(
-                ".dev-dependencies.rusqlite]\nversion = \"0.41\"\nfeatures = [\"bundled\", \
+                ".dev-dependencies.rusqlite]\nversion = \"0.43\"\nfeatures = [\"bundled\", \
                  \"column_decltype\", \"functions\"]\n"
             ),
             "{scenario}"
         );
 
-        // a crate the package depends on already serves its tests
+        // a crate the package unconditionally depends on already serves its tests
         let depending: toml::Table = "\
 [package]
 name = \"guest\"
 [dependencies]
-tracing = \"0.1\"
+anyhow = \"1\"
+omnia-sdk = \"0.38.1\"
 [dev-dependencies]
-omnia-test = \"0.36\"
 tokio = \"1\"
 "
         .parse()
         .unwrap();
-        assert!(!dev_dependency_additions(&depending, &[]).unwrap().contains("tracing"));
+        assert!(!dev_dependency_additions(&depending, &[]).unwrap().contains("anyhow"));
 
         let bare: toml::Table = "[package]\nname = \"guest\"\n".parse().unwrap();
         assert_eq!(
             dev_dependency_additions(&bare, &[]).unwrap_err(),
-            "the built tree's root package has no `omnia-test` dev-dependency"
+            "the built tree's root package has no `omnia-sdk` dependency"
         );
     }
 

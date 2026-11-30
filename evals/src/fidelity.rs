@@ -160,7 +160,7 @@ impl Target {
                     unrun("cargo test", "the lint failed")
                 };
                 let guest = if tests.passed() {
-                    host_check(export, "cargo build", &["--target", "wasm32-wasip2"])
+                    host_check(export, "cargo build", &["--target", "wasm32-wasip3"])
                 } else if linted {
                     unrun("cargo build", "the tests failed")
                 } else {
@@ -280,7 +280,7 @@ impl Target {
                         }
                         let text = code_lines(&fs::read_to_string(&path)?);
                         if part != "lib"
-                            && text.contains("Context<")
+                            && declares_handler(&text)
                             && !spells_word(&entry, &format!("{part}::handlers"))
                         {
                             unreached.push(format!("crates/{stem}/src/{part}.rs"));
@@ -418,6 +418,10 @@ fn code_lines(text: &str) -> String {
     text.split_inclusive('\n')
         .map(|line| if line.trim_start().starts_with("//") { "\n" } else { line })
         .collect()
+}
+
+fn declares_handler(text: &str) -> bool {
+    text.contains("fn handlers(") || text.contains("pub(crate) async fn ")
 }
 
 // Whether `text` reaches into the crate `name`: `name::` spelled at the
@@ -882,8 +886,8 @@ pub struct HostCheck {
 }
 
 impl HostCheck {
-    fn passed(&self) -> bool {
-        self.exit == Some(0)
+    pub const fn passed(&self) -> bool {
+        matches!(self.exit, Some(0))
     }
 
     // The one line of the note the table shows: the TAP counts for Node's
