@@ -28,7 +28,7 @@ This guide covers contributor setup, repository layout, prompt authoring rules, 
 
 Unless you are fixing a small, well-defined bug, please open a GitHub issue to discuss larger changes before starting work. Every commit must include a [Developer's Certificate of Origin](#developers-certificate-of-origin) sign-off (`git commit -s`).
 
-1. **Clone the repository:** Clone `augentic/emery-adapters`. The engine dependencies (`emery-sdk` and `emery-prose`) resolve via `[patch.crates-io]` in the root `Cargo.toml` (see [Engine pin and sibling co-development](#engine-pin-and-sibling-co-development)). You only need a sibling `../emery` checkout when co-developing against uncommitted engine changes or when running live examples and evaluations.
+1. **Clone the repository:** Clone `augentic/emery-adapters`. The engine dependency (`emery-sdk`) resolves via `[patch.crates-io]` in the root `Cargo.toml` (see [Engine pin and sibling co-development](#engine-pin-and-sibling-co-development)). You only need a sibling `../emery` checkout when co-developing against uncommitted engine changes or when running live examples and evaluations.
 2. **Install toolchains and `mise`:** `rustup` automatically selects the pinned stable toolchain and `wasm32-wasip3` target from `rust-toolchain.toml`. Also install a nightly rustfmt toolchain (`rustup toolchain install nightly --component rustfmt`) and [mise](https://mise.jdx.dev). The root `Makefile` delegates all tasks to [`mise.toml`](mise.toml), which installs Cargo tools (`cargo-nextest`, `cargo-hack`, `cargo-deny`, `cargo-vet`) on first use. Publishing also requires `wkg`.
 3. **Run the CI suite:** Run `make ci` from the repository root before opening a pull request. Use `make check` for local advisories (`audit`, `fmt` in-place, `lint`, `outdated`, and `deps`).
 
@@ -109,9 +109,9 @@ Adapter prompts are Markdown documents compiled into the Wasm component via `eme
 Compatibility with [`augentic/emery`](https://github.com/augentic/emery) is governed by two pins:
 
 1. **WIT contract (`emery:adapter`):** Defined in `augentic/emery`'s `wit/emery.wit` and embedded in `emery-adapter` (re-exported by `emery-sdk`).
-2. **Engine crate revision:** The root `Cargo.toml` pins `emery-sdk` and `emery-prose` to a specific `augentic/emery` revision (along with `Cargo.lock`). To advance the pin, update the revision or tag in `Cargo.toml`, run `cargo update -p emery-prose -p emery-sdk`, and update `supply-chain/` via `make vet-regen`.
+2. **Engine crate revision:** The root `Cargo.toml` pins `emery-sdk` to a specific `augentic/emery` revision (along with `Cargo.lock`). To advance the pin, update the revision or tag in `Cargo.toml`, run `cargo update -p emery-sdk -p emery-prose -p emery-lexicon -p emery-adapter`, and update `supply-chain/` via `make vet-regen`.
 
-When co-developing against uncommitted changes in a sibling `../emery` checkout, temporarily replace the Git entries in `[patch.crates-io]` in the root `Cargo.toml` with `path = "../emery/crates/prose"` and `path = "../emery/crates/sdk"`. Restore the Git entries before committing.
+When co-developing against uncommitted changes in a sibling `../emery` checkout, temporarily replace the Git entry in `[patch.crates-io]` in the root `Cargo.toml` with `path = "../emery/crates/sdk"`. Restore the Git entry before committing.
 
 ---
 

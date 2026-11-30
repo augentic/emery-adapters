@@ -742,35 +742,35 @@ version = "1.2.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_allocator]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast_macros]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast_visit]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_data_structures]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_diagnostics]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ecmascript]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_estree]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_index]]
@@ -778,23 +778,23 @@ version = "5.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_parser]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_regular_expression]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_span]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_str]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_syntax]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf]]
@@ -922,31 +922,31 @@ version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_ast]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_parser]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_trivia]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_source_file]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_text_size]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_unicode_names2]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_unicode_names2_generator]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.rusqlite]]
@@ -1174,7 +1174,7 @@ version = "0.7.20"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml]]
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml_writer]]
