@@ -38,6 +38,7 @@
 - [Reading a scorecard](#reading-a-scorecard)
   - [Specification metrics](#specification-metrics)
   - [Build metrics (`--build`)](#build-metrics---build)
+  - [Plan shape and schedule sections](#plan-shape-and-schedule-sections)
   - [Diagnostic notes and stability](#diagnostic-notes-and-stability)
 - [The record](#the-record)
 
@@ -53,7 +54,7 @@ Build the `emery` binary and the Wasm adapters under test, then run `cargo run -
 
 ```bash
 cargo build --manifest-path ../emery/Cargo.toml --release
-cargo build -p emery-typescript -p emery-python --target wasm32-wasip2 --release
+cargo build -p emery-typescript -p emery-python --target wasm32-wasip3 --release
 set -a; source .env; set +a
 
 # Run specific cases (or omit arguments to run all available cases)
@@ -86,8 +87,8 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 | Variable | Default | Description |
 | --- | --- | --- |
 | `EMERY_BIN` | `../emery/target/release/emery` | Path to the `emery` binary. If the filename stem is `emery-dev` (compiled with `--features genai`), the runner automatically switches to `omnia-genai` environment variables (`GENAI_*`) and records the `genai` backend in the scorecard header. |
-| `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip2/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
-| `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip2/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
+| `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
+| `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
 | `EVAL_RUNS` | `3` | Number of `emery specify` runs per case (3 runs distinguish stable output from single-run variance). |
 | `EVAL_JOBS` | unset | Passed to `emery build` as `--jobs <N>` to cap concurrent slice builds per wave. |
 | `EVAL_BUDGET` | unset | Passed to `emery build` as `--budget <N>` to cap requirements per build slice (overridden by CLI `--budget <N>`; falls back to the target adapter's `metadata().budget` default of `12`). |
@@ -133,7 +134,7 @@ Passing `--build [--target <node|omnia>] [--budget <N>] [case|adapter..]` extend
 
 1. **Isolated target repository per run:** Before each run `N`, the runner writes a `[target]` table in `emery.toml` referencing `eval:<target>@<version>` with `name = "run-N"` and no `repository` URL.
 2. **Sealing (`emery apply`):** `emery apply --config emery.toml` initializes a fresh Git repository at `.emery/vcs/repos/run-N`, commits `spec/{spec,design,plan}.json` as the root `Revision <id>` commit, and creates branch `emery/<revision>`. Logs are saved to `run-N.apply.stdout` and `run-N.apply.stderr`.
-3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the `omnia-template` guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/<revision>`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/<revision>`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
 
 ### Toolchain requirements and worker grants
 
@@ -142,17 +143,17 @@ Every build and verify turn runs inside the kernel sandbox configured by `emery`
 | Target (`--target`) | Host prerequisite | Granted network egress | Granted `~/` read paths and env vars |
 | --- | --- | --- | --- |
 | `node` (default) | Node.js `>= 22.18` and `npm` on `PATH` | `registry.npmjs.org` | Reads `~/.nvm/versions/node`, `~/.volta` (`VOLTA_HOME=~/.volta`), and `~/.local/share/fnm`. |
-| `omnia` | Stable Rust toolchain with `clippy` and `wasm32-wasip2` target installed | `index.crates.io`, `static.crates.io`, `github.com` | Reads `~/.rustup` (`RUSTUP_HOME=~/.rustup`) and `~/.cargo/bin`. |
+| `omnia` | Stable Rust toolchain with `clippy` and `wasm32-wasip3` target installed | `index.crates.io`, `static.crates.io`, `github.com` | Reads `~/.rustup` (`RUSTUP_HOME=~/.rustup`) and `~/.cargo/bin`. |
 
 Build the target Wasm component before running `--build`:
 
 ```bash
 # Build and evaluate through emery:node
-cargo build -p emery-node --target wasm32-wasip2 --release
+cargo build -p emery-node --target wasm32-wasip3 --release
 EVAL_RUNS=1 cargo run -p evals -- --build express-orders nestjs-pair
 
 # Build and evaluate through emery:omnia
-cargo build -p emery-omnia --target wasm32-wasip2 --release
+cargo build -p emery-omnia --target wasm32-wasip3 --release
 EVAL_RUNS=1 cargo run -p evals -- --build --target omnia express-orders
 ```
 
@@ -163,7 +164,7 @@ Because `covered` requirement IDs and verification verdicts are self-reported by
 1. **CLI envelope and Git commit history:** Reads `run-N.build.stdout`, backend `completion` and `responded` trace lines (counting `write_files` calls, rewrites, empty writes, shrinking writes, `edit_files` calls, refused calls, and verify shell durations), and `git log --first-parent` on `.emery/vcs/repos/run-N` (or `.emery/vcs/integration` if the build failed mid-run).
 2. **Independent host toolchain checks:**
    - For `node`: Runs `npm install`, `npx tsc --noEmit`, and `node --test --test-force-exit --test-timeout=5000 --test-reporter=tap 'test/**/*.test.ts'`.
-   - For `omnia`: Runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo build --target wasm32-wasip2`.
+   - For `omnia`: Runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo build --target wasm32-wasip3`.
 3. **Layout and wiring audit:**
    - **Scenario coverage:** Matches requirement acceptance scenario names against declared test names (`test(...)` / `it(...)` in TypeScript, `#[test]` / `#[tokio::test]` in Rust).
    - **Out-of-layout files:** Lists tracked files outside the target adapter's expected directory layout (`spec/` is always permitted).
@@ -179,6 +180,7 @@ All host check results are written to `run-N.fidelity.md` and summarized in the 
 A benchmark case in `evals/cases/<name>/expected.toml` can optionally specify a `reference` path. It names one of two kinds of directory, told apart by whether it holds an `oracle.toml`:
 
 - **A hand-written Omnia guest** implementing the same service beside its recorded fixtures (such as [`cases/train/reference`](cases/train/reference/)), which is both measured against the built tree and driven through it.
+  > **Stale reference note:** [`cases/train/reference`](cases/train/reference/) is currently stale — it remains vendored on `omnia` `0.36` rather than `0.38.1`, awaiting re-vendoring before its structural counts match the `0.38.1` layout (its recorded JSON fixtures under `crates/*/data/{static,replay}/` remain usable by the host fixture oracle).
 - **A scenario oracle** (such as [`cases/express-orders/oracle`](cases/express-orders/oracle/)): the source service's behaviour recorded as HTTP scenarios under `oracle.toml`, driven through the built guest alone, with no reference guest to measure against.
 
 When you run `--build --target omnia` on a case with a reference, the runner adds a `## Reference comparison` section to `run-N.fidelity.md`. For a guest reference it covers two checks; for a scenario oracle, the third alone:
@@ -188,18 +190,19 @@ When you run `--build --target omnia` on a case with a reference, the runner add
 Compares the generated workspace against the hand-written reference across six counts (reporting both totals and any names unique to one side):
 
 1. Member crates under `crates/`
-2. Rust source files and non-blank lines of code
-3. External crate dependencies across `[dependencies]` and `[workspace.dependencies]`
-4. Configuration setting constants (`const NAME: &str = "NAME";`)
-5. Messaging topic suffixes in `crates/common/src/topic.rs`
+2. Rust source files
+3. Non-blank lines of Rust code
+4. External crate dependencies across `[dependencies]` and `[workspace.dependencies]`
+5. Configuration setting keys (`#[derive(Settings)]` struct fields and `const NAME: &str = "NAME";` constants)
+6. Messaging topic constants in `crates/common/src/topic.rs`
 
 ### Black-box fixture oracle
 
-Drives the reference guest's recorded replay and static fixtures (`crates/*/data/{static,replay}/`) through the generated guest:
+Drives the reference guest's recorded replay and static fixtures (`crates/*/data/{static,replay}/`) through the generated guest component:
 
-1. **Test injection:** Generates `tests/reference_oracle.rs` inside the exported workspace using `omnia_test::guest` doubles.
-2. **Execution:** Feeds each fixture's inbound XML message to the guest's `router(provider)`, scripts the recorded upstream HTTP responses (including shared cache-aside lookup tables such as stops and routes), seeds configuration keys, and re-anchors relative timestamps in `Pacific/Auckland`.
-3. **Verification:** Checks that the generated guest publishes the expected outbound events (matching `eventType`, `remoteData.externalId`, Kafka `key` header, and `locationData` coordinates, speed, and accuracy) or rejects invalid inputs as recorded. Any mismatch, panic, or logged `WARN`/`ERROR` event is reported per fixture. The harness's own output (including a compile failure) is written to `run-N.oracle.log` beside the run.
+1. **Test injection:** Builds the root `wasm32-wasip3` component and generates `tests/reference_oracle.rs` inside the exported workspace using `omnia_test::host` (`Deployment` + `Backends`).
+2. **Execution:** Precompiles the root component once and boots it per fixture, delivering each fixture's inbound XML message via `omnia_test::host::deliver`, scripting the recorded upstream HTTP responses (including shared cache-aside lookup tables such as stops and routes), seeding configuration keys, and re-anchoring relative timestamps in `Pacific/Auckland`.
+3. **Verification:** Checks that the generated guest publishes the expected outbound events (matching `eventType`, `remoteData.externalId`, Kafka `key` metadata, and `locationData` coordinates, speed, and accuracy) or rejects invalid inputs as recorded. Any mismatch, trap, or logged `WARN`/`ERROR` event is reported per fixture. The harness's own output (including a compile failure) is written to `run-N.oracle.log` beside the run.
 
 ### Black-box scenario oracle (`oracle.toml`)
 
@@ -210,7 +213,7 @@ A reference directory holding an `oracle.toml` records the source service's beha
 - `seed/tables/<table>.json`: rows inserted into `<table>` before every scenario (a catalogue). `seed/http.json`: the default upstream answer per path (`{ "/rates": { "quotes": [..] } }`).
 - `scenarios/<group>/<name>.json`: one scenario each, `{ "seed": {..}, "steps": [..] }`. A step is either `{ "request": { "method", "path", "headers"?, "body"? }, "capture"?: { "<name>": "<dotted body path>" }, "expect": { "status", "headers"?, "body"? } }` or `{ "sql": "UPDATE .." }` run directly against the store (to make a cached read stale). Every `{name}` in a later step is a capture's value; `{uuid}`, `{timestamp}` (RFC 3339), and `{any}` are placeholders; a `"headers": { "authorization": null }` sends no bearer. An expected body is a subset: the fields it lists must be present and equal, arrays the same length item by item. `seed.http` lists the upstream requests the scenario expects as `{ "method", "path", "query", "status"?, "body"? }` (the body from `seed/http.json` when the entry gives none; a 4xx/5xx status with none answers `null`), and `"seed": { "tables": "unavailable" }` makes every store call fail (the degraded readiness probe). An entry with two query parameters is registered in both orders, since the guest may spell them either way.
 
-The runner validates every scenario (steps, captures, placeholders) before staging, writes them with the schema, seeds, and configuration into `oracle/oracle.json` in the exported tree, appends the harness's dev-dependencies (`rusqlite` with `bundled`, `column_decltype`, `functions` among them), and injects `tests/reference_oracle.rs`, which drives each scenario through `router(provider)` over `omnia_test::guest` doubles and a `TableStore` the harness owns: an in-memory SQLite database per scenario, run under the Postgres contract the guest wrote against (`$N` parameters bound by number, `expr::type` as `CAST`, `ILIKE` as `LIKE`, `now()` registered, every column typed by its declaration). The configuration seeded is the `[config]` table whole, plus every setting key the built tree declares that the table lacks, matched by its longest `_`-suffix in the table (`ORDERS_GST_RATE` from `GST_RATE`), else by a generic pattern (`*_URL` to the upstream base, `*_TOKEN` to the bearer, `*_TTL_SECONDS` to `60`); a key neither reads is left unset so the guest's own handling of it shows.
+The runner validates every scenario (steps, captures, placeholders) before staging, writes them with the schema, seeds, and configuration into `oracle/oracle.json` in the exported tree, appends the harness's dev-dependencies (`rusqlite` with `bundled`, `column_decltype`, `functions` among them), builds the root `wasm32-wasip3` component, and injects `tests/reference_oracle.rs`, which precompiles the root component once and drives each scenario through `omnia_test::host::send` over `omnia_test::host::Backends` and an `omnia_wasi_sql::SqlClient` backend the harness owns: an in-memory SQLite database per scenario, run under the Postgres contract the guest wrote against (`$N` parameters bound by number, `expr::type` as `CAST`, `ILIKE` as `LIKE`, `now()` registered, every column typed by its declaration). The configuration seeded is the `[config]` table whole, plus every setting key the built tree declares that the table lacks, matched by its longest `_`-suffix in the table (`ORDERS_GST_RATE` from `GST_RATE`), else by a generic pattern (`*_URL` to the upstream base, `*_TOKEN` to the bearer, `*_TTL_SECONDS` to `60`); a key neither reads is left unset so the guest's own handling of it shows.
 
 Each scenario is reported as `pass` or `fail` with its first failing step: the status answered against the one expected (with the body the guest answered), an absent or differing header or body field, a request the guest made to the upstream that no step seeds, a panic, and the last failed statement (with its SQL error) and the last `WARN`/`ERROR` event the guest logged. Every scenario runs over a fresh store, so one guest fault blocks only the scenarios that pass through it. The fields asserted are strict: the source's camelCase names, `Location` and `x-total-count` headers, and the `error` code and `state` of an error body; an error's `message` is never asserted.
 
@@ -253,7 +256,7 @@ How `--resume --at` isolates a single wave:
 
 - All slices merged in waves `1` through `<wave> - 1` (plus any no-op `start` slices in earlier waves, which the runner seals as empty commits) are treated by the engine as already `resumed`.
 - The model under test starts at `<wave>`, building on top of the exact Git tree produced by the source card's earlier waves.
-- `--at` must be `>= 2` (resuming at wave `1` is identical to `--rebuild`). If the local `omnia-template` pins have drifted from the seed repository in `<card>`, pass `--drifted` to allow the resume.
+- `--at` must be `>= 2` (resuming at wave `1` is identical to `--rebuild`). If the local [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) pins have drifted from the seed repository in `<card>`, pass `--drifted` to allow the resume.
 
 ---
 
@@ -340,18 +343,18 @@ pkill -f 'ollama serve'
 
 ## Experiment arms
 
-Never implement an experimental prompt or survey change behind a Cargo feature flag (`make test` runs `--all-features`, which would cause native tests and Wasm component builds to diverge). Instead, build experimental arms from a detached Git worktree into `target/eval/arms/<arm>/`:
+Never implement an experimental prompt or survey change behind a Cargo feature flag (`make test` runs `--all-features`, while `crates/test-programs` precompiles Wasm components with default features). Instead, build experimental arms from a detached Git worktree into `target/eval/arms/<arm>/`:
 
 ```bash
 mkdir -p target/eval/arms/{control,subjects}
-cargo build -p emery-documentation --target wasm32-wasip2 --release
-cp target/wasm32-wasip2/release/emery_documentation.wasm target/eval/arms/control/
+cargo build -p emery-documentation --target wasm32-wasip3 --release
+cp target/wasm32-wasip3/release/emery_documentation.wasm target/eval/arms/control/
 
 git worktree add --detach ../emery-adapters-arm HEAD
 # Make experimental edits in ../emery-adapters-arm, then build:
-cargo build --manifest-path ../emery-adapters-arm/Cargo.toml -p emery-documentation --target wasm32-wasip2 --release \
+cargo build --manifest-path ../emery-adapters-arm/Cargo.toml -p emery-documentation --target wasm32-wasip3 --release \
   --target-dir /tmp/emery-adapters-arm-target
-cp /tmp/emery-adapters-arm-target/wasm32-wasip2/release/emery_documentation.wasm target/eval/arms/subjects/
+cp /tmp/emery-adapters-arm-target/wasm32-wasip3/release/emery_documentation.wasm target/eval/arms/subjects/
 
 EMERY_DOCUMENTATION_WASM=target/eval/arms/subjects/emery_documentation.wasm cargo run -p evals -- orders-doc cross-cut
 git worktree remove --force ../emery-adapters-arm
@@ -382,7 +385,7 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 | [`hono-mounted`](cases/hono-mounted/expected.toml) | Hono sub-apps mounted via `app.route("/orders", orders)`. | `start`, `orders`, `customers`, `health` |
 | [`fastify-demo`](cases/fastify-demo/expected.toml) | Vendored official Fastify demo (`@fastify/autoload` directory plugins and `db:*` scripts). | `start`, `home`, `api`, `auth`, `users`, `tasks`, `create-database`, `drop-database`, `migrate`, `seed-database` |
 | [`nestjs-boilerplate`](cases/nestjs-boilerplate/expected.toml) | Vendored 177-module NestJS application (scale benchmark). | `start`, `auth`, `users`, `files`, `home`, `run-seed` |
-| [`train`](cases/train/expected.toml) | Production Kafka XML consumer with `[[absent]]` bootstrap spans and a 22-fixture Omnia `reference/` guest. | `train-update` (`start` surveyed with 0 requirements) |
+| [`train`](cases/train/expected.toml) | Production Kafka XML consumer with `[[absent]]` bootstrap spans and a 22-fixture Omnia `reference/` guest (currently stale on `omnia` `0.36`). | `train-update` (`start` surveyed with 0 requirements) |
 
 ### `python` cases
 

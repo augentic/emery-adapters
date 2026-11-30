@@ -1,17 +1,8 @@
-use emery_sdk::target::capability::Target;
-use emery_sdk::{Backing, Claim, ClaimKind, Evidence, Source};
+use emery_sdk::{Backing, Claim, ClaimKind, Evidence};
 use serde_json::{Value, json};
 
 /// The mount point of the lent workspace inside a driver guest.
 pub const WORKSPACE: &str = ".";
-
-/// The caller every driver dispatches through: a [`Source`] and a [`Target`] with no state.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Caller;
-
-impl Source for Caller {}
-
-impl Target for Caller {}
 
 /// Returns the program's arguments past its own name.
 #[must_use]

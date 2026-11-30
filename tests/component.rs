@@ -29,21 +29,19 @@ const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["crates/order
 // The handler and test markers the omnia adapter scaffolds for the slice the
 // driver hands it, and the bodies the scripted turn puts in their place.
 const OMNIA_HANDLER_MARKER: &str =
-    "    let _ = (&context, &input);\n    todo!(\"REQ-001 orders.create: the handler\")\n";
+    "    let _ = &input;\n    todo!(\"REQ-001 orders.create: the handler\")\n";
 const OMNIA_HANDLER_FILLED: &str = "    let CreateInput {} = input;\n    let _ = \
-                                    context.state().get(\"orders\").await?;\n    \
+                                    omnia_sdk::keyvalue::default().await?.read(\"orders\").await?;\n    \
                                     Ok(Json(CreateOutput {}))\n";
-const OMNIA_BOUND: &str = "where\n    P: Capabilities,\n";
-const OMNIA_BOUND_NARROWED: &str = "where\n    P: StateStore,\n";
-const OMNIA_SDK_USE: &str = "use omnia_sdk::{Capabilities, Result};\n";
-const OMNIA_SDK_USE_NARROWED: &str = "use omnia_sdk::{Capabilities, Result, StateStore};\n";
 const OMNIA_TEST_MARKER: &str = "#[ignore = \"REQ-001 An order is created: unfilled\"]\nasync fn \
-                                 an_order_is_created() {\n    let request = \
+                                 an_order_is_created() {\n    let runtime = \
+                                 boot(backends().await).await;\n    let request = \
                                  Request::post(\"/orders\")\n        .header(CONTENT_TYPE, \
-                                 \"application/json\")\n        .body(Body::from(\"{}\"))\n        \
-                                 .expect(\"request\");\n    let (status, body) = call(&provider(), \
-                                 request).await;\n    let _ = (&status, &body);\n    \
-                                 todo!(\"REQ-001 An order is created: arrange, act, assert\")\n}\n";
+                                 \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
+                                 .expect(\"request\");\n    let (status, body) = call(&runtime, \
+                                 request).await;\n    runtime.shutdown();\n    let _ = (&status, \
+                                 &body);\n    todo!(\"REQ-001 An order is created: arrange, act, \
+                                 assert\")\n}\n";
 const OMNIA_TEST_FILLED: &str = "async fn an_order_is_created() {\n    assert_eq!(1 + 1, 2);\n}\n";
 const PASSED: &str = r#"{"passed": true, "failures": []}"#;
 
@@ -87,8 +85,12 @@ fn led(request: &Seen, docs: &[Doc], prompt: &str) {
 // its turns, as the host records it.
 fn granted<A: TargetAdapter>(seen: &[Seen]) {
     let grants = A::metadata().grants;
-    assert_eq!(Grant::findings(grants), Vec::<String>::new());
-    let grant = Grant::union(grants).map(SeenWorker::from);
+    assert_eq!(Grant::findings(&grants), Vec::<String>::new());
+    let grant = Grant::union(&grants).map(|grant| SeenWorker {
+        egress: grant.egress,
+        read: grant.read,
+        env: grant.env,
+    });
     assert!(grant.is_some(), "the shipped target spells what its worker reaches");
     for request in seen {
         assert_eq!(request.worker, grant, "the turn carries the adapter's worker grant");
@@ -98,11 +100,12 @@ fn granted<A: TargetAdapter>(seen: &[Seen]) {
 // Every file the template scaffolds as a list is union-merged; static seed
 // files are not; the glob rules are a stem's manifest and its entry.
 fn omnia_union_rules_follow_template() {
-    let union: Vec<&str> = emery_omnia::Adapter::metadata()
+    let metadata = emery_omnia::Adapter::metadata();
+    let union: Vec<&str> = metadata
         .rules
         .iter()
         .filter(|rule| rule.strategy == MergeStrategy::Union)
-        .map(|rule| rule.paths.as_ref())
+        .map(|rule| rule.paths.as_str())
         .collect();
     let listed: BTreeSet<&str> = omnia_template::ENTRIES
         .iter()
@@ -132,6 +135,82 @@ fn omnia_union_rules_follow_template() {
                 entry.path
             );
         }
+    }
+}
+
+fn assert_omnia_brief(brief: &str) {
+    for needle in [
+        "What the adapter scaffolded for this slice before this turn:",
+        "cargo check --target wasm32-wasip3",
+        "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
+         `crates/orders/tests/support/mod.rs`: scaffolded, the stem's component harness \
+         (`boot(backends)`); leave them as they stand.",
+        "the arrangement over `backends()`",
+        "pub struct Context {",
+        "pub mod config {",
+        "pub const STATE_BUCKET: &str = \"default\";",
+    ] {
+        assert!(brief.contains(needle), "the brief and passages carry `{needle}`: {brief}");
+    }
+}
+
+fn assert_omnia_stem(project: &Scratch) {
+    for path in [
+        "crates/orders/Cargo.toml",
+        "crates/orders/build.rs",
+        "crates/orders/guest.rs",
+        "crates/orders/src/lib.rs",
+        "crates/orders/tests/support/mod.rs",
+    ] {
+        assert!(
+            project.read(path).is_some(),
+            "the tree holds `{path}`, scaffolded through the lend"
+        );
+    }
+    let text = |path: &str| {
+        String::from_utf8(project.read(path).unwrap_or_else(|| panic!("the tree holds `{path}`")))
+            .expect("UTF-8")
+    };
+    let manifest = text("crates/orders/Cargo.toml");
+    for line in [
+        "name = \"orders-guest\"\npath = \"guest.rs\"\ncrate-type = [\"cdylib\"]\n",
+        "omnia-test = { workspace = true, features = [\"build\"] }\n",
+        "omnia-test = { workspace = true, features = [\"host\"] }\n",
+        "omnia-wasi-websocket.workspace = true\n",
+    ] {
+        assert!(manifest.contains(line), "the stem manifest carries `{line}`: {manifest}");
+    }
+    assert!(
+        text("crates/orders/build.rs")
+            .contains(".package(\"orders\")\n        .examples([\"orders-guest\"])"),
+        "the stem's `build.rs` compiles `orders-guest`"
+    );
+    assert!(
+        text("crates/orders/guest.rs").contains("orders::handlers().into_router()"),
+        "the stem's `guest.rs` exports the stem's handlers"
+    );
+    assert!(
+        text("crates/orders/src/lib.rs").contains(
+            "use omnia_sdk::Handlers;\n\n/// The stem's handlers, merged onto the root \
+             router.\npub fn handlers() -> Handlers {\n    Handlers::from([orders::handlers()])\n}"
+        ),
+        "the stem's entry exposes provider-free `handlers() -> Handlers`"
+    );
+    assert!(
+        text("crates/orders/tests/support/mod.rs")
+            .contains("precompiled(ORDERS_GUEST).expect(\"guest precompiles\")"),
+        "the stem's test support boots `ORDERS_GUEST`"
+    );
+    let tests = text("crates/orders/tests/orders.rs");
+    for line in [
+        "mod support;\n",
+        "use omnia_test::host::{Backends, send};\n",
+        "use support::boot;\n",
+        "async fn backends() -> Backends {\n    Backends::defaults().await\n}\n",
+        "async fn call<B: Provides<WasiHttp>>(\n    runtime: &Runtime<B>, request: \
+         Request<Bytes>,\n) -> (StatusCode, Value) {\n",
+    ] {
+        assert!(tests.contains(line), "the host-rung test prelude carries `{line}`: {tests}");
     }
 }
 
@@ -334,8 +413,6 @@ async fn emery_omnia() {
     let project = scratch();
     let edits = serde_json::json!({ "edits": [
         { "path": "crates/orders/src/orders.rs", "find": OMNIA_HANDLER_MARKER, "replace": OMNIA_HANDLER_FILLED },
-        { "path": "crates/orders/src/orders.rs", "find": OMNIA_BOUND, "replace": OMNIA_BOUND_NARROWED },
-        { "path": "crates/orders/src/orders.rs", "find": OMNIA_SDK_USE, "replace": OMNIA_SDK_USE_NARROWED },
         { "path": "crates/orders/tests/orders.rs", "find": OMNIA_TEST_MARKER, "replace": OMNIA_TEST_FILLED },
     ]})
     .to_string();
@@ -350,18 +427,8 @@ async fn emery_omnia() {
     led(&seen[1], emery_omnia::PROSE, "verify.md");
     assert!(seen.iter().all(|request| request.workspace.is_some()), "the mount is lent to both");
     granted::<emery_omnia::Adapter>(&seen);
-    assert!(
-        seen[0].messages[0]
-            .contains("What the adapter scaffolded for this slice before this turn:"),
-        "the brief carries the scaffold section: {}",
-        seen[0].messages[0]
-    );
-    for path in ["crates/orders/Cargo.toml", "crates/orders/src/lib.rs"] {
-        assert!(
-            project.read(path).is_some(),
-            "the tree holds `{path}`, scaffolded through the lend"
-        );
-    }
+    assert_omnia_brief(&seen[0].messages[0]);
+    assert_omnia_stem(&project);
     let text = |path: &str| {
         String::from_utf8(project.read(path).unwrap_or_else(|| panic!("the tree holds `{path}`")))
             .expect("UTF-8")
@@ -372,10 +439,10 @@ async fn emery_omnia() {
         "the handler the guest scaffolded holds the body the turn filled: {module}"
     );
     for line in [
+        "use omnia_sdk::{Handlers, Result};\n",
         "pub(crate) const ORDERS: &str = \"/orders\";\n",
-        "    Handlers::new().route(ORDERS, post(create))\n",
-        "pub(crate) async fn create<P>(\n    context: Context<P>, Json(input): \
-         Json<CreateInput>,\n) -> Result<Json<CreateOutput>>\n",
+        "pub(crate) fn handlers() -> Handlers {\n    Handlers::new().route(ORDERS, post(create))\n}\n",
+        "pub(crate) async fn create(Json(input): Json<CreateInput>) -> Result<Json<CreateOutput>> {\n",
     ] {
         assert!(
             module.contains(line),
@@ -391,7 +458,7 @@ async fn emery_omnia() {
         text("src/lib.rs").contains(
             "    Handlers::from([\n        // one `<stem>::handlers(),` per stem, each added at \
              the end\n        orders::handlers(),\n    ])\n    \
-             .with_state(Client::new(provider))\n"
+             .into_router()\n"
         ),
         "the seeded root router holds the stem's entry the guest added under its comment"
     );
@@ -420,14 +487,11 @@ async fn emery_omnia_serial() {
     let project = scratch();
     let first_edits = serde_json::json!({ "edits": [
         { "path": "crates/orders/src/orders.rs", "find": "REQ-001 orders.create: the handler", "replace": OMNIA_HANDLER_FILLED.trim_end() },
-        { "path": "crates/orders/src/orders.rs", "find": OMNIA_BOUND, "replace": OMNIA_BOUND_NARROWED },
-        { "path": "crates/orders/src/orders.rs", "find": OMNIA_SDK_USE, "replace": OMNIA_SDK_USE_NARROWED },
         { "path": "crates/orders/tests/orders.rs", "find": "REQ-001 An order is created: arrange, act, assert", "replace": OMNIA_TEST_FILLED.trim_end() },
     ]})
     .to_string();
     let second_edits = serde_json::json!({ "edits": [
-        { "path": "crates/orders/src/orders.rs", "find": "REQ-002 orders.read: the handler", "replace": "    let _ = (&id, context.state().get(\"orders\").await?);\n    Ok(Json(ReadOutput {}))" },
-        { "path": "crates/orders/src/orders.rs", "find": OMNIA_BOUND, "replace": OMNIA_BOUND_NARROWED },
+        { "path": "crates/orders/src/orders.rs", "find": "REQ-002 orders.read: the handler", "replace": "    let _ = (&id, omnia_sdk::keyvalue::default().await?.read(\"orders\").await?);\n    Ok(Json(ReadOutput {}))" },
         { "path": "crates/orders/tests/orders.rs", "find": "REQ-002 An order is read: arrange, act, assert", "replace": "async fn an_order_is_read() {\n    assert_eq!(2 + 2, 4);\n}" },
     ]})
     .to_string();
@@ -459,8 +523,8 @@ async fn emery_omnia_serial() {
     for carried in [
         "pub struct Order {",
         "Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))",
-        "pub(crate) async fn create<P>(",
-        "pub(crate) async fn read<P>(context: Context<P>, Path(id): Path<String>) -> Result<Json<ReadOutput>>",
+        "pub(crate) async fn create(Json(input): Json<CreateInput>) -> Result<Json<CreateOutput>>",
+        "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>>",
     ] {
         assert!(module.contains(carried), "the extended module carries `{carried}`: {module}");
     }

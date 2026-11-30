@@ -73,13 +73,16 @@ impl Tree<'_> {
         ))
     }
 
-    // The stem's sources and tests, where a dependency's use is read.
+    // The stem's sources and scenario tests, where a `[dependencies]`
+    // crate's use is read; `tests/support/mod.rs` is the fixed host harness
+    // over `[dev-dependencies]`.
     fn stem_files<'s>(&'s self, stem: &str) -> impl Iterator<Item = &'s Module> {
         let prefix = format!("crates/{stem}/");
+        let support = format!("crates/{stem}/tests/support/mod.rs");
         self.modules
             .iter()
             .chain(&self.tests)
-            .filter(move |module| module.path.starts_with(&prefix))
+            .filter(move |module| module.path.starts_with(&prefix) && module.path != support)
     }
 
     pub fn unmerged_stems(&self) -> Option<String> {
@@ -187,8 +190,8 @@ impl Tree<'_> {
             "a topic of the shared table is named by no module, so nothing publishes or \
              consumes it: a constant is added by the slice whose part publishes or consumes the \
              topic, as `topic::<NAME>` in the part's `.topic(..)` registration or its \
-             `context.publish().send(..)` call, so name each topic in the part that publishes \
-             or consumes it, or remove its constant and its doc comment through \
+             `messaging::default().await?.send(..)` call, so name each topic in the part that \
+             publishes or consumes it, or remove its constant and its doc comment through \
              `edit_files`:\n{}",
             lines.join("\n")
         ))
@@ -213,9 +216,9 @@ impl Tree<'_> {
                 continue;
             }
             for module in own {
-                if let Some(number) = module.publishes() {
+                if let Some((number, call)) = module.publishes() {
                     lines.push(format!(
-                        "{}:{number}: `Publish` in a stem no route or topic reaches",
+                        "{}:{number}: `{call}` in a stem no route or topic reaches",
                         module.path
                     ));
                 }
@@ -253,8 +256,13 @@ impl Module {
         })
     }
 
-    fn publishes(&self) -> Option<usize> {
-        self.mentions.first("Publish")
+    fn publishes(&self) -> Option<(usize, &'static str)> {
+        PUBLISH_FNS
+            .iter()
+            .filter_map(|&(name, spelled)| {
+                self.mentions.first_path_ending(&["messaging", name]).map(|line| (line, spelled))
+            })
+            .min_by_key(|(line, _)| *line)
     }
 
     fn exposes(&self, name: &str) -> Option<usize> {
@@ -284,3 +292,6 @@ impl Module {
             .collect()
     }
 }
+
+const PUBLISH_FNS: &[(&str, &str)] =
+    &[("default", "messaging::default"), ("connect", "messaging::connect")];

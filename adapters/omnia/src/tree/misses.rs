@@ -17,7 +17,7 @@ use crate::syntax::{self, path_ends};
 
 // The error constructors a handler refuses a message through: the macros
 // and the `Error` associated functions of the same names.
-const REFUSALS: &[&str] = &["bad_request", "not_found", "server_error", "bad_gateway"];
+const REFUSALS: &[&str] = &["bad_request", "not_found", "conflict", "server_error", "bad_gateway"];
 
 // The lead of a requirement's comment line above the item that implements it.
 const MARKER_LEAD: &str = "// REQ-";
@@ -161,8 +161,8 @@ impl Tree<'_> {
             "a format is the parser's syntax and never a deployment value: a date or time format \
              a criterion spells (`DD/MM/YYYY`) is a `const` of the module that parses with it, \
              holding the parser's own syntax (`\"%d/%m/%Y\"`), and no field of a \
-             `#[derive(Settings)]` struct or setting read through `Config::get`; replace each \
-             setting named with that constant through `edit_files`:\n{}",
+             `#[derive(Settings)]` struct or setting read through `omnia_sdk::config`; replace \
+             each setting named with that constant through `edit_files`:\n{}",
             lines.join("\n")
         ))
     }
@@ -661,8 +661,7 @@ impl<'ast> Visit<'ast> for Misses<'_> {
     }
 
     // The receiver first, since a read defaulted where it is made,
-    // `context.state().get(KEY).await?.unwrap_or_default()`, is the
-    // receiver.
+    // `bucket.read(KEY).await?.unwrap_or_default()`, is the receiver.
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         visit::visit_expr_method_call(self, node);
         if let Some(line) = constant_keyed_method_read(node) {
@@ -717,18 +716,19 @@ impl<'ast> Visit<'ast> for Misses<'_> {
     }
 }
 
-// The reads of a store that answer `None` on a miss: the trait's method and
-// the extension's, each by the trait it is called through.
+// The reads of a store resource that answer `None` on a miss.
 const READS: &[&[&str]] = &[
-    &["StateStore", "get"],
-    &["StateStoreExt", "get_json"],
-    &["DocumentStore", "get"],
-    &["DocumentStoreExt", "get_as"],
+    &["Bucket", "read"],
+    &["Bucket", "get_json"],
+    &["Bucket", "get_json_entry"],
+    &["Collection", "read"],
+    &["Collection", "get_json"],
+    &["Container", "read"],
 ];
-// The accessors of the context the reads are made through.
-const STORES: [&str; 2] = ["state", "docs"];
 
-// A `StateStore::get(.., KEY)` under a constant key, and the line it reads
+const READ_METHODS: &[&str] = &["read", "get_json", "get_json_entry"];
+
+// A `Bucket::read(&bucket, KEY)` under a constant key, and the line it reads
 // at.
 fn constant_keyed_read(call: &ExprCall) -> Option<usize> {
     let Expr::Path(func) = &*call.func else { return None };
@@ -739,16 +739,11 @@ fn constant_keyed_read(call: &ExprCall) -> Option<usize> {
     keyed.then(|| syntax::head_line(&call.func)).flatten()
 }
 
-// A `context.state().get(KEY)` or `.get_json(KEY)` under a constant key,
-// and the line it reads at.
+// A `bucket.read(KEY)` or `.get_json(KEY)` under a constant key, and the
+// line it reads at.
 fn constant_keyed_method_read(call: &ExprMethodCall) -> Option<usize> {
-    let read = READS.iter().any(|read| read.last().is_some_and(|name| call.method == name));
-    let through_store = matches!(
-        &*call.receiver,
-        Expr::MethodCall(accessor)
-            if accessor.args.is_empty() && STORES.iter().any(|store| accessor.method == store)
-    );
-    if !read || !through_store || !call.args.iter().any(is_constant_key) {
+    let read = READ_METHODS.iter().any(|name| call.method == name);
+    if !read || call.args.len() != 1 || !call.args.first().is_some_and(is_constant_key) {
         return None;
     }
     syntax::head_line(&call.receiver)

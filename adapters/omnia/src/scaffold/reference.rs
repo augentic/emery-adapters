@@ -314,7 +314,7 @@ impl Wire {
     pub const fn reader(self) -> &'static str {
         match self {
             Self::Xml => {
-                " — `quick_xml::de::from_reader(delivery.payload.as_slice())`, with \
+                " — `quick_xml::de::from_reader(&delivery.payload[..])`, with \
                  `quick-xml.workspace = true` in the stem's `[dependencies]`"
             }
             Self::Csv | Self::Protobuf | Self::Avro => "",
@@ -332,9 +332,9 @@ pub fn registration(wire: Option<Wire>) -> String {
         || {
             "`.topic(topic::<NAME>, <handler>)` in the part's `handlers()` with the handler \
              calling the earlier parts' functions — `.topic_with(topic::<NAME>, <handler>, \
-             decode)` over a `fn decode(delivery: &Delivery) -> std::result::Result<<Input>, \
-             DecodeError>` of the part where the payload is XML, CSV, or bytes rather than JSON, \
-             `quick_xml::de::from_reader(delivery.payload.as_slice())` for XML under \
+             decode)` over a `fn decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of \
+             the part where the payload is XML, CSV, or bytes rather than JSON, \
+             `quick_xml::de::from_reader(&delivery.payload[..])` for XML under \
              `quick-xml.workspace = true` in the stem's `[dependencies]`"
                 .to_owned()
         },
@@ -342,7 +342,7 @@ pub fn registration(wire: Option<Wire>) -> String {
             format!(
                 "`.topic_with(topic::<NAME>, <handler>, decode)` in the part's `handlers()`, \
                  with the handler calling the earlier parts' functions and `decode` a `fn \
-                 decode(delivery: &Delivery) -> std::result::Result<<Input>, DecodeError>` of \
+                 decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of \
                  the part reading the {} payload the design says the stream carries{}",
                 wire.name(),
                 wire.reader()
@@ -492,43 +492,39 @@ const TRANSLATION_ROWS: &[(Role, &str)] = &[
     (Role::Broadcast, "a WebSocket push"),
 ];
 
-// A role with the capability trait, the double, and the testing table's row
-// it reaches, by the lead of each block and the row's first cell.
-struct Capability {
+// A role with the host interface module, the host harness block, and the
+// testing table's row it reaches, by the lead of each block and the row's
+// first cell.
+struct Interface {
     role: Role,
-    trait_lead: &'static str,
-    double_lead: &'static str,
+    module_lead: &'static str,
+    harness_lead: &'static str,
     table_cell: &'static str,
 }
 
-impl Capability {
+impl Interface {
     const fn new(
-        role: Role, trait_lead: &'static str, double_lead: &'static str, table_cell: &'static str,
+        role: Role, module_lead: &'static str, harness_lead: &'static str, table_cell: &'static str,
     ) -> Self {
         Self {
             role,
-            trait_lead,
-            double_lead,
+            module_lead,
+            harness_lead,
             table_cell,
         }
     }
 }
 
-const CAPABILITIES: &[Capability] = &[
-    Capability::new(Role::Publish, "pub trait Publish", "impl Sink", "`Publish`"),
-    Capability::new(Role::Upstream, "pub trait HttpRequest", "impl MatchedHttp", "`HttpRequest`"),
-    Capability::new(Role::Identity, "pub trait Identity", "impl FixedIdentity", "`Identity`"),
-    Capability::new(Role::State, "pub trait StateStore", "impl Memory", "`StateStore`"),
-    Capability::new(Role::Schedule, "pub trait StateStore", "impl Memory", "`StateStore`"),
-    Capability::new(Role::Blob, "pub trait BlobStore", "impl Memory", "`StateStore`"),
-    Capability::new(
-        Role::Document,
-        "pub trait DocumentStore",
-        "impl MemoryDocs",
-        "`DocumentStore`",
-    ),
-    Capability::new(Role::Table, "pub trait TableStore", "impl ScriptedTables", "`TableStore`"),
-    Capability::new(Role::Broadcast, "pub trait Broadcast", "impl Sink", "`Broadcast`"),
+const INTERFACES: &[Interface] = &[
+    Interface::new(Role::Publish, "pub mod messaging", "impl Sink", "`messaging`"),
+    Interface::new(Role::Upstream, "pub mod http", "impl MatchedHttp", "`http`"),
+    Interface::new(Role::Identity, "pub mod identity", "impl FixedIdentity", "`identity`"),
+    Interface::new(Role::State, "pub mod keyvalue", "// omnia_wasi_keyvalue", "`keyvalue`"),
+    Interface::new(Role::Schedule, "pub mod keyvalue", "// omnia_wasi_keyvalue", "`keyvalue`"),
+    Interface::new(Role::Blob, "pub mod blobstore", "// omnia_wasi_blobstore", "`blobstore`"),
+    Interface::new(Role::Document, "pub mod docstore", "// omnia_wasi_docstore", "`docstore`"),
+    Interface::new(Role::Table, "pub mod sql", "impl ScriptedTables", "`sql`"),
+    Interface::new(Role::Broadcast, "pub mod websocket", "impl Sink", "`websocket`"),
 ];
 
 // What the scaffold laid and the slice reaches, which decide the passages.
@@ -855,7 +851,7 @@ pub fn blocks(text: &str) -> Vec<&str> {
 // what the design says of the part whole.
 fn part_ids(slice: &Slice) -> BTreeSet<String> {
     let listed = slice.plan.lines().find_map(|line| line.strip_prefix("Requirements:"));
-    let mut ids: BTreeSet<String> = listed.map(cited).unwrap_or_default().into_iter().collect();
+    let mut ids: BTreeSet<String> = listed.map_or_default(cited).into_iter().collect();
     ids.extend(slice.requirements.iter().map(|requirement| requirement.id.clone()));
     ids
 }
@@ -1013,7 +1009,7 @@ pub fn passages(docs: &[Doc], needs: &Needs) -> Vec<Passage> {
     if (has(Laid::Routes) || has(Laid::Consumers))
         && let Some((heading, handler)) = section(api, "The handler")
         && let Some(context) =
-            fence(handler, 0).and_then(|fence| paragraph(fence, "pub struct Context<P>"))
+            fence(handler, 0).and_then(|fence| paragraph(fence, "pub struct Context"))
     {
         passages.push(code(API, &heading, context));
     }
@@ -1021,12 +1017,12 @@ pub fn passages(docs: &[Doc], needs: &Needs) -> Vec<Passage> {
         passages.push(markdown(API, &heading, errors));
     }
 
-    // the capabilities the roles reach, `Config` always
-    if let Some((heading, capabilities)) = section(api, "The capabilities")
-        && let Some(fence) = fence(capabilities, 0)
+    // the host interfaces the roles reach, `config` always
+    if let Some((heading, interfaces)) = section(api, "Host interfaces")
+        && let Some(fence) = fence(interfaces, 0)
     {
-        let leads = iter::once("pub trait Config")
-            .chain(reached(&roles, |capability| capability.trait_lead));
+        let leads =
+            iter::once("pub mod config").chain(reached(&roles, |interface| interface.module_lead));
         passages.push(code(API, &heading, &paragraphs(fence, leads)));
     }
     if has(Laid::Settings)
@@ -1062,27 +1058,26 @@ pub fn passages(docs: &[Doc], needs: &Needs) -> Vec<Passage> {
         }
     }
 
-    // the doubles the tests arrange, `Provider` and `MapConfig` always, and
+    // the host harness blocks the tests arrange, `Backends` always, and
     // the calls the prelude makes through them
     if has(Laid::Tests) {
-        if let Some((heading, doubles)) = section(api, "The doubles")
-            && let Some(fence) = fence(doubles, 0)
+        if let Some((heading, harness)) = section(api, "The host harness")
+            && let Some(fence) = fence(harness, 0)
         {
             let calls = [
                 (has(Laid::Routes), "pub async fn send"),
                 (has(Laid::Consumers), "pub async fn deliver"),
             ];
-            let leads = ["pub struct Provider", "impl MapConfig"]
-                .into_iter()
-                .chain(reached(&roles, |capability| capability.double_lead))
+            let leads = iter::once("pub const STATE_BUCKET")
+                .chain(reached(&roles, |interface| interface.harness_lead))
                 .chain(calls.into_iter().filter(|(laid, _)| *laid).map(|(_, lead)| lead));
             passages.push(code(API, &heading, &paragraphs(fence, leads)));
         }
         if let Some(testing) = body(docs, TESTING)
             && let Some((heading, doubles)) = section(testing, "The doubles")
         {
-            let cells: Vec<&str> = iter::once("`Config`")
-                .chain(reached(&roles, |capability| capability.table_cell))
+            let cells: Vec<&str> = iter::once("`config`")
+                .chain(reached(&roles, |interface| interface.table_cell))
                 .collect();
             let rows = table(doubles, |first| cells.iter().any(|cell| first.contains(cell)));
             if !rows.is_empty() {
@@ -1131,11 +1126,11 @@ fn translation_passages(
     }
 }
 
-// One lead of each capability block the roles reach, in the table's order.
+// One lead of each host interface block the roles reach, in the table's order.
 fn reached(
-    roles: &BTreeSet<Role>, lead: fn(&Capability) -> &'static str,
+    roles: &BTreeSet<Role>, lead: fn(&Interface) -> &'static str,
 ) -> impl Iterator<Item = &'static str> {
-    CAPABILITIES.iter().filter(move |capability| roles.contains(&capability.role)).map(lead)
+    INTERFACES.iter().filter(move |interface| roles.contains(&interface.role)).map(lead)
 }
 
 // The paragraphs of `text` each lead opens, once each, in the leads' order.

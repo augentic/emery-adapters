@@ -4,17 +4,18 @@
 
 use std::path::Path;
 
-use emery_sdk::target::capability::{Target, Task};
+use emery_sdk::target::capability::{self, Task};
 use emery_sdk::target::{
     DesignType, MergeRule, MergeStrategy, Outcome, Report, Requirement, Scenario, Slice, Verdict,
 };
 use emery_sdk::{Standing, Trigger, standing};
-use test_programs::{ADAPTER, Caller, WORKSPACE, arguments, check_version};
+use omnia_sdk::command::{Failure, Format, Response};
+use test_programs::{ADAPTER, WORKSPACE, arguments, check_version};
 
-omnia_sdk::api::command::export!(scenario);
+omnia_sdk::command::export!(scenario);
 
-async fn scenario() {
-    let metadata = Caller.metadata(ADAPTER);
+async fn scenario() -> Response {
+    let metadata = capability::metadata(ADAPTER);
     check_version(metadata.emery_version.as_deref());
 
     let args = arguments();
@@ -38,6 +39,7 @@ async fn scenario() {
                 panic!("a verify answers a verdict, not {outcome}");
             };
             check_verdict(&verdict);
+            Response::success(Vec::new())
         }
         ["serial"] => {
             assert_eq!(
@@ -59,6 +61,33 @@ async fn scenario() {
                 panic!("a verify answers a verdict, not {outcome}");
             };
             check_verdict(&verdict);
+            Response::success(Vec::new())
+        }
+        ["scenario", json] => {
+            let task: Task =
+                serde_json::from_str(json).unwrap_or_else(|err| panic!("task JSON: {err}: {json}"));
+            match capability::run(ADAPTER, WORKSPACE, &task).await {
+                Ok(outcome) => {
+                    assert!(
+                        outcome.answers(&task),
+                        "`{task}` answered with mismatched outcome `{outcome}`"
+                    );
+                    let bytes = match outcome {
+                        Outcome::Initialised => Vec::new(),
+                        Outcome::Built(report) => {
+                            serde_json::to_vec(&report).expect("report serialises")
+                        }
+                        Outcome::Verified(verdict) => {
+                            serde_json::to_vec(&verdict).expect("verdict serialises")
+                        }
+                    };
+                    Response::success(bytes)
+                }
+                Err(error) => {
+                    let failure = Failure::from(error);
+                    Response::failure(Format::Json.encode(&failure).bytes, failure.exit_code())
+                }
+            }
         }
         ["metadata", expected @ ..] => {
             let declared: Vec<String> = metadata
@@ -71,16 +100,19 @@ async fn scenario() {
                 declared, expected,
                 "the budget and merge rules the metadata declares, in order"
             );
+            Response::success(Vec::new())
         }
         other => {
-            panic!("no argument or `metadata [budget=<n>] <glob>=<strategy>..`; got {other:?}")
+            panic!(
+                "no argument, `serial`, `scenario <task-json>`, or `metadata [budget=<n>] \
+                 <glob>=<strategy>..`; got {other:?}"
+            )
         }
     }
 }
 
 async fn run(task: &Task) -> Outcome {
-    Caller
-        .run(ADAPTER, WORKSPACE, task)
+    capability::run(ADAPTER, WORKSPACE, task)
         .await
         .unwrap_or_else(|err| panic!("{task} over the lent workspace failed: {err}"))
 }

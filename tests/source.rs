@@ -1,14 +1,16 @@
-//! Tests each shipped source adapter natively against a scripted model.
+//! Tests each shipped source adapter component against a scripted model.
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::marker::PhantomData;
+mod support;
+
 use std::path::Path;
 
 use emery_sdk::survey::{Inventory, Surface};
-use emery_sdk::{Claim, ClaimKind, Context, Doc, Error, Evidence, SourceAdapter, SourceInput};
-use omnia_test::guest::ScriptedModel;
-use omnia_test::host::{Scratch, scratch};
+use emery_sdk::{Claim, ClaimKind, Doc, Error, Evidence};
+use omnia::ExitStatus;
+use omnia_sdk::{ErrorBody, ErrorKind};
+use omnia_test::host::{Scratch, ScriptedModel, scratch};
 use omnia_test::{Exchange, Seen};
 
 const BRIEF: &str = "Let users reset passwords by email.";
@@ -35,43 +37,70 @@ mod prompt {
     }
 }
 
-// A shipped source adapter: its name, the prose its turns open under, and
-// the `Adapter` every call goes through.
-struct Shipped<A> {
-    name: &'static str,
-    docs: &'static [Doc],
-    adapter: PhantomData<fn() -> A>,
+enum Input<'a> {
+    Workspace(&'a Scratch),
+    Value(&'a str),
 }
 
-impl<A: SourceAdapter> Shipped<A> {
-    const fn new(name: &'static str, docs: &'static [Doc]) -> Self {
+// A shipped source adapter: its name, its built component, and the prose its
+// turns open under.
+struct Shipped {
+    name: &'static str,
+    component: &'static str,
+    docs: &'static [Doc],
+}
+
+impl Shipped {
+    const fn new(name: &'static str, component: &'static str, docs: &'static [Doc]) -> Self {
         Self {
             name,
+            component,
             docs,
-            adapter: PhantomData,
         }
     }
 
-    // One `extract` over `input`, as the component's export puts it.
-    async fn call(&self, input: &SourceInput, model: &ScriptedModel) -> Result<Evidence, Error> {
-        let ctx = Context {
-            adapter_id: self.name,
-            input,
-            model,
+    // One `extract` over `input`, through the component's export.
+    async fn call(&self, input: &Input<'_>, model: &ScriptedModel) -> Result<Evidence, Error> {
+        let run = match *input {
+            Input::Workspace(project) => {
+                support::run_captured(self.component, project, &["evidence"], model.clone()).await
+            }
+            Input::Value(text) => {
+                support::run_captured(
+                    self.component,
+                    &scratch(),
+                    &["evidence", text],
+                    model.clone(),
+                )
+                .await
+            }
         };
-        A::extract(&ctx).await
+        if run.status == ExitStatus::SUCCESS {
+            Ok(serde_json::from_str(&run.stdout)
+                .unwrap_or_else(|err| panic!("evidence JSON: {err}: {}", run.stdout)))
+        } else {
+            assert!(run.stdout.is_empty(), "a failure writes nothing to stdout: {}", run.stdout);
+            let body: ErrorBody = serde_json::from_str(support::envelope(&run.stderr))
+                .unwrap_or_else(|err| {
+                    panic!("error envelope JSON (status {:?}): {err}: {}", run.status, run.stderr)
+                });
+            let kind = match run.status.code_u8() {
+                1 => ErrorKind::BadRequest,
+                2 => ErrorKind::NotFound,
+                3 => ErrorKind::ServerError,
+                4 => ErrorKind::BadGateway,
+                5 => ErrorKind::Conflict,
+                code => panic!("unexpected exit code {code}: {}", run.stderr),
+            };
+            Err(Error::new(kind, body.error, body.message))
+        }
     }
 
     // A run over `project`: one extract over the tree lent as the source,
     // then one over an inline value, each held to the claim gate, the
     // script consumed exactly.
     async fn run(&self, project: &Scratch, model: ScriptedModel) -> ScriptedModel {
-        let evidence = self.accepted(&workspace(project), &model).await;
-        check_evidence(&evidence);
-        let evidence = self.accepted(&value(INLINE), &model).await;
-        check_evidence(&evidence);
-        model.assert_exhausted();
-        model
+        support::run(self.component, project, &[], model).await
     }
 
     // One answer per workspace seam, and one for the inline value.
@@ -96,8 +125,9 @@ impl<A: SourceAdapter> Shipped<A> {
     ) -> ScriptedModel {
         let input = inline.map_or_else(|| workspace(project), value);
         let refusal = self.call(&input, &model).await.expect_err("extract is refused");
-        assert!(
-            matches!(refusal, Error::BadRequest { .. }),
+        assert_eq!(
+            refusal.kind(),
+            ErrorKind::BadRequest,
             "`{}` refused with the wrong class: {}",
             self.name,
             refusal.description()
@@ -188,26 +218,31 @@ impl<A: SourceAdapter> Shipped<A> {
         seen[1..=seams].iter().map(|request| request.messages[0].clone()).collect()
     }
 
-    async fn accepted(&self, input: &SourceInput, model: &ScriptedModel) -> Evidence {
+    async fn accepted(&self, input: &Input<'_>, model: &ScriptedModel) -> Evidence {
         self.call(input, model).await.unwrap_or_else(|refusal| {
-            panic!("`{}` refused `{}`: {}", self.name, input.name, refusal.description())
+            panic!("`{}` refused `{KEY}`: {}", self.name, refusal.description())
         })
     }
 }
 
-const DOCUMENTATION: Shipped<emery_documentation::Adapter> =
-    Shipped::new("documentation", emery_documentation::PROSE);
-const INTENT: Shipped<emery_intent::Adapter> = Shipped::new("intent", emery_intent::PROSE);
-const TYPESCRIPT: Shipped<emery_typescript::Adapter> =
-    Shipped::new("typescript", emery_typescript::PROSE);
-const PYTHON: Shipped<emery_python::Adapter> = Shipped::new("python", emery_python::PROSE);
+const DOCUMENTATION: Shipped = Shipped::new(
+    "documentation",
+    test_programs::ADAPTER_EMERY_DOCUMENTATION,
+    emery_documentation::PROSE,
+);
+const INTENT: Shipped =
+    Shipped::new("intent", test_programs::ADAPTER_EMERY_INTENT, emery_intent::PROSE);
+const TYPESCRIPT: Shipped =
+    Shipped::new("typescript", test_programs::ADAPTER_EMERY_TYPESCRIPT, emery_typescript::PROSE);
+const PYTHON: Shipped =
+    Shipped::new("python", test_programs::ADAPTER_EMERY_PYTHON, emery_python::PROSE);
 
-fn workspace(project: &Scratch) -> SourceInput {
-    SourceInput::workspace(KEY, project.path().to_str().expect("a UTF-8 scratch root"))
+const fn workspace(project: &Scratch) -> Input<'_> {
+    Input::Workspace(project)
 }
 
-fn value(text: &str) -> SourceInput {
-    SourceInput::value(KEY, text)
+const fn value(text: &str) -> Input<'_> {
+    Input::Value(text)
 }
 
 fn check_evidence(evidence: &Evidence) {

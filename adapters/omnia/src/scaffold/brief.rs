@@ -6,8 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use emery_sdk::target::{self, Guarded};
-use emery_sdk::{Doc, INLINE_BYTES};
+use emery_sdk::{Doc, INLINE_BYTES, target};
 
 use super::gate::{self, Gating};
 use super::lists::{Line, Placement};
@@ -15,44 +14,21 @@ use super::names::escape;
 use super::reference::{self, Gate, Laid, Needs, Wire};
 use super::stem::{Consumer, Handler, Kind, Stem};
 use super::{Scaffold, registration, render, trigger};
-use crate::layout::{ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
-
-const CHECK: &str = "cargo check --target wasm32-wasip2 && cargo +nightly fmt --all -- --check";
+use crate::layout::{CHECK, ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
 
 const HELD: &str =
     "The tree already held it, so nothing was written over it; read it for what stands.";
-
-// What the turn reads of the scaffold, owned so the SDK's `Scaffold` borrows
-// it: the brief and the passages under one budget, the guarded files, and
-// the design types laid.
-pub struct Prepared {
-    brief: String,
-    passages: String,
-    files: Vec<Guarded>,
-    types: Vec<String>,
-}
-
-impl Prepared {
-    pub fn as_target(&self) -> target::Scaffold<'_> {
-        target::Scaffold {
-            brief: &self.brief,
-            passages: &self.passages,
-            files: &self.files,
-            types: &self.types,
-        }
-    }
-}
 
 impl Scaffold {
     // The brief and, apart from it, the passages the slice's shapes select
     // from the references, so the SDK renders the brief as the slice's own
     // text and the passages after it as no text of the slice; the guarded
     // files and the laid design types beside them.
-    pub fn prepare(&self, docs: &[Doc]) -> Prepared {
+    pub fn prepare(&self, docs: &[Doc]) -> target::Scaffold {
         let mut budget = Budget { left: INLINE_BYTES };
         let brief = self.brief(&mut budget);
         let passages = self.passages(docs, &mut budget);
-        Prepared {
+        target::Scaffold {
             brief,
             passages,
             files: self.guarded(),
@@ -72,7 +48,7 @@ impl Scaffold {
                 text,
                 "The design says the inbound stream's payload is {wire}: a consumer this slice \
                  registers goes through `.topic_with(topic::<NAME>, <handler>, decode)` over a \
-                 `fn decode(delivery: &Delivery) -> std::result::Result<<Input>, DecodeError>` of \
+                 `fn decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of \
                  the part that reads the payload through the format's `serde` reader{reader}, \
                  since `.topic(..)` decodes JSON and refuses every delivery of another format.\n",
                 wire = wire.name(),
@@ -244,11 +220,11 @@ impl Scaffold {
             gated = true;
             let prefix = escape(&gate.prefix);
             let calling = format!(
-                "every handler of this slice under `{prefix}` takes `headers: HeaderMap` after \
-                 the context, calls `{}(&context, &headers).await?` before anything else, and \
-                 answers `std::result::Result<_, {}>`, as laid; its tests send `AUTHORIZATION` \
-                 from `let authorization = \"<authorization>\";`, which you fill with a \
-                 credential the seeded settings accept",
+                "every handler of this slice under `{prefix}` takes `headers: HeaderMap`, calls \
+                 `{}(&headers).await?` before anything else, and answers \
+                 `std::result::Result<_, {}>`, as laid; its tests send `AUTHORIZATION` from `let \
+                 authorization = \"<authorization>\";`, which you fill with a credential the \
+                 seeded settings accept",
                 Gate::FN,
                 Gate::ERROR
             );
@@ -258,7 +234,7 @@ impl Scaffold {
                         let keys: Vec<String> =
                             settings.keys().map(|key| format!("`{key}`")).collect();
                         format!(
-                            " and `{}` over {}, which `provider()` seeds in every test file \
+                            " and `{}` over {}, which `backends()` seeds in every test file \
                              under `{prefix}`",
                             settings.name,
                             listed(&keys)
@@ -267,13 +243,13 @@ impl Scaffold {
                     let _ = writeln!(
                         text,
                         "The gate under `{prefix}` the design's rules spell is laid in `{}`: `pub \
-                         async fn {}<P: Config>(context: &Context<P>, headers: &HeaderMap) -> \
-                         std::result::Result<(), {error}>` beside `{error}` (its `Unauthorized` \
-                         answering `401 {{\"error\": \"{}\"}}`, its `Host` passing the host's \
-                         error through){settings}. Fill the gate's marker, listed under the \
-                         stem, with the rule as the design states it, `Err({error}::Unauthorized)` \
-                         where the credential is missing or unknown, and {calling}. Write no \
-                         second gate: a later stem imports this one.\n",
+                         async fn {}(headers: &HeaderMap) -> std::result::Result<(), {error}>` \
+                         beside `{error}` (its `Unauthorized` answering `401 {{\"error\": \
+                         \"{}\"}}`, its `Host` passing the host's error through){settings}. Fill \
+                         the gate's marker, listed under the stem, with the rule as the design \
+                         states it, `Err({error}::Unauthorized)` where the credential is missing \
+                         or unknown, and {calling}. Write no second gate: a later stem imports \
+                         this one.\n",
                         stem.module.path,
                         Gate::FN,
                         escape(&gate.code),
@@ -307,9 +283,9 @@ impl Scaffold {
                         "The tree already holds a function taking the request's headers, \
                          `{path}` in `{}`, outside the laid shape, so no gate was laid and the \
                          handlers of this slice under `{prefix}` take no `HeaderMap` yet: give \
-                         each `headers: HeaderMap` after the context and call it before \
-                         anything else, send `AUTHORIZATION` from each test under `{prefix}`, \
-                         and write no second gate.\n",
+                         each `headers: HeaderMap` and call it before anything else, send \
+                         `AUTHORIZATION` from each test under `{prefix}`, and write no second \
+                         gate.\n",
                         gating.file
                     );
                 }
@@ -439,6 +415,19 @@ impl Stem {
             self.manifest.origin(),
             self.brief_dependencies(),
             self.brief_dependency_count()
+        );
+        let _ = writeln!(
+            text,
+            "- `{}`, `{}`, `{}`: {}, the stem's component harness (`boot(backends)`); leave \
+             them as they stand.",
+            self.build.path,
+            self.guest.path,
+            self.support.path,
+            if self.build.held && self.guest.held && self.support.held {
+                "held"
+            } else {
+                "scaffolded"
+            }
         );
         let mut entry_lines = vec![format!("`pub mod {};`", self.part)];
         if self.registers() {
@@ -674,10 +663,10 @@ impl Stem {
         let _ = writeln!(
             text,
             "The settings `{}` in `{}` read {}, as the slice spells them: load them with \
-             `{}::load(context.config()).await?` where a body needs one, narrow each field from \
-             `String` to the type its value parses as, drop a field the slice spells for \
-             something other than a setting, and give each key its value in place of \
-             `\"<value>\"` in the tests' `provider()`.\n",
+             `{}::load().await?` where a body needs one, narrow each field from `String` to \
+             the type its value parses as, drop a field the slice spells for something other \
+             than a setting, and give each key its value in place of `\"<value>\"` in the \
+             tests' `backends()`.\n",
             settings.name,
             self.module.path,
             listed(&keys),
@@ -723,9 +712,7 @@ impl Stem {
             let _ = writeln!(
                 text,
                 "{count}. The handler `{}` of `{}` in `{}`, key `{}`: fill {} with the wire's \
-                 fields, then replace this block with the body. {}{}{} Narrow `P: Capabilities` \
-                 to the traits the body reaches through the context, `P: StateStore + Config` \
-                 for `context.state()` and `context.config()`.\n\n{}",
+                 fields, then replace this block with the body. {}{}{}\n\n{}",
                 handler.name,
                 handler.route,
                 self.module.path,
@@ -743,8 +730,7 @@ impl Stem {
                 text,
                 "{count}. The consumer `{}` of the topic `{}` in `{}`, key `{}`, registered in the \
                  part's `handlers()` under `topic::{}`: fill `{}` with the delivery's fields, \
-                 then replace this block with the body, narrowing `P: Capabilities` to the \
-                 traits the body reaches. {}\n\n{}",
+                 then replace this block with the body. {}\n\n{}",
                 consumer.name,
                 consumer.topic,
                 self.module.path,
@@ -774,7 +760,7 @@ impl Stem {
                 let _ = writeln!(
                     text,
                     "{count}. The test `{}` in `{}`, key `{}`: replace this block with the filled \
-                     test, its `#[ignore = ..]` line gone: the arrangement over `provider()`, \
+                     test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, \
                      the act as laid, and the assertions the scenario states.\n\n{}",
                     test.name,
                     tests.path,
@@ -792,8 +778,8 @@ impl Stem {
     // to keep.
     fn brief_gate_marker(&self, gate: &Gate, count: usize, text: &mut String) {
         let loaded = gate.settings.as_ref().map_or_else(
-            || "the context's config".to_owned(),
-            |settings| format!("`{}::load(context.config()).await?`", settings.name),
+            || "`omnia_sdk::config`".to_owned(),
+            |settings| format!("`{}::load().await?`", settings.name),
         );
         let _ = writeln!(
             text,
@@ -820,7 +806,7 @@ impl Consumer {
                 format!(
                     "Where the payload is not JSON, register it through `.topic_with(topic::{}, \
                      {}, decode)` instead, over a `fn decode(delivery: &Delivery) -> \
-                     std::result::Result<{}, DecodeError>` of the part.",
+                     omnia_sdk::Result<{}>` of the part.",
                     self.constant, self.name, self.input
                 )
             },
@@ -828,7 +814,7 @@ impl Consumer {
                 format!(
                     "The design says the payload is {}, so register it through \
                      `.topic_with(topic::{}, {}, decode)` instead, over a `fn decode(delivery: \
-                     &Delivery) -> std::result::Result<{}, DecodeError>` of the part{}.",
+                     &Delivery) -> omnia_sdk::Result<{}>` of the part{}.",
                     wire.name(),
                     self.constant,
                     self.name,

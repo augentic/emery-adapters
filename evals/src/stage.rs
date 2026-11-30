@@ -276,7 +276,10 @@ pub fn restaged(
         let entry = entry?;
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.contains(".build") || name_str.contains(".fidelity") {
+        if name_str.contains(".build")
+            || name_str.contains(".fidelity")
+            || name_str.contains(".oracle")
+        {
             continue;
         }
         let target = project.join(&name);

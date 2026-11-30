@@ -16,7 +16,7 @@ impl SourceAdapter for Adapter {
         }
     }
 
-    fn extract<P>(_ctx: &Context<'_, P>) -> impl Future<Output = Result<Evidence, Error>> {
+    fn extract(_ctx: &Context) -> impl Future<Output = Result<Evidence, Error>> {
         ready(Ok(maximal()))
     }
 }

@@ -1,6 +1,8 @@
-//! Tests each shipped target adapter natively against a scripted model.
+//! Tests each shipped target adapter component against a scripted model.
 
 #![cfg(not(target_arch = "wasm32"))]
+
+mod support;
 
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
@@ -8,14 +10,13 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use emery_sdk::target::{
-    BuildContext, DesignType, Grant, InitContext, Outcome, Report, Requirement, Scenario, Slice,
-    TargetAdapter, Task, Verdict, VerifyContext,
+    DesignType, Grant, Report, Requirement, Scenario, Slice, TargetAdapter, Verdict, capability,
 };
 use emery_sdk::{Doc, Error, Route, Trigger, body};
-use omnia_sdk::model::ToolCall;
+use omnia::ExitStatus;
+use omnia_sdk::{ErrorBody, ErrorKind};
 use omnia_test::SeenWorker;
-use omnia_test::guest::ScriptedModel;
-use omnia_test::host::{Scratch, scratch};
+use omnia_test::host::{Scratch, ScriptedModel, scratch};
 
 const PASSED: &str = r#"{"passed": true, "failures": []}"#;
 
@@ -44,49 +45,44 @@ const OMNIA_FUNCTION_MARKER: &str =
 const OMNIA_FUNCTION_FILLED: &str = "    Ok(())\n";
 // The handler and test markers the adapter scaffolds for the routed slice, each
 // the block the brief quotes for the edit's `find`, and the bodies a turn puts
-// in their place, the test's `#[ignore]` line gone and its act lines kept; the
-// filled handler reads the state, so the bound a turn narrows the scaffolded
-// `P: Capabilities` to is `StateStore`, imported beside the sdk's other names.
+// in their place, the test's `#[ignore]` line gone and its act lines kept.
 const OMNIA_HANDLER_MARKER: &str =
-    "    let _ = (&context, &id);\n    todo!(\"REQ-001 orders.read: the handler\")\n";
+    "    let _ = &id;\n    todo!(\"REQ-001 orders.read: the handler\")\n";
 const OMNIA_HANDLER_FILLED: &str = "    let _ = (&id, common::topic::ORDER_PLACED);\n    let _ = \
-                                    context.state().get(\"orders/42\").await?;\n    \
+                                    omnia_sdk::keyvalue::default().await?.read(\"orders.42\").await?;\n    \
                                     Ok(Json(ReadOutput {}))\n";
-const OMNIA_BOUND: &str = "where\n    P: Capabilities,\n";
-const OMNIA_BOUND_NARROWED: &str = "where\n    P: StateStore,\n";
-const OMNIA_SDK_USE: &str = "use omnia_sdk::{Capabilities, Result};\n";
-const OMNIA_SDK_USE_NARROWED: &str = "use omnia_sdk::{Capabilities, Result, StateStore};\n";
 const OMNIA_TEST_MARKER: &str = "#[ignore = \"REQ-001 An order is returned by its id: \
                                  unfilled\"]\nasync fn an_order_is_returned_by_its_id() {\n    \
-                                 let id = \"<id>\";\n    let request = \
-                                 Request::get(format!(\"/orders/{id}\")).body(Body::empty()).\
-                                 expect(\"request\");\n    let (status, body) = \
-                                 call(&provider(), request).await;\n    let _ = (&status, \
+                                 let id = \"<id>\";\n    let runtime = \
+                                 boot(backends().await).await;\n    let request = \
+                                 Request::get(format!(\"/orders/{id}\")).body(Bytes::new()).\
+                                 expect(\"request\");\n    let (status, body) = call(&runtime, \
+                                 request).await;\n    runtime.shutdown();\n    let _ = (&status, \
                                  &body);\n    todo!(\"REQ-001 An order is returned by its id: \
                                  arrange, act, assert\")\n}\n";
-const OMNIA_TEST_FILLED: &str = "async fn an_order_is_returned_by_its_id() {\n    let request = \
-                                 Request::get(\"/orders/42\").body(Body::empty()).\
-                                 expect(\"request\");\n    let (status, _body) = \
-                                 call(&provider(), request).await;\n    assert_eq!(status, \
+const OMNIA_TEST_FILLED: &str = "async fn an_order_is_returned_by_its_id() {\n    let runtime = \
+                                 boot(backends().await).await;\n    let request = \
+                                 Request::get(\"/orders/42\").body(Bytes::new()).\
+                                 expect(\"request\");\n    let (status, _body) = call(&runtime, \
+                                 request).await;\n    runtime.shutdown();\n    assert_eq!(status, \
                                  StatusCode::OK);\n}\n";
 // The lines the omnia slice adds to the seed's lists, each after the anchor
 // the seeded file holds: the topic table's constant at its end, the stem's
 // `handlers()` under the comment heading the root router's array, which
-// keeps the array one entry per line, and the stem's crate at the end of
-// the root manifest.
+// keeps the array one entry per line, and the stem's crate after
+// `omnia-sdk.workspace = true` in the root manifest.
 const OMNIA_TABLE_LINE: &str =
     "\n/// An order was placed.\npub const ORDER_PLACED: &str = \"order-placed\";\n";
 const OMNIA_ROOT_ANCHOR: &str = "    Handlers::from([\n        // one `<stem>::handlers(),` per \
-                                 stem, each added at the end\n    ])\n    \
-                                 .with_state(Client::new(provider))\n";
+                                 stem, each added at the end\n    ])\n    .into_router()\n";
 const OMNIA_ROOT_LINE: &str = "    Handlers::from([\n        // one `<stem>::handlers(),` per \
                                stem, each added at the end\n        orders::handlers(),\n    \
-                               ])\n    .with_state(Client::new(provider))\n";
+                               ])\n    .into_router()\n";
 const OMNIA_PATH_CRATE_ANCHOR: &str = "omnia-sdk.workspace = true\n";
 const OMNIA_PATH_CRATE_LINE: &str = "orders = { path = \"crates/orders\" }\n";
 const OMNIA_FAILED: &str = r#"{"passed": false, "failures": ["check 2 (cargo test --workspace): crates/orders/tests/reading.rs — `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"]}"#;
 // A pin of the root manifest and the edit a turn might put to it.
-const OMNIA_PIN: &str = "omnia-sdk = \"0.38.0\"\n";
+const OMNIA_PIN: &str = "omnia-sdk = \"0.38.1\"\n";
 const OMNIA_PIN_EDITED: &str = "omnia-sdk = \"0.39.0\"\n";
 
 // A reference table's element type and the table itself as a TypeScript
@@ -124,10 +120,10 @@ const OMNIA_ZONES_READER: &str = "/// The design type `orders.ZONES`, its rows t
 const OMNIA_PLACED_CONSUMER: &str = "/// A delivery of `order-placed`.\n#[derive(Debug, \
                                      Deserialize)]\npub struct OnPlacedInput {\n    /// The \
                                      order's id.\n    pub id: String,\n}\n\npub(crate) async fn \
-                                     on_placed<P: StateStore>(context: Context<P>, input: \
-                                     OnPlacedInput) -> Result<()> {\n    \
-                                     context.state().set(&format!(\"orders/{}\", input.id), \
-                                     b\"placed\").await?;\n    Ok(())\n}\n";
+                                     on_placed(input: OnPlacedInput) -> Result<()> {\n    \
+                                     omnia_sdk::keyvalue::default()\n        .await?\n        \
+                                     .write(&format!(\"orders.{}\", input.id), b\"placed\", \
+                                     None)\n        .await?;\n    Ok(())\n}\n";
 // A design whose rules gate the routes under `/api`: the prefix spelled in
 // its gate sentences more often than `/health`, the keys the gate reads, and
 // the code it refuses with, beside a store paragraph that names no gate.
@@ -167,9 +163,8 @@ const OMNIA_GATE_ERROR: &str = "/// Why the gate under `/api` refused a request.
 const OMNIA_GATE: &str = "/// The gate every route under `/api` passes first, as the design's \
                           rules state it.\n///\n/// # Errors\n///\n/// [`GateError::Unauthorized`] \
                           where the request carries no accepted credential.\npub async fn \
-                          authenticate<P>(\n    context: &Context<P>, headers: &HeaderMap,\n) -> \
-                          std::result::Result<(), GateError>\nwhere\n    P: Config,\n{\n    let _ \
-                          = (context, headers);\n    todo!(\"authenticate: the gate under \
+                          authenticate(headers: &HeaderMap) -> std::result::Result<(), GateError> \
+                          {\n    let _ = headers;\n    todo!(\"authenticate: the gate under \
                           /api\")\n}\n";
 
 // The three root files the node target's initialisation scaffolds, as the crate
@@ -185,14 +180,76 @@ const NODE_SEED: [(&str, &str); 3] = [
 const OMNIA_MANIFEST: &str = "[package]\nname = \"orders\"\ndescription = \"The `orders` \
                               stem\"\npublish.workspace = true\nedition.workspace = \
                               true\nrust-version.workspace = true\nversion.workspace = \
-                              true\n\n[lints]\nworkspace = true\n\n# Target-gated so the guest's \
-                              wasm32 dependency graph never sees the doubles.\n[target.'cfg(not(\
-                              target_arch = \"wasm32\"))'.dev-dependencies]\nomnia-test = { \
-                              workspace = true, features = [\"guest\"] }\ntokio.workspace = \
+                              true\n\n[lints]\nworkspace = true\n\n[[example]]\nname = \
+                              \"orders-guest\"\npath = \"guest.rs\"\ncrate-type = \
+                              [\"cdylib\"]\n\n[build-dependencies]\nomnia-test = { workspace = \
+                              true, features = [\"build\"] }\n\n# Target-gated so the guest's \
+                              wasm32 dependency graph never sees the host.\n[target.'cfg(not(\
+                              target_arch = \"wasm32\"))'.dev-dependencies]\nbytes.workspace = \
+                              true\nomnia.workspace = true\nomnia-test = { workspace = true, \
+                              features = [\"host\"] }\nomnia-wasi-blobstore.workspace = \
+                              true\nomnia-wasi-config.workspace = \
+                              true\nomnia-wasi-docstore.workspace = \
+                              true\nomnia-wasi-http.workspace = \
+                              true\nomnia-wasi-identity.workspace = \
+                              true\nomnia-wasi-keyvalue.workspace = \
+                              true\nomnia-wasi-messaging.workspace = \
+                              true\nomnia-wasi-otel.workspace = \
+                              true\nomnia-wasi-sql.workspace = \
+                              true\nomnia-wasi-websocket.workspace = true\ntokio.workspace = \
                               true\n\n# One line per crate the stem's files use, each added at \
                               the end.\n[dependencies]\naxum.workspace = true\nomnia-sdk.\
                               workspace = true\nserde.workspace = true\nserde_json.workspace = \
                               true\n";
+const OMNIA_BUILD: &str = "//! Compiles `guest.rs`, the stem's handlers as one component, to\n\
+                           //! `wasm32-wasip3` for the suites under `tests/`, and generates \
+                           `gen.rs`\n//! with its path constant (`ORDERS_GUEST`) for them to \
+                           `include!`.\n\nfn main() {\n    \
+                           omnia_test::build::Components::in_workspace(\"../..\")\n        \
+                           .package(\"orders\")\n        .examples([\"orders-guest\"])\n        \
+                           // `Cargo.lock` is outside the dep-info the nested build emits.\n        \
+                           .track([\"Cargo.lock\"])\n        .build()\n        \
+                           .write_gen(\"gen.rs\");\n}\n";
+const OMNIA_GUEST: &str = "//! The stem's handlers as one component, for the suites under \
+                           `tests/`.\n\n#![cfg(target_arch = \"wasm32\")]\n\nuse \
+                           omnia_sdk::{Router, http, messaging};\n\nfn router() -> Router {\n    \
+                           orders::handlers().into_router()\n}\n\nhttp::export!(router);\n\
+                           messaging::export!(router);\n";
+const OMNIA_SUPPORT: &str = "//! The stem's component, booted over the backends a suite \
+                             seeds.\n\nuse omnia::{Provides, Runtime};\nuse \
+                             omnia_test::host::{Backends, Deployment, precompiled};\nuse \
+                             omnia_wasi_blobstore::WasiBlobStore;\nuse \
+                             omnia_wasi_config::WasiConfig;\nuse \
+                             omnia_wasi_docstore::WasiDocStore;\nuse \
+                             omnia_wasi_http::WasiHttp;\nuse \
+                             omnia_wasi_identity::WasiIdentity;\nuse \
+                             omnia_wasi_keyvalue::WasiKeyValue;\nuse \
+                             omnia_wasi_messaging::WasiMessaging;\nuse \
+                             omnia_wasi_otel::WasiOtel;\nuse omnia_wasi_sql::WasiSql;\nuse \
+                             omnia_wasi_websocket::WasiWebSocket;\n\ninclude!(concat!(env!(\
+                             \"OUT_DIR\"), \"/gen.rs\"));\n\nconst _: () = {\n    let _ = \
+                             boot::<Backends>;\n};\n\n/// Boots the stem's component over \
+                             `backends`, with every host it imports.\npub async fn \
+                             boot<B>(backends: B) -> Runtime<B>\nwhere\n    B: \
+                             Provides<WasiBlobStore>\n        + Provides<WasiConfig>\n        + \
+                             Provides<WasiDocStore>\n        + Provides<WasiHttp>\n        + \
+                             Provides<WasiIdentity>\n        + Provides<WasiKeyValue>\n        + \
+                             Provides<WasiMessaging>\n        + Provides<WasiOtel>\n        + \
+                             Provides<WasiSql>\n        + Provides<WasiWebSocket>,\n{\n    let \
+                             guest = precompiled(ORDERS_GUEST).expect(\"guest precompiles\");\n    \
+                             Deployment::new()\n        .guest(\"orders\", guest)\n        \
+                             .boot(backends, |deployment| {\n            \
+                             deployment.host::<WasiBlobStore>()?;\n            \
+                             deployment.host::<WasiConfig>()?;\n            \
+                             deployment.host::<WasiDocStore>()?;\n            \
+                             deployment.host::<WasiHttp>()?;\n            \
+                             deployment.host::<WasiIdentity>()?;\n            \
+                             deployment.host::<WasiKeyValue>()?;\n            \
+                             deployment.host::<WasiMessaging>()?;\n            \
+                             deployment.host::<WasiOtel>()?;\n            \
+                             deployment.host::<WasiSql>()?;\n            \
+                             deployment.host::<WasiWebSocket>()?;\n            Ok(())\n        \
+                             })\n        .await\n        .expect(\"runtime boots\")\n}\n";
 // The line a consuming stem's manifest carries among the four, naming the
 // crate whose topic table the part's registration reads.
 const OMNIA_TOPIC_DEPENDENCY: &str = "common.workspace = true\n";
@@ -200,9 +257,8 @@ const OMNIA_TOPIC_DEPENDENCY: &str = "common.workspace = true\n";
 // part's line, then the `handlers()` the root router lists, the part's
 // handlers its one entry.
 const OMNIA_ENTRY: &str = "//! # orders\n//!\n//! The `orders` stem.\n\npub mod reading;\n\nuse \
-                           omnia_sdk::Capabilities;\nuse omnia_sdk::api::Handlers;\n\n/// The \
-                           stem's handlers, merged onto the root routers.\npub fn handlers<P: \
-                           Capabilities>() -> Handlers<P> {\n    \
+                           omnia_sdk::Handlers;\n\n/// The stem's handlers, merged onto the root \
+                           router.\npub fn handlers() -> Handlers {\n    \
                            Handlers::from([reading::handlers()])\n}\n";
 // The routed slice's part as the adapter scaffolds it: the module doc from the
 // plan's brief, the imports its handler needs, the path constant and the
@@ -212,56 +268,53 @@ const OMNIA_ENTRY: &str = "//! # orders\n//!\n//! The `orders` stem.\n\npub mod 
 // body the marker.
 const OMNIA_MODULE: &str = "//! Reads an order by its id.\n\nuse axum::Json;\nuse \
                             axum::extract::Path;\nuse axum::routing::get;\nuse \
-                            omnia_sdk::api::{Context, Handlers};\nuse omnia_sdk::{Capabilities, \
-                            Result};\nuse serde::{Deserialize, Serialize};\n\n// The paths the \
-                            part serves.\npub(crate) const ORDERS_ID: &str = \
-                            \"/orders/{id}\";\n\npub(crate) fn handlers<P: Capabilities>() -> \
-                            Handlers<P> {\n    Handlers::new().route(ORDERS_ID, \
-                            get(read))\n}\n\n/// The design type `orders.Order`.\n///\n/// \
-                            ```text\n/// interface Order {\n///   id: string;\n/// }\n/// \
-                            ```\n#[derive(Debug, Clone, PartialEq, Eq, Serialize, \
-                            Deserialize)]\npub struct Order {\n    /// The `id` field.\n    pub \
-                            id: String,\n}\n\n/// The output of `GET \
+                            omnia_sdk::{Handlers, Result};\nuse serde::{Deserialize, \
+                            Serialize};\n\n// The paths the part serves.\npub(crate) const \
+                            ORDERS_ID: &str = \"/orders/{id}\";\n\npub(crate) fn handlers() -> \
+                            Handlers {\n    Handlers::new().route(ORDERS_ID, get(read))\n}\n\n/// \
+                            The design type `orders.Order`.\n///\n/// ```text\n/// interface \
+                            Order {\n///   id: string;\n/// }\n/// ```\n#[derive(Debug, Clone, \
+                            PartialEq, Eq, Serialize, Deserialize)]\npub struct Order {\n    /// \
+                            The `id` field.\n    pub id: String,\n}\n\n/// The output of `GET \
                             /orders/{id}`.\n#[derive(Debug, Serialize)]\npub struct ReadOutput \
                             {}\n\n// REQ-001 orders.read: Answers the order by its \
-                            id.\npub(crate) async fn read<P>(context: Context<P>, Path(id): \
-                            Path<String>) -> Result<Json<ReadOutput>>\nwhere\n    P: \
-                            Capabilities,\n{\n    let _ = (&context, &id);\n    \
-                            todo!(\"REQ-001 orders.read: the handler\")\n}\n";
+                            id.\npub(crate) async fn read(Path(id): Path<String>) -> \
+                            Result<Json<ReadOutput>> {\n    let _ = &id;\n    todo!(\"REQ-001 \
+                            orders.read: the handler\")\n}\n";
 // The routed slice's tests as the adapter scaffolds them: the prelude over the
-// doubles with the router and the request helper the routed scenario calls
-// through, then one ignored test per scenario, the scenario's steps in a
+// host backends with `support::boot` and the request helper the routed scenario
+// calls through, then one ignored test per scenario, the scenario's steps in a
 // comment above it and its request laid from the typed route before its
 // marker.
 const OMNIA_TESTS: &str = "//! The acceptance scenarios of the `reading` part of the `orders` \
-                           stem, over the guest doubles.\n\nuse axum::body::Body;\nuse \
-                           axum::http::{Request, StatusCode};\nuse omnia_sdk::api::{Client, \
-                           Router};\nuse omnia_test::guest::{Provider, send};\nuse \
-                           serde_json::Value;\n\n// The doubles every scenario starts from: set a \
-                           setting or a response on them in the arrangement.\nfn provider() -> \
-                           Provider {\n    Provider::default()\n}\n\n// The stem's router over \
-                           the doubles, as the guest builds it.\nfn router(provider: &Provider) \
-                           -> Router<Provider> {\n    \
-                           orders::handlers().with_state(Client::new(provider.clone()))\n}\n\n// \
-                           One request through the stem's router, answered as its status and its \
-                           body as JSON:\n// `Value::Null` for an empty body, the text as a \
-                           `Value::String` where it is not JSON.\nasync fn call(provider: \
-                           &Provider, request: Request<Body>) -> (StatusCode, Value) {\n    let \
-                           response = send(&router(provider), request).await;\n    let status = \
-                           response.status();\n    let body = response.into_body();\n    let body \
-                           = if body.is_empty() {\n        Value::Null\n    } else {\n        \
+                           stem, over the host backends.\n\nmod support;\n\nuse \
+                           axum::http::{Request, StatusCode};\nuse bytes::Bytes;\nuse \
+                           omnia::{Provides, Runtime};\nuse omnia_test::host::{Backends, \
+                           send};\nuse omnia_wasi_http::WasiHttp;\nuse serde_json::Value;\nuse \
+                           support::boot;\n\n// The backends every scenario starts from: set a \
+                           setting or a double on them in the arrangement.\nasync fn backends() \
+                           -> Backends {\n    Backends::defaults().await\n}\n\n// One request \
+                           through the stem's component, answered as its status and its body as \
+                           JSON:\n// `Value::Null` for an empty body, the text as a \
+                           `Value::String` where it is not JSON.\nasync fn call<B: \
+                           Provides<WasiHttp>>(\n    runtime: &Runtime<B>, request: \
+                           Request<Bytes>,\n) -> (StatusCode, Value) {\n    let response = \
+                           send(runtime, request).await.expect(\"request served\");\n    let \
+                           status = response.status();\n    let body = response.into_body();\n    \
+                           let body = if body.is_empty() {\n        Value::Null\n    } else {\n        \
                            serde_json::from_slice(&body)\n            .unwrap_or_else(|_| \
-                           Value::String(String::from_utf8_lossy(&body).into_owned()))\n    \
-                           };\n    (status, body)\n}\n\n// REQ-001 orders.read: An order is \
-                           returned by its id\n//   Given an order 42\n//   When GET /orders/42 is \
-                           called\n//   Then the order is answered\n#[tokio::test]\n#[ignore = \
-                           \"REQ-001 An order is returned by its id: unfilled\"]\nasync fn \
+                           Value::String(String::from_utf8_lossy(&body).into_owned()))\n    };\n    \
+                           (status, body)\n}\n\n// REQ-001 orders.read: An order is returned by \
+                           its id\n//   Given an order 42\n//   When GET /orders/42 is called\n//   \
+                           Then the order is answered\n#[tokio::test]\n#[ignore = \"REQ-001 An \
+                           order is returned by its id: unfilled\"]\nasync fn \
                            an_order_is_returned_by_its_id() {\n    let id = \"<id>\";\n    let \
-                           request = \
-                           Request::get(format!(\"/orders/{id}\")).body(Body::empty()).\
-                           expect(\"request\");\n    let (status, body) = call(&provider(), \
-                           request).await;\n    let _ = (&status, &body);\n    todo!(\"REQ-001 An \
-                           order is returned by its id: arrange, act, assert\")\n}\n";
+                           runtime = boot(backends().await).await;\n    let request = \
+                           Request::get(format!(\"/orders/{id}\")).body(Bytes::new()).\
+                           expect(\"request\");\n    let (status, body) = call(&runtime, \
+                           request).await;\n    runtime.shutdown();\n    let _ = (&status, \
+                           &body);\n    todo!(\"REQ-001 An order is returned by its id: arrange, \
+                           act, assert\")\n}\n";
 // The default slice's part as the adapter scaffolds it: its requirement states no
 // route, so the part is one `pub fn` with a marker and no `handlers()`.
 const OMNIA_FUNCTION_MODULE: &str = "//! The `reading` part of the `orders` stem.\n\nuse \
@@ -276,44 +329,67 @@ const OMNIA_FUNCTION_MODULE: &str = "//! The `reading` part of the `orders` stem
 // `handlers()` over a route and a topic, and its handlers, `pub(crate)` so
 // one the stem never registers is the compiler's to refuse.
 const OMNIA_PART: &str = "//! Reads orders.\n\nuse axum::Json;\nuse axum::extract::Path;\nuse \
-                          axum::routing::get;\nuse common::topic;\nuse omnia_sdk::api::{Context, \
-                          Handlers};\nuse omnia_sdk::{Capabilities, Result};\n\npub(crate) const \
-                          ORDER: &str = \"/orders/{id}\";\n\npub(crate) fn handlers<P: \
-                          Capabilities>() -> Handlers<P> {\n    Handlers::new().route(ORDER, \
-                          get(get_order)).topic(topic::ORDER_PLACED, \
-                          on_placed)\n}\n\npub(crate) async fn get_order<P>(context: Context<P>, \
-                          Path(id): Path<String>) -> Result<Json<Order>> {\n    \
-                          todo!()\n}\n\npub(crate) async fn on_placed<P>(context: Context<P>, \
-                          input: Order) -> Result<()> {\n    todo!()\n}\n";
+                          axum::routing::get;\nuse common::topic;\nuse omnia_sdk::{Handlers, \
+                          Result};\n\npub(crate) const ORDER: &str = \
+                          \"/orders/{id}\";\n\npub(crate) fn handlers() -> Handlers {\n    \
+                          Handlers::new().route(ORDER, get(get_order)).topic(topic::ORDER_PLACED, \
+                          on_placed)\n}\n\npub(crate) async fn get_order(Path(id): Path<String>) \
+                          -> Result<Json<Order>> {\n    todo!()\n}\n\npub(crate) async fn \
+                          on_placed(input: Order) -> Result<()> {\n    todo!()\n}\n";
 
-// A shipped target adapter: its name, the prose its turns open under, and
-// the `Adapter` every call goes through.
+// A shipped target adapter: its name, its built component, the prose its turns
+// open under, and the native `Adapter` whose `grants` its turns lower.
 struct Shipped<A> {
     name: &'static str,
+    component: &'static str,
     docs: &'static [Doc],
     adapter: PhantomData<fn() -> A>,
 }
 
 impl<A: TargetAdapter> Shipped<A> {
-    const fn new(name: &'static str, docs: &'static [Doc]) -> Self {
+    const fn new(name: &'static str, component: &'static str, docs: &'static [Doc]) -> Self {
         Self {
             name,
+            component,
             docs,
             adapter: PhantomData,
+        }
+    }
+
+    // One `task` over `project`, through the component's export.
+    async fn call(
+        &self, project: &Scratch, task: &capability::Task, model: &ScriptedModel,
+    ) -> Result<String, Error> {
+        let json = serde_json::to_string(task).expect("task serialises");
+        let run =
+            support::build_captured(self.component, project, &["scenario", &json], model.clone())
+                .await;
+        if run.status == ExitStatus::SUCCESS {
+            Ok(run.stdout)
+        } else {
+            assert!(run.stdout.is_empty(), "a failure writes nothing to stdout: {}", run.stdout);
+            let body: ErrorBody = serde_json::from_str(support::envelope(&run.stderr))
+                .unwrap_or_else(|err| {
+                    panic!("error envelope JSON (status {:?}): {err}: {}", run.status, run.stderr)
+                });
+            let kind = match run.status.code_u8() {
+                1 => ErrorKind::BadRequest,
+                2 => ErrorKind::NotFound,
+                3 => ErrorKind::ServerError,
+                4 => ErrorKind::BadGateway,
+                5 => ErrorKind::Conflict,
+                code => panic!("unexpected exit code {code}: {}", run.stderr),
+            };
+            Err(Error::new(kind, body.error, body.message))
         }
     }
 
     // One initialisation of `project`, as the component's export puts it
     // before any slice builds into the tree.
     async fn init(&self, project: &Scratch) -> Result<(), Error> {
-        let ctx = InitContext {
-            adapter_id: self.name,
-            workspace: root(project),
-        };
-        match A::run(Task::<ScriptedModel>::Init(ctx)).await? {
-            Outcome::Initialised => Ok(()),
-            outcome => panic!("an init answers an initialised tree, not {outcome}"),
-        }
+        let stdout = self.call(project, &capability::Task::Init, &ScriptedModel::default()).await?;
+        assert!(stdout.is_empty(), "an init writes nothing to stdout: {stdout}");
+        Ok(())
     }
 
     // One build of the slice into `project`, as the component's export puts it.
@@ -325,37 +401,27 @@ impl<A: TargetAdapter> Shipped<A> {
     async fn build_slice(
         &self, project: &Scratch, model: &ScriptedModel, slice: &Slice,
     ) -> Result<Report, Error> {
-        let ctx = BuildContext {
-            adapter_id: self.name,
-            slice,
-            workspace: root(project),
-            grants: A::metadata().grants,
-            model,
-            scaffold: None,
-        };
-        match A::run(Task::Build(ctx)).await? {
-            Outcome::Built(report) => Ok(report),
-            outcome => panic!("a build answers a report, not {outcome}"),
-        }
+        let stdout = self.call(project, &capability::Task::Build(slice.clone()), model).await?;
+        Ok(serde_json::from_str(&stdout)
+            .unwrap_or_else(|err| panic!("report JSON: {err}: {stdout}")))
     }
 
     // One verification of `project`, as the component's export puts it.
     async fn verify(&self, project: &Scratch, model: &ScriptedModel) -> Result<Verdict, Error> {
-        let ctx = VerifyContext {
-            adapter_id: self.name,
-            workspace: root(project),
-            grants: A::metadata().grants,
-            model,
-        };
-        match A::run(Task::Verify(ctx)).await? {
-            Outcome::Verified(verdict) => Ok(verdict),
-            outcome => panic!("a verify answers a verdict, not {outcome}"),
-        }
+        let stdout = self.call(project, &capability::Task::Verify, model).await?;
+        Ok(serde_json::from_str(&stdout)
+            .unwrap_or_else(|err| panic!("verdict JSON: {err}: {stdout}")))
     }
 
     // The grant the adapter's `grants` put on a turn, as the script records it.
     fn granted() -> Option<SeenWorker> {
-        Grant::union(A::metadata().grants).map(SeenWorker::from)
+        let grants = A::metadata().grants;
+        assert_eq!(Grant::findings(&grants), Vec::<String>::new());
+        Grant::union(&grants).map(|grant| SeenWorker {
+            egress: grant.egress,
+            read: grant.read,
+            env: grant.env,
+        })
     }
 
     // The prompt at `path` as this build compiled it in.
@@ -409,11 +475,7 @@ impl<A: TargetAdapter> Shipped<A> {
                 .is_some_and(|system| system.starts_with(self.prompt("build.md"))),
             "the compiled-in build prompt leads the system"
         );
-        assert_eq!(
-            build.workspace.as_deref(),
-            Some(root(&project)),
-            "the tree is lent to the build"
-        );
+        assert_eq!(build.workspace.as_deref(), Some(""), "the tree is lent to the build");
         for tool in ["write_files", "edit_files"] {
             assert!(
                 build.tools.iter().any(|declared| declared == tool),
@@ -447,8 +509,13 @@ impl<A: TargetAdapter> Shipped<A> {
         );
         assert_eq!(
             verify.workspace.as_deref(),
-            Some(root(&project)),
+            Some(""),
             "the integrated tree is lent to the verify"
+        );
+        assert_eq!(
+            model.lent(),
+            [Some(project.path().to_path_buf()), Some(project.path().to_path_buf())],
+            "the scratch tree is lent to both turns"
         );
         for tool in ["write_files", "edit_files"] {
             assert!(
@@ -510,9 +577,11 @@ impl<A: TargetAdapter> Shipped<A> {
     }
 }
 
-const NODE: Shipped<emery_node::Adapter> = Shipped::new("node", emery_node::PROSE);
+const NODE: Shipped<emery_node::Adapter> =
+    Shipped::new("node", test_programs::TARGET_EMERY_NODE, emery_node::PROSE);
 
-const OMNIA: Shipped<emery_omnia::Adapter> = Shipped::new("omnia", emery_omnia::PROSE);
+const OMNIA: Shipped<emery_omnia::Adapter> =
+    Shipped::new("omnia", test_programs::TARGET_EMERY_OMNIA, emery_omnia::PROSE);
 
 // The slice every build is handed: one requirement under the `orders` stem,
 // stating no route, in a slice named for a part of it.
@@ -601,55 +670,39 @@ const fn fill_function() -> (&'static str, &'static str, &'static str) {
 
 // One `edit_files` call declaring a second module a turn writes under `stem`
 // in the entry the scaffold wrote with the slice's one `pub mod` line, `part`'s.
-fn declare_module(stem: &str, part: &str, module: &str) -> ToolCall {
+fn declare_module(stem: &str, part: &str, module: &str) -> (&'static str, String) {
     let edit = serde_json::json!({
         "path": format!("crates/{stem}/src/lib.rs"),
         "find": format!("pub mod {part};\n"),
         "replace": format!("pub mod {module};\npub mod {part};\n"),
     });
-    ToolCall {
-        id: "call-4".to_owned(),
-        name: "edit_files".to_owned(),
-        arguments: serde_json::json!({ "edits": [edit] }).to_string(),
-    }
+    ("edit_files", serde_json::json!({ "edits": [edit] }).to_string())
 }
 
 // One `write_files` call writing `files`, as the model would put it.
-fn write_files(files: &[(&str, &str)]) -> ToolCall {
+fn write_files(files: &[(&str, &str)]) -> (&'static str, String) {
     let files: Vec<_> = files
         .iter()
         .map(|(path, content)| serde_json::json!({ "path": path, "content": content }))
         .collect();
-    ToolCall {
-        id: "call-1".to_owned(),
-        name: "write_files".to_owned(),
-        arguments: serde_json::json!({ "files": files }).to_string(),
-    }
+    ("write_files", serde_json::json!({ "files": files }).to_string())
 }
 
 // One `edit_files` call putting `replace` where `find` stands in each file,
 // as the model would put it.
-fn edit_files(edits: &[(&str, &str, &str)]) -> ToolCall {
+fn edit_files(edits: &[(&str, &str, &str)]) -> (&'static str, String) {
     let edits: Vec<_> = edits
         .iter()
         .map(|(path, find, replace)| {
             serde_json::json!({ "path": path, "find": find, "replace": replace })
         })
         .collect();
-    ToolCall {
-        id: "call-2".to_owned(),
-        name: "edit_files".to_owned(),
-        arguments: serde_json::json!({ "edits": edits }).to_string(),
-    }
+    ("edit_files", serde_json::json!({ "edits": edits }).to_string())
 }
 
 // One `write_files` call removing `paths`, as the model would put it.
-fn delete_files(paths: &[&str]) -> ToolCall {
-    ToolCall {
-        id: "call-3".to_owned(),
-        name: "write_files".to_owned(),
-        arguments: serde_json::json!({ "delete": paths }).to_string(),
-    }
+fn delete_files(paths: &[&str]) -> (&'static str, String) {
+    ("write_files", serde_json::json!({ "delete": paths }).to_string())
 }
 
 // The correction the adapter's check put to the model: the one `check`
@@ -665,10 +718,6 @@ fn correction(model: &ScriptedModel) -> String {
         panic!("one candidate is refused: {refused:?}");
     };
     correction.clone()
-}
-
-fn root(project: &Scratch) -> &str {
-    project.path().to_str().expect("a UTF-8 scratch root")
 }
 
 // A tree holding every file of the seed, as the engine's holds it once the
@@ -703,8 +752,7 @@ fn files_under(root: &Path) -> BTreeSet<String> {
     files
 }
 
-// The seed's root manifest with the `orders` stem's line after its anchor,
-// the last line of the seed.
+// The seed's root manifest with the `orders` stem's line after its anchor.
 fn omnia_manifest_with_orders() -> String {
     omnia_seed("Cargo.toml").replace(
         OMNIA_PATH_CRATE_ANCHOR,
@@ -791,19 +839,16 @@ async fn node_verify() {
 
 // The seed is scaffolded by the initialisation and the slice's skeleton by
 // the adapter, both before the slice's turn, and neither is the turn's: the
-// turn fills the handler and the test the adapter scaffolded, narrows the
-// handler's bound to the capability its body reaches, and adds the constant
-// of a topic the adapter does not derive to the seeded table, the stem's
-// lines standing in the root router's array and the root manifest's list as
-// the adapter added them, every other file of the seed as the template
-// spells it.
+// turn fills the handler and the test the adapter scaffolded and adds the
+// constant of a topic the adapter does not derive to the seeded table, the
+// stem's lines standing in the root router's array and the root manifest's
+// list as the adapter added them, every other file of the seed as the
+// template spells it.
 #[tokio::test]
 async fn omnia() {
     let table = omnia_seed("crates/common/src/topic.rs");
     let edits = [
         ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-        ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-        ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
         ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         ("crates/common/src/topic.rs", &*table, &*format!("{table}{OMNIA_TABLE_LINE}")),
     ];
@@ -823,24 +868,19 @@ async fn omnia() {
             );
         }
     }
-    assert_eq!(
-        text(&project, "crates/orders/Cargo.toml"),
-        OMNIA_MANIFEST,
-        "the stem's manifest stands as the adapter scaffolded it"
-    );
-    assert_eq!(
-        text(&project, "crates/orders/src/lib.rs"),
-        OMNIA_ENTRY,
-        "the stem's entry holds the part's line and the handlers the root lists"
-    );
+    for (path, expected) in [
+        ("crates/orders/Cargo.toml", OMNIA_MANIFEST),
+        ("crates/orders/build.rs", OMNIA_BUILD),
+        ("crates/orders/guest.rs", OMNIA_GUEST),
+        ("crates/orders/src/lib.rs", OMNIA_ENTRY),
+        ("crates/orders/tests/support/mod.rs", OMNIA_SUPPORT),
+    ] {
+        assert_eq!(text(&project, path), expected, "`{path}` stands as the adapter scaffolded it");
+    }
     assert_eq!(
         text(&project, "crates/orders/src/reading.rs"),
-        OMNIA_MODULE
-            .replace(OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED)
-            .replace(OMNIA_BOUND, OMNIA_BOUND_NARROWED)
-            .replace(OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
-        "the part stands as the adapter scaffolded it with the handler filled and its bound \
-         narrowed"
+        OMNIA_MODULE.replace(OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
+        "the part stands as the adapter scaffolded it with the handler filled"
     );
     assert_eq!(
         text(&project, "crates/orders/tests/reading.rs"),
@@ -860,7 +900,7 @@ async fn omnia() {
     assert_eq!(
         text(&project, "Cargo.toml"),
         omnia_manifest_with_orders(),
-        "the root manifest ends with the stem's one line"
+        "the root manifest holds the stem's one line after its anchor"
     );
     for rule in ["target/", ".emery/"] {
         assert!(
@@ -890,8 +930,7 @@ async fn omnia() {
         })
         .collect();
     assert!(pins.len() >= 2, "the seed pins the sdk and the host crates: {pins:?}");
-    let versions: std::collections::BTreeSet<&str> =
-        pins.iter().map(|(_, version)| *version).collect();
+    let versions: BTreeSet<&str> = pins.iter().map(|(_, version)| *version).collect();
     assert_eq!(versions.len(), 1, "every omnia pin in the seed is one version: {pins:?}");
     assert!(manifest.contains(OMNIA_PIN), "the scenarios edit the pin the seed holds");
 }
@@ -984,9 +1023,9 @@ async fn omnia_init_held() {
 }
 
 // The slice's skeleton is the adapter's, scaffolded from the typed slice before
-// the turn and with no turn spent on it: the stem's manifest, its entry
-// listing the part, the part with the design type, the route, the handler
-// over its input and output, and its marker, the test file with one
+// the turn and with no turn spent on it: the stem's manifest, its harness
+// files, its entry listing the part, the part with the design type, the route,
+// the handler over its input and output, and its marker, the test file with one
 // ignored test per scenario, and the stem's lines in the seed's lists, each
 // byte for byte, the brief naming each file and marker under the SDK's
 // heading; a turn that writes nothing covers nothing and reports no file.
@@ -1007,17 +1046,23 @@ async fn omnia_scaffold() {
         scaffolded,
         [
             "crates/orders/Cargo.toml",
+            "crates/orders/build.rs",
+            "crates/orders/guest.rs",
             "crates/orders/src/lib.rs",
             "crates/orders/src/reading.rs",
             "crates/orders/tests/reading.rs",
+            "crates/orders/tests/support/mod.rs",
         ],
-        "the adapter scaffolds the stem's four files and nothing else"
+        "the adapter scaffolds the stem's seven files and nothing else"
     );
     for (path, expected) in [
         ("crates/orders/Cargo.toml", OMNIA_MANIFEST),
+        ("crates/orders/build.rs", OMNIA_BUILD),
+        ("crates/orders/guest.rs", OMNIA_GUEST),
         ("crates/orders/src/lib.rs", OMNIA_ENTRY),
         ("crates/orders/src/reading.rs", OMNIA_MODULE),
         ("crates/orders/tests/reading.rs", OMNIA_TESTS),
+        ("crates/orders/tests/support/mod.rs", OMNIA_SUPPORT),
     ] {
         assert_eq!(
             text(&project, path),
@@ -1028,9 +1073,12 @@ async fn omnia_scaffold() {
     assert_parses(
         &project,
         &[
+            "crates/orders/build.rs",
+            "crates/orders/guest.rs",
             "crates/orders/src/lib.rs",
             "crates/orders/src/reading.rs",
             "crates/orders/tests/reading.rs",
+            "crates/orders/tests/support/mod.rs",
         ],
     );
     assert_eq!(text(&project, "Cargo.toml"), omnia_manifest_with_orders());
@@ -1071,19 +1119,20 @@ fn assert_omnia_scaffold_brief(brief: &str) {
          `Ok` is answered `200` as JSON; for another status, change the return type to \
          `Result<(StatusCode, Json<ReadOutput>)>` and answer the pair, as the handlers reference \
          shows. Each path parameter is extracted as a `String`; where the design keys it as an \
-         integer, extract it typed, `Path<i64>`, and let axum answer `400` for a malformed one. \
-         Narrow `P: Capabilities` to the traits the body reaches through the context, `P: \
-         StateStore + Config` for `context.state()` and \
-         `context.config()`.\n\n```rust\n{OMNIA_HANDLER_MARKER}```\n\n2. The test \
+         integer, extract it typed, `Path<i64>`, and let axum answer `400` for a malformed \
+         one.\n\n```rust\n{OMNIA_HANDLER_MARKER}```\n\n2. The test \
          `an_order_is_returned_by_its_id` in `crates/orders/tests/reading.rs`, key `REQ-001 An \
          order is returned by its id: arrange, act, assert`: replace this block with the filled \
-         test, its `#[ignore = ..]` line gone: the arrangement over `provider()`, the act as \
+         test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the act as \
          laid, and the assertions the scenario states.\n\n```rust\n{OMNIA_TEST_MARKER}```\n"
     );
     for carried in [
         "Stem `orders`, part `reading`:\n\n- `crates/orders/Cargo.toml`: scaffolded. One \
          `<crate>.workspace = true` line at the end of `[dependencies]` for each crate your code \
          uses beyond the four it holds",
+        "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
+         `crates/orders/tests/support/mod.rs`: scaffolded, the stem's component harness \
+         (`boot(backends)`); leave them as they stand.",
         "- `crates/orders/src/lib.rs`: scaffolded, `pub mod reading;` and `reading::handlers()` \
          in its lists.",
         "- `crates/orders/src/reading.rs`: scaffolded. Fill its markers, listed below, through \
@@ -1097,18 +1146,18 @@ fn assert_omnia_scaffold_brief(brief: &str) {
          \"crates/orders\" }` in `Cargo.toml`, `orders::handlers()` in `src/lib.rs`.",
         &markers,
         "The check: once your edits are in, run `cargo clippy -p orders --all-targets -- -D \
-         warnings && cargo test -p orders && cargo check --target wasm32-wasip2 && cargo +nightly \
+         warnings && cargo test -p orders && cargo check --target wasm32-wasip3 && cargo +nightly \
          fmt --all -- --check` in `$WORKSPACE`",
         "From `references/omnia-api.md`, under \"Routing — `Handlers::route`\":\n\nOne \
          `.route(PATH, method(handler))` per route",
-        "From `references/omnia-api.md`, under \"The handler — `omnia_sdk::api`\":\n\n```rust\npub \
-         struct Context<P> {",
-        "From `references/omnia-api.md`, under \"The capabilities — `omnia_sdk`\":\n\n```rust\npub \
-         trait Config: Send + Sync {",
-        "From `references/omnia-api.md`, under \"The doubles — `omnia_test::guest`\":\n\n```rust\n\
-         pub struct Provider {",
-        "From `references/testing.md`, under \"The doubles\":\n\n| Capability | Set with | Read \
-         back |\n| --- | --- | --- |\n| `Config` |",
+        "From `references/omnia-api.md`, under \"The handler — `omnia_sdk`\":\n\n```rust\npub \
+         struct Context {",
+        "From `references/omnia-api.md`, under \"Host interfaces — `omnia_sdk`\":\n\n```rust\npub \
+         mod config {",
+        "From `references/omnia-api.md`, under \"The host harness — `omnia_test::host`\":\n\n\
+         ```rust\npub const STATE_BUCKET: &str = \"default\";",
+        "From `references/testing.md`, under \"The doubles\":\n\n| Interface | Set with | Read \
+         back |\n| --- | --- | --- |\n| `config` |",
         "From `references/translation.md`, under \"The table\":\n\n| The specification or design \
          says |",
     ] {
@@ -1122,7 +1171,7 @@ fn assert_omnia_scaffold_brief(brief: &str) {
         "Messaging — `Handlers::topic`",
         "under \"Settings",
         "From `references/handlers.md`, under \"A status of its own\"",
-        "pub trait StateStore",
+        "pub mod keyvalue",
         "pub async fn deliver",
         "a message is consumed",
         "under \"A probe\"",
@@ -1145,6 +1194,12 @@ fn assert_omnia_scaffold_brief(brief: &str) {
         ),
         "the brief says the skeleton is filled in place: {brief}"
     );
+}
+
+fn line_of(text: &str, needle: &str) -> usize {
+    text.lines()
+        .position(|line| line.contains(needle))
+        .map_or_else(|| panic!("`{needle}` is a line of:\n{text}"), |index| index + 1)
 }
 
 // A `write_files` entry naming a file the adapter scaffolded is refused by
@@ -1183,9 +1238,9 @@ async fn omnia_guarded_drop() {
         writes[1].starts_with(
             "write_files: nothing written: `crates/orders/src/lib.rs` was scaffolded before this \
              turn and this content drops what the skeleton holds: `//! The `orders` stem.`, \
-             `use omnia_sdk::Capabilities;`, `use omnia_sdk::api::Handlers;`, `/// The stem's \
-             handlers, merged onto the root routers.`, `pub fn handlers<P: Capabilities>() -> \
-             Handlers<P> {`, `Handlers::from([])`, `}`; change the file through `edit_files`"
+             `use omnia_sdk::Handlers;`, `/// The stem's handlers, merged onto the root \
+             router.`, `pub fn handlers() -> Handlers {`, `Handlers::from([])`, `}`; change the \
+             file through `edit_files`"
         ),
         "a list keeps every line it holds: {}",
         writes[1]
@@ -1239,8 +1294,6 @@ async fn omnia_scaffold_keyed() {
                     "REQ-001 orders.read: the handler",
                     OMNIA_HANDLER_FILLED.trim_end(),
                 ),
-                ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-                ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
                 (
                     "crates/orders/tests/reading.rs",
                     "REQ-001 An order is returned by its id: arrange, act, assert",
@@ -1343,8 +1396,8 @@ async fn omnia_held_stem() {
     let manifest_edited = format!("{OMNIA_MANIFEST}tracing.workspace = true\n");
     project.write("crates/orders/Cargo.toml", manifest_edited.as_bytes());
     let module_edited = OMNIA_MODULE.replace(
-        "    let _ = (&context, &id);\n",
-        "    tracing::debug!(%id, \"reading\");\n    let _ = (&context, &id);\n",
+        "    let _ = &id;\n",
+        "    tracing::debug!(%id, \"reading\");\n    let _ = &id;\n",
     );
     project.write("crates/orders/src/reading.rs", module_edited.as_bytes());
     let before = files_under(project.path());
@@ -1392,16 +1445,14 @@ async fn omnia_held_stem() {
     for carried in [
         "//! Pays an order.\n",
         "use axum::Json;\nuse axum::extract::Path;\nuse axum::routing::post;\nuse \
-         omnia_sdk::api::{Context, Handlers};\nuse omnia_sdk::{Capabilities, Result};\nuse \
-         serde::{Deserialize, Serialize};\n",
+         omnia_sdk::{Handlers, Result};\nuse serde::{Deserialize, Serialize};\n",
         "pub(crate) const ORDERS_ID_PAY: &str = \"/orders/{id}/pay\";\n",
         "    Handlers::new().route(ORDERS_ID_PAY, post(pay))\n",
         "/// The input of `POST /orders/{id}/pay`.\n#[derive(Debug, Deserialize)]\npub struct \
          PayInput {}\n",
-        "pub(crate) async fn pay<P>(\n    context: Context<P>, Path(id): Path<String>, \
-         Json(input): Json<PayInput>,\n) -> Result<Json<PayOutput>>\nwhere\n    P: \
-         Capabilities,\n{\n    let _ = (&context, &id, &input);\n    todo!(\"REQ-001 orders.pay: \
-         the handler\")\n}\n",
+        "pub(crate) async fn pay(\n    Path(id): Path<String>, Json(input): Json<PayInput>,\n) \
+         -> Result<Json<PayOutput>> {\n    let _ = (&id, &input);\n    todo!(\"REQ-001 \
+         orders.pay: the handler\")\n}\n",
     ] {
         assert!(paying.contains(carried), "the part carries `{carried}`: {paying}");
     }
@@ -1412,9 +1463,10 @@ async fn omnia_held_stem() {
     let tests = text(&project, "crates/orders/tests/paying.rs");
     for carried in [
         "use axum::http::header::CONTENT_TYPE;\n",
-        "    let id = \"<id>\";\n    let request = Request::post(format!(\"/orders/{id}/pay\"))\n        \
-         .header(CONTENT_TYPE, \"application/json\")\n        .body(Body::from(\"{}\"))\n        \
-         .expect(\"request\");\n    let (status, body) = call(&provider(), request).await;\n",
+        "    let id = \"<id>\";\n    let runtime = boot(backends().await).await;\n    let \
+         request = Request::post(format!(\"/orders/{id}/pay\"))\n        .header(CONTENT_TYPE, \
+         \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
+         .expect(\"request\");\n    let (status, body) = call(&runtime, request).await;\n",
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
@@ -1422,6 +1474,9 @@ async fn omnia_held_stem() {
     let brief = &model.seen()[0].messages[0];
     for carried in [
         "- `crates/orders/Cargo.toml`: held.",
+        "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
+         `crates/orders/tests/support/mod.rs`: held, the stem's component harness \
+         (`boot(backends)`); leave them as they stand.",
         "- `crates/orders/src/lib.rs`: held, `pub mod paying;` and `paying::handlers()` added \
          to its lists.",
         "- `crates/orders/src/paying.rs`: scaffolded. Fill its markers, listed below, through \
@@ -1514,9 +1569,8 @@ async fn omnia_start_rules() {
     let module_edited = format!(
         "{OMNIA_MODULE}\n/// Checks the bearer against the deployment's token.\n///\n/// # \
          Errors\n///\n/// `unauthorized` for a bearer the deployment does not hold.\npub fn \
-         authenticate<P: Config>(\n    context: &Context<P>, bearer: Option<&str>,\n) -> \
-         Result<()> {{\n    let _ = (context, bearer);\n    Ok(())\n}}\n\nfn \
-         private_helper() {{}}\n"
+         authenticate(bearer: Option<&str>) -> Result<()> {{\n    let _ = bearer;\n    Ok(())\n}}\
+         \n\nfn private_helper() {{}}\n"
     );
     project.write("crates/orders/src/reading.rs", module_edited.as_bytes());
 
@@ -1553,8 +1607,8 @@ async fn omnia_start_rules() {
          `not-found` as 404, and `conflict` as 409.\n\nExported by the stems already in the \
          tree, to call rather than write again:\n\n- `orders::reading::authenticate` \
          (`crates/orders/src/reading.rs:",
-        "): `pub fn authenticate<P: Config>( context: &Context<P>, bearer: Option<&str>, ) -> \
-         Result<()>` — Checks the bearer against the deployment's token.\n\nThe check:",
+        "): `pub fn authenticate(bearer: Option<&str>) -> Result<()>` — Checks the bearer against \
+         the deployment's token.\n\nThe check:",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
@@ -1626,30 +1680,27 @@ async fn omnia_gate() {
     let reading = text(&project, "crates/orders/src/reading.rs");
     for carried in [
         "use axum::http::{HeaderMap, StatusCode};\nuse axum::response::{IntoResponse, \
-         Response};\nuse axum::routing::{get, post};\nuse omnia_sdk::api::{Context, \
-         Handlers};\nuse omnia_sdk::{Capabilities, Config, Result, Settings};\n",
+         Response};\nuse axum::routing::{get, post};\nuse omnia_sdk::{Handlers, Settings};\n",
         "// The settings the gate reads: `API_TOKENS`, `BEARER_PREFIX`.\n#[derive(Debug, \
          Settings)]\npub(crate) struct GateSettings {\n    api_tokens: String,\n    \
          bearer_prefix: String,\n}\n",
         OMNIA_GATE_ERROR,
         OMNIA_GATE,
-        "// REQ-001 orders.read: Answers the order by its id.\npub(crate) async fn read<P>(\n    \
-         context: Context<P>, headers: HeaderMap, Path(id): Path<String>,\n) -> \
-         std::result::Result<Json<ReadOutput>, GateError>\nwhere\n    P: Capabilities,\n{\n    \
-         authenticate(&context, &headers).await?;\n    let _ = (&context, &id);\n    \
-         todo!(\"REQ-001 orders.read: the handler\")\n}\n",
-        "pub(crate) async fn create<P>(\n    context: Context<P>, headers: HeaderMap, \
-         Json(input): Json<CreateInput>,\n) -> std::result::Result<(StatusCode, \
-         Json<CreateOutput>), GateError>\nwhere\n    P: Capabilities,\n{\n    \
-         authenticate(&context, &headers).await?;\n    let _ = (&context, &input);\n",
+        "// REQ-001 orders.read: Answers the order by its id.\npub(crate) async fn read(\n    \
+         headers: HeaderMap, Path(id): Path<String>,\n) -> std::result::Result<Json<ReadOutput>, \
+         GateError> {\n    authenticate(&headers).await?;\n    let _ = &id;\n    todo!(\"REQ-001 \
+         orders.read: the handler\")\n}\n",
+        "pub(crate) async fn create(\n    headers: HeaderMap, Json(input): Json<CreateInput>,\n) \
+         -> std::result::Result<(StatusCode, Json<CreateOutput>), GateError> {\n    \
+         authenticate(&headers).await?;\n    let _ = &input;\n",
     ] {
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
     let health = text(&project, "crates/health/src/orders_reading.rs");
     assert!(
         health.contains(
-            "pub(crate) async fn live<P>(context: Context<P>) -> \
-             Result<Json<LiveOutput>>\nwhere\n    P: Capabilities,\n{\n    let _ = &context;\n"
+            "pub(crate) async fn live() -> Result<Json<LiveOutput>> {\n    todo!(\"REQ-003 \
+             health.live: the handler\")\n}\n"
         ),
         "a route outside the prefix is laid as any handler: {health}"
     );
@@ -1673,21 +1724,23 @@ async fn omnia_gate() {
     let tests = text(&project, "crates/orders/tests/reading.rs");
     for carried in [
         "use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};\n",
-        "use omnia_test::guest::{MapConfig, Provider, send};\n",
-        "    let settings = [(\"API_TOKENS\", \"<value>\"), (\"BEARER_PREFIX\", \"<value>\")];\n    \
-         Provider::default().config(MapConfig::default().with(settings))\n",
-        "    let id = \"<id>\";\n    let authorization = \"<authorization>\";\n    let request = \
+        "use omnia_test::host::{Backends, send};\n",
+        "    Backends::defaults().await.config([(\"API_TOKENS\", \"<value>\"), (\"BEARER_PREFIX\", \
+         \"<value>\")])\n",
+        "    let id = \"<id>\";\n    let authorization = \"<authorization>\";\n    let runtime = \
+         boot(backends().await).await;\n    let request = \
          Request::get(format!(\"/api/orders/{id}\"))\n        .header(AUTHORIZATION, \
-         authorization)\n        .body(Body::empty())\n        .expect(\"request\");\n",
-        "    let authorization = \"<authorization>\";\n    let request = \
-         Request::post(\"/api/orders\")\n        .header(AUTHORIZATION, authorization)\n        \
-         .header(CONTENT_TYPE, \"application/json\")\n        .body(Body::from(\"{}\"))\n        \
+         authorization)\n        .body(Bytes::new())\n        .expect(\"request\");\n",
+        "    let authorization = \"<authorization>\";\n    let runtime = \
+         boot(backends().await).await;\n    let request = Request::post(\"/api/orders\")\n        \
+         .header(AUTHORIZATION, authorization)\n        .header(CONTENT_TYPE, \
+         \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
          .expect(\"request\");\n",
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
     let health_tests = text(&project, "crates/health/tests/orders_reading.rs");
-    for absent in ["AUTHORIZATION", "authorization", "MapConfig", "<value>"] {
+    for absent in ["AUTHORIZATION", "authorization", ".config(", "<value>"] {
         assert!(!health_tests.contains(absent), "no `{absent}` outside the prefix: {health_tests}");
     }
     assert_parses(
@@ -1708,24 +1761,23 @@ async fn omnia_gate() {
          end of `[dependencies]` for each crate your code uses beyond the six it holds;",
         "1. The gate `authenticate` in `crates/orders/src/reading.rs`, key `authenticate: the \
          gate under /api`: replace this block with the body, the rule as the design states it \
-         over `GateSettings::load(context.config()).await?` and the request's headers, `Ok(())` \
-         for an accepted credential and `Err(GateError::Unauthorized)` for a missing or unknown \
-         one; keep the signature, which every handler under `/api` calls.\n\n```rust\n    let _ \
-         = (context, headers);\n    todo!(\"authenticate: the gate under /api\")\n```\n",
+         over `GateSettings::load().await?` and the request's headers, `Ok(())` for an accepted \
+         credential and `Err(GateError::Unauthorized)` for a missing or unknown one; keep the \
+         signature, which every handler under `/api` calls.\n\n```rust\n    let _ = headers;\n    \
+         todo!(\"authenticate: the gate under /api\")\n```\n",
         "2. The handler `read` of `GET /api/orders/{id}` in `crates/orders/src/reading.rs`",
         "The gate under `/api` the design's rules spell is laid in `crates/orders/src/reading.rs`: \
-         `pub async fn authenticate<P: Config>(context: &Context<P>, headers: &HeaderMap) -> \
-         std::result::Result<(), GateError>` beside `GateError` (its `Unauthorized` answering \
-         `401 {\"error\": \"unauthorized\"}`, its `Host` passing the host's error through) and \
-         `GateSettings` over `API_TOKENS` and `BEARER_PREFIX`, which `provider()` seeds in every \
-         test file under `/api`. Fill the gate's marker, listed under the stem, with the rule \
-         as the design states it, `Err(GateError::Unauthorized)` where the credential is \
-         missing or unknown, and every handler of this slice under `/api` takes `headers: \
-         HeaderMap` after the context, calls `authenticate(&context, &headers).await?` before \
-         anything else, and answers `std::result::Result<_, GateError>`, as laid; its tests \
-         send `AUTHORIZATION` from `let authorization = \"<authorization>\";`, which you fill \
-         with a credential the seeded settings accept. Write no second gate: a later stem \
-         imports this one.\n",
+         `pub async fn authenticate(headers: &HeaderMap) -> std::result::Result<(), GateError>` \
+         beside `GateError` (its `Unauthorized` answering `401 {\"error\": \"unauthorized\"}`, \
+         its `Host` passing the host's error through) and `GateSettings` over `API_TOKENS` and \
+         `BEARER_PREFIX`, which `backends()` seeds in every test file under `/api`. Fill the \
+         gate's marker, listed under the stem, with the rule as the design states it, \
+         `Err(GateError::Unauthorized)` where the credential is missing or unknown, and every \
+         handler of this slice under `/api` takes `headers: HeaderMap`, calls \
+         `authenticate(&headers).await?` before anything else, and answers \
+         `std::result::Result<_, GateError>`, as laid; its tests send `AUTHORIZATION` from `let \
+         authorization = \"<authorization>\";`, which you fill with a credential the seeded \
+         settings accept. Write no second gate: a later stem imports this one.\n",
         "From `references/handlers.md`, under \"A gate\":\n\n",
         "From `references/handlers.md`, under \"A status of its own\":\n\n",
     ] {
@@ -1758,9 +1810,8 @@ async fn omnia_gate_bearer() {
     let reading = text(&project, "crates/orders/src/reading.rs");
     for carried in [
         OMNIA_GATE_ERROR,
-        "pub(crate) async fn read<P>(\n    context: Context<P>, headers: HeaderMap, Path(id): \
-         Path<String>,\n) -> std::result::Result<Json<ReadOutput>, GateError>\nwhere\n    P: \
-         Capabilities,\n{\n    authenticate(&context, &headers).await?;\n",
+        "pub(crate) async fn read(\n    headers: HeaderMap, Path(id): Path<String>,\n) -> \
+         std::result::Result<Json<ReadOutput>, GateError> {\n    authenticate(&headers).await?;\n",
     ] {
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
@@ -1808,12 +1859,10 @@ async fn omnia_gate_existing() {
 
     let module = text(&project, "crates/customers/src/reading.rs");
     for carried in [
-        "use axum::http::HeaderMap;\nuse axum::routing::get;\nuse omnia_sdk::api::{Context, \
-         Handlers};\nuse omnia_sdk::{Capabilities, Result};\nuse orders::reading::{GateError, \
-         authenticate};\nuse serde::Serialize;\n",
-        "pub(crate) async fn read<P>(\n    context: Context<P>, headers: HeaderMap, Path(id): \
-         Path<String>,\n) -> std::result::Result<Json<ReadOutput>, GateError>\nwhere\n    P: \
-         Capabilities,\n{\n    authenticate(&context, &headers).await?;\n",
+        "use axum::http::HeaderMap;\nuse axum::routing::get;\nuse omnia_sdk::Handlers;\nuse \
+         orders::reading::{GateError, authenticate};\nuse serde::Serialize;\n",
+        "pub(crate) async fn read(\n    headers: HeaderMap, Path(id): Path<String>,\n) -> \
+         std::result::Result<Json<ReadOutput>, GateError> {\n    authenticate(&headers).await?;\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
@@ -1832,8 +1881,10 @@ async fn omnia_gate_existing() {
     let tests = text(&project, "crates/customers/tests/reading.rs");
     for carried in [
         "use axum::http::header::AUTHORIZATION;\n",
-        "    let settings = [(\"API_TOKENS\", \"<value>\"), (\"BEARER_PREFIX\", \"<value>\")];\n",
-        "    let authorization = \"<authorization>\";\n    let request = \
+        "    Backends::defaults().await.config([(\"API_TOKENS\", \"<value>\"), (\"BEARER_PREFIX\", \
+         \"<value>\")])\n",
+        "    let authorization = \"<authorization>\";\n    let runtime = \
+         boot(backends().await).await;\n    let request = \
          Request::get(format!(\"/api/customers/{id}\"))\n        .header(AUTHORIZATION, \
          authorization)\n",
     ] {
@@ -1850,8 +1901,8 @@ async fn omnia_gate_existing() {
         "The gate under `/api` is `orders::reading::authenticate` in \
          `crates/orders/src/reading.rs`, imported into `crates/customers/src/reading.rs`, \
          `orders = { path = \"../orders\" }` under its `[dependencies]`, and every handler of \
-         this slice under `/api` takes `headers: HeaderMap` after the context, calls \
-         `authenticate(&context, &headers).await?` before anything else,",
+         this slice under `/api` takes `headers: HeaderMap`, calls `authenticate(&headers).await?` \
+         before anything else,",
         "Write no second gate.\n",
         "From `references/handlers.md`, under \"A gate\":\n\n",
     ] {
@@ -1898,9 +1949,8 @@ async fn omnia_gate_named() {
             "The tree already holds a function taking the request's headers, \
              `orders::reading::check_bearer` in `crates/orders/src/reading.rs`, outside the laid \
              shape, so no gate was laid and the handlers of this slice under `/api` take no \
-             `HeaderMap` yet: give each `headers: HeaderMap` after the context and call it \
-             before anything else, send `AUTHORIZATION` from each test under `/api`, and write \
-             no second gate.\n"
+             `HeaderMap` yet: give each `headers: HeaderMap` and call it before anything else, \
+             send `AUTHORIZATION` from each test under `/api`, and write no second gate.\n"
         ),
         "the brief names the function: {brief}"
     );
@@ -1943,10 +1993,9 @@ async fn omnia_gate_held() {
     for carried in [
         "use axum::routing::post;\n",
         "Handlers::new().route(API_ORDERS_ID, get(read)).route(API_ORDERS, post(create))\n",
-        "pub(crate) async fn create<P>(\n    context: Context<P>, headers: HeaderMap, \
-         Json(input): Json<CreateInput>,\n) -> std::result::Result<Json<CreateOutput>, \
-         GateError>\nwhere\n    P: Capabilities,\n{\n    authenticate(&context, \
-         &headers).await?;\n",
+        "pub(crate) async fn create(\n    headers: HeaderMap, Json(input): Json<CreateInput>,\n) \
+         -> std::result::Result<Json<CreateOutput>, GateError> {\n    \
+         authenticate(&headers).await?;\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
@@ -1966,8 +2015,7 @@ async fn omnia_gate_held() {
     assert!(
         brief.contains(
             "The gate under `/api` stands in `crates/orders/src/reading.rs` from an earlier \
-             slice, and every handler of this slice under `/api` takes `headers: HeaderMap` \
-             after the context,"
+             slice, and every handler of this slice under `/api` takes `headers: HeaderMap`,"
         ),
         "the brief says the gate stands: {brief}"
     );
@@ -1986,26 +2034,21 @@ async fn omnia_gate_unfilled() {
     slice.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
     slice.design = OMNIA_GATED_DESIGN.to_owned();
     slice.brief = vec!["Reads orders.".to_owned()];
-    let handler_marker =
-        "    let _ = (&context, &id);\n    todo!(\"REQ-001 orders.read: the handler\")\n";
+    let handler_marker = "    let _ = &id;\n    todo!(\"REQ-001 orders.read: the handler\")\n";
     let handler_filled = "    let _ = &id;\n    Ok(Json(ReadOutput {}))\n";
-    let gate_marker = "    let _ = (context, headers);\n    todo!(\"authenticate: the gate under \
-                       /api\")\n";
-    let gate_filled = "    let settings = GateSettings::load(context.config()).await?;\n    let \
-                       bearer = headers\n        .get(axum::http::header::AUTHORIZATION)\n        \
-                       .and_then(|value| value.to_str().ok())\n        .and_then(|value| \
+    let gate_marker = "    let _ = headers;\n    todo!(\"authenticate: the gate under /api\")\n";
+    let gate_filled = "    let settings = GateSettings::load().await?;\n    let bearer = headers\n        \
+                       .get(axum::http::header::AUTHORIZATION)\n        .and_then(|value| \
+                       value.to_str().ok())\n        .and_then(|value| \
                        value.strip_prefix(settings.bearer_prefix.as_str()))\n        \
-                       .ok_or(GateError::Unauthorized)?;\n    if settings.api_tokens.split(',').\
-                       any(|token| token == bearer) {\n        Ok(())\n    } else {\n        \
-                       Err(GateError::Unauthorized)\n    }\n";
+                       .ok_or(GateError::Unauthorized)?;\n    if \
+                       settings.api_tokens.split(',').any(|token| token == bearer) {\n        \
+                       Ok(())\n    } else {\n        Err(GateError::Unauthorized)\n    }\n";
     let report = r#"{"covered": [], "written": ["crates/orders/src/reading.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[
-                ("crates/orders/src/reading.rs", handler_marker, handler_filled),
-                ("crates/orders/src/reading.rs", OMNIA_BOUND, "where\n    P: Config,\n"),
-            ])],
+            [edit_files(&[("crates/orders/src/reading.rs", handler_marker, handler_filled)])],
         )
         .calling(1, [edit_files(&[("crates/orders/src/reading.rs", gate_marker, gate_filled)])]);
 
@@ -2016,7 +2059,7 @@ async fn omnia_gate_unfilled() {
     assert!(module.contains(gate_filled), "the gate is filled: {module}");
     assert!(!module.contains("todo!"), "no stub stands: {module}");
     let correction = correction(&model);
-    let gate_at = line_of(&module, "pub async fn authenticate<P>(");
+    let gate_at = line_of(&module, "pub async fn authenticate(");
     for carried in [
         "a handler under the gate's prefix is filled while the gate it calls first is still \
          the scaffold's stub, so every request to it would panic at the gate: fill \
@@ -2030,19 +2073,14 @@ async fn omnia_gate_unfilled() {
     ] {
         assert!(correction.contains(&carried), "the correction carries `{carried}`: {correction}");
     }
-    assert!(!correction.contains("Capabilities"), "the narrowed bound is no finding: {correction}");
 }
 
 // A handler whose scenarios state a status other than `200` answers the
 // `(StatusCode, Json<Output>)` pair, so the status is the handler's own
 // expression, and the brief's hint says which to answer; a design naming a
-// database and a cache selects the store capabilities, their doubles
+// database and a cache selects the store host interfaces, their doubles
 // whole, and the testing table's rows for them.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "stated status scaffolding and brief hints share one build turn"
-)]
 async fn omnia_status() {
     let project = omnia_tree().await;
     let mut slice = omnia_slice();
@@ -2066,8 +2104,7 @@ async fn omnia_status() {
     for carried in [
         "use axum::http::StatusCode;\n",
         "Handlers::new().route(ORDERS_ID, get(read))\n",
-        "pub(crate) async fn read<P>(\n    context: Context<P>, Path(id): Path<String>,\n) -> \
-         Result<(StatusCode, Json<ReadOutput>)>\nwhere\n    P: Capabilities,\n{\n",
+        "pub(crate) async fn read(Path(id): Path<String>) -> Result<(StatusCode, Json<ReadOutput>)> {\n",
     ] {
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
@@ -2081,21 +2118,17 @@ async fn omnia_status() {
          `StatusCode::SERVICE_UNAVAILABLE` where a probe found its store down; an error status, \
          a `404`, is the error the errors passage maps to it.",
         "From `references/handlers.md`, under \"A status of its own\":\n\n",
-        "pub trait StateStore: Send + Sync {",
-        "pub trait TableStore: Send + Sync {",
-        "// omnia_sdk::sql\npub struct Row { pub index: String, pub fields: Vec<Field> }\nimpl \
-         Row {\n",
-        "pub struct Field { pub name: String, pub value: DataType }\npub enum DataType {",
-        "impl Memory {   // Default: empty; an entry set with `ttl_secs` expires after it\n    \
-         pub fn state(&self, key: &str) -> Option<Vec<u8>>\n",
-        "    pub fn is_empty(&self) -> bool\n}\n",
-        "impl ScriptedTables {   // Default: no rule, so a statement panics naming its SQL and \
-         parameters\n    pub fn on_query(self, matches: impl Fn(&str, &[DataType]) -> bool + Send \
-         + Sync + 'static, rows: Vec<Row>) -> Self\n",
-        "pub struct Statement { pub connection: String, pub sql: String, pub params: \
-         Vec<DataType> }\n",
-        "| `StateStore`, `BlobStore` |",
-        "| `TableStore` |",
+        "pub mod keyvalue {\n",
+        "pub mod sql {\n",
+        "    pub struct Row { pub fields: Vec<Field> }\n    impl Row {\n",
+        "    pub struct Field { pub name: String, pub value: Value }\n    pub enum Value {",
+        "// omnia_wasi_keyvalue: seeding `STATE_BUCKET` before a call\n",
+        "impl ScriptedTables {   // Default: unmatched statements fail with `sql::Error::Invalid`;",
+        "    pub fn on_query(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + \
+         'static, rows: Vec<sql::Row>) -> Self\n",
+        "pub struct Executed { pub binding: String, pub sql: String, pub params: Vec<sql::Value> }\n",
+        "| `keyvalue` |",
+        "| `sql` |",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
@@ -2128,11 +2161,9 @@ async fn omnia_status() {
         for carried in [
             "use axum::http::StatusCode;\n",
             "    Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))\n",
-            "pub(crate) async fn create<P>(\n    context: Context<P>, Json(input): \
-             Json<CreateInput>,\n) -> Result<(StatusCode, Json<CreateOutput>)>\nwhere\n    P: \
-             Capabilities,\n{\n",
-            "pub(crate) async fn read<P>(context: Context<P>, Path(id): Path<String>) -> \
-             Result<Json<ReadOutput>>\nwhere\n    P: Capabilities,\n{\n",
+            "pub(crate) async fn create(\n    Json(input): Json<CreateInput>,\n) -> \
+             Result<(StatusCode, Json<CreateOutput>)> {\n",
+            "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>> {\n",
         ] {
             assert!(module.contains(carried), "the part carries `{carried}`: {module}");
         }
@@ -2159,7 +2190,7 @@ async fn omnia_status() {
 // A slice whose text spells `SCREAMING_SNAKE` keys lays the part's settings
 // struct: one private `String` field per key under the prefix every key
 // shares, the key spelled on a field the derive would not read it off, the
-// derive imported, the tests' `provider()` seeding each key with a
+// derive imported, the tests' `backends()` seeding each key with a
 // placeholder, the brief saying how to load and narrow them, and the
 // settings passage quoted; a status name and the part's path constant are
 // no key. A turn covering the requirement with the seeds unfilled is
@@ -2175,22 +2206,19 @@ async fn omnia_settings_laid() {
     ];
     slice.requirements[0].scenarios[0].and =
         vec!["the status is `OK` and the rate came from `ORDERS_RATE_URL`".to_owned()];
-    let seeds = "    let settings = [(\"ORDERS_RATE_URL\", \"<value>\"), (\"ORDERS_TYPE\", \
-                 \"<value>\")];\n";
-    let seeded = "    let settings = [(\"ORDERS_RATE_URL\", \"http://rates\"), (\"ORDERS_TYPE\", \
-                  \"retail\")];\n";
-    let loaded = "    let settings = ReadingSettings::load(context.config()).await?;\n    let _ \
-                  = (&id, &settings);\n    Ok(Json(ReadOutput {}))\n";
-    let scaffolded_use = "use omnia_sdk::{Capabilities, Result, Settings};\n";
-    let narrowed_use = "use omnia_sdk::{Capabilities, Config, Result, Settings};\n";
+    let seeds = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"<value>\"), \
+                 (\"ORDERS_TYPE\", \"<value>\")])\n";
+    let seeded = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"http://rates\"), \
+                  (\"ORDERS_TYPE\", \"retail\")])\n";
+    let loaded = "    let settings = ReadingSettings::load().await?;\n    let _ = (&id, \
+                  &settings);\n    Ok(Json(ReadOutput {}))\n";
+    let scaffolded_use = "use omnia_sdk::{Handlers, Result, Settings};\n";
     let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
             [edit_files(&[
                 ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, loaded),
-                ("crates/orders/src/reading.rs", OMNIA_BOUND, "where\n    P: Config,\n"),
-                ("crates/orders/src/reading.rs", scaffolded_use, narrowed_use),
                 ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],
         )
@@ -2201,7 +2229,7 @@ async fn omnia_settings_laid() {
 
     let module = text(&project, "crates/orders/src/reading.rs");
     for carried in [
-        narrowed_use,
+        scaffolded_use,
         "// The settings the part reads: `ORDERS_RATE_URL`, `ORDERS_TYPE`.\n#[derive(Debug, \
          Settings)]\n#[setting(prefix = \"ORDERS_\")]\npub(crate) struct ReadingSettings {\n    \
          rate_url: String,\n    #[setting(key = \"ORDERS_TYPE\")]\n    type_: String,\n}\n",
@@ -2214,11 +2242,10 @@ async fn omnia_settings_laid() {
     }
     let tests = text(&project, "crates/orders/tests/reading.rs");
     for carried in [
-        "use omnia_test::guest::{MapConfig, Provider, send};\n",
-        "// The doubles every scenario starts from, the part's settings seeded: give each \
-         its\n// value for the scenarios, and set a response on the doubles in the \
-         arrangement.\nfn provider() -> Provider {\n",
-        "    Provider::default().config(MapConfig::default().with(settings))\n}\n",
+        "use omnia_test::host::{Backends, send};\n",
+        "// The backends every scenario starts from, the part's settings seeded: give each its\n\
+         // value for the scenarios, and set a double on the backends in the arrangement.\nasync \
+         fn backends() -> Backends {\n",
         seeded,
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
@@ -2227,13 +2254,13 @@ async fn omnia_settings_laid() {
     assert_parses(&project, &["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]);
 
     let correction = correction(&model);
-    let seeds_at = line_of(&tests, "let settings = [");
+    let seeds_at = line_of(&tests, "Backends::defaults().await.config(");
     for line in [
-        "each `\"<value>\"` the file's `provider()` seeds a setting with replaced with the \
+        "each `\"<value>\"` the file's `backends()` seeds a setting with replaced with the \
          value the scenarios run under"
             .to_owned(),
         format!(
-            "crates/orders/tests/reading.rs:{seeds_at}: REQ-001 is covered and `provider()` \
+            "crates/orders/tests/reading.rs:{seeds_at}: REQ-001 is covered and `backends()` \
              seeds the placeholder `\"<value>\"`"
         ),
     ] {
@@ -2245,12 +2272,12 @@ async fn omnia_settings_laid() {
     for carried in [
         "The settings `ReadingSettings` in `crates/orders/src/reading.rs` read `ORDERS_RATE_URL` \
          and `ORDERS_TYPE`, as the slice spells them: load them with \
-         `ReadingSettings::load(context.config()).await?` where a body needs one, narrow each \
-         field from `String` to the type its value parses as, drop a field the slice spells for \
-         something other than a setting, and give each key its value in place of `\"<value>\"` \
-         in the tests' `provider()`.\n",
+         `ReadingSettings::load().await?` where a body needs one, narrow each field from \
+         `String` to the type its value parses as, drop a field the slice spells for something \
+         other than a setting, and give each key its value in place of `\"<value>\"` in the \
+         tests' `backends()`.\n",
         "From `references/omnia-api.md`, under \"Settings — `omnia_sdk::Settings`\":",
-        "impl MapConfig",
+        "| `config` | `.config([(\"RATES_URL\", \"https://rates.example/v1\")])` |",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
@@ -2281,8 +2308,8 @@ async fn omnia_probe() {
     let health = text(&project, "crates/health/src/health.rs");
     for carried in [
         "Handlers::new().route(HEALTH_READY, get(ready))\n",
-        "pub(crate) async fn ready<P>(context: Context<P>) -> Result<Json<ReadyOutput>>\nwhere\n    \
-         P: Capabilities,\n{\n    let _ = &context;\n",
+        "pub(crate) async fn ready() -> Result<Json<ReadyOutput>> {\n    todo!(\"REQ-001 \
+         health.ready: the handler\")\n}\n",
     ] {
         assert!(health.contains(carried), "the part carries `{carried}`: {health}");
     }
@@ -2394,11 +2421,11 @@ async fn omnia_scoped_roles() {
     for carried in [
         "- `crates/orders/Cargo.toml`: scaffolded. One `<crate>.workspace = true` line at the \
          end of `[dependencies]` for each crate your code uses beyond the four it holds;",
-        "pub trait Identity: Send + Sync {",
-        "pub trait StateStore: Send + Sync {",
-        "pub trait TableStore: Send + Sync {",
+        "pub mod identity {",
+        "pub mod keyvalue {",
+        "pub mod sql {",
         "impl FixedIdentity {",
-        "impl Memory {",
+        "// omnia_wasi_keyvalue",
         "impl ScriptedTables {",
         "From `references/handlers.md`, under \"A SQL query\":\n\n",
         "| a secret read from a vault",
@@ -2421,8 +2448,8 @@ async fn omnia_scoped_roles() {
         "the SQL query passage follows `The doubles` so tests keep their doubles under the budget"
     );
     for absent in [
-        "pub trait Publish",
-        "pub trait HttpRequest",
+        "pub mod messaging",
+        "pub mod http",
         "impl Sink",
         "impl MatchedHttp",
         "| a message is consumed",
@@ -2460,7 +2487,7 @@ async fn omnia_idioms() {
             "Answers the order from the cache, else from the store, caching it under a TTL.",
             "A cache-aside read",
             "A probe",
-            "use axum::Json;",
+            "use std::time::Duration;",
         ),
         (
             "orders.amend",
@@ -2474,7 +2501,7 @@ async fn omnia_idioms() {
             "A position for a station the service does not track is skipped.",
             "A skipped message",
             "A probe",
-            "use omnia_sdk::api::Context;",
+            "use common::topic;",
         ),
     ] {
         let project = omnia_tree().await;
@@ -2567,12 +2594,12 @@ async fn omnia_shared_route() {
         "    Handlers::new().route(ORDERS_ID, get(get_id)).route(ORDERS_ID, delete(delete_id))\n",
         "// REQ-001 orders.get-id.return-order: GET /orders/{id} answers the order by its id.\n\
          // REQ-002 orders.get-id.refuse-unknown: GET /orders/{id} answers `not_found` for an id \
-         no order holds.\npub(crate) async fn get_id<P>(\n    context: Context<P>, Path(id): \
-         Path<String>,\n) -> Result<Json<GetIdOutput>>\nwhere\n    P: Capabilities,\n{\n",
+         no order holds.\npub(crate) async fn get_id(Path(id): Path<String>) -> \
+         Result<Json<GetIdOutput>> {\n",
         "    todo!(\"REQ-001 orders.get-id.return-order, REQ-002 orders.get-id.refuse-unknown: \
          the handler\")\n",
         "// REQ-003 orders.delete-id: DELETE /orders/{id} removes the order.\npub(crate) async \
-         fn delete_id<P>(\n",
+         fn delete_id(Path(id): Path<String>) -> Result<Json<DeleteIdOutput>> {\n",
         "    todo!(\"REQ-003 orders.delete-id: the handler\")\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
@@ -3430,15 +3457,16 @@ async fn omnia_symlink_path() {
         .expect_err("a link on the way is refused");
     model.assert_exhausted();
 
-    assert!(
-        matches!(refusal, Error::BadRequest { .. }),
+    assert_eq!(
+        refusal.kind(),
+        ErrorKind::BadRequest,
         "refused with the wrong class: {}",
         refusal.description()
     );
     assert_eq!(
         refusal.description(),
-        "`crates/orders/src/lib.rs` leads through the symlink `crates/orders/src`, where the \
-         slice's scaffold writes a file",
+        "adapter `adapter`: `crates/orders/src/lib.rs` leads through the symlink \
+         `crates/orders/src`, where the slice's scaffold writes a file",
         "the refusal names the path and the link"
     );
     assert_eq!(files_under(project.path()), before, "nothing is written before the refusal");
@@ -3479,9 +3507,8 @@ async fn omnia_route_typed() {
         "    Handlers::new().route(ORDERS_ID_ITEMS, post(items))\n",
         "/// The input of `POST /orders/{id}/items`.\n#[derive(Debug, Deserialize)]\npub struct \
          ItemsInput {}\n",
-        "pub(crate) async fn items<P>(\n    context: Context<P>, Path(id): Path<String>, \
-         Json(input): Json<ItemsInput>,\n) -> Result<Json<ItemsOutput>>\nwhere\n    P: \
-         Capabilities,\n{\n    let _ = (&context, &id, &input);\n",
+        "pub(crate) async fn items(\n    Path(id): Path<String>, Json(input): Json<ItemsInput>,\n) \
+         -> Result<Json<ItemsOutput>> {\n    let _ = (&id, &input);\n",
         "pub fn lines() -> Result<()> {\n    todo!(\"REQ-002 orders.lines: the behaviour\")\n}\n",
         "pub fn sum() -> Result<()> {\n    todo!(\"REQ-003 orders.sum: the behaviour\")\n}\n",
     ] {
@@ -3527,13 +3554,12 @@ async fn omnia_bodiless_post() {
     let module = text(&project, "crates/orders/src/settling.rs");
     for carried in [
         "use serde::{Deserialize, Serialize};\n",
-        "pub(crate) async fn pay<P>(context: Context<P>, Path(id): Path<String>) -> \
-         Result<Json<PayOutput>>\nwhere\n    P: Capabilities,\n{\n    let _ = (&context, \
-         &id);\n",
+        "pub(crate) async fn pay(Path(id): Path<String>) -> Result<Json<PayOutput>> {\n    let _ = \
+         &id;\n",
         "/// The input of `POST /orders/{id}/amend`.\n#[derive(Debug, Deserialize)]\npub struct \
          AmendInput {}\n",
-        "pub(crate) async fn amend<P>(\n    context: Context<P>, Path(id): Path<String>, \
-         Json(input): Json<AmendInput>,\n) -> Result<Json<AmendOutput>>\n",
+        "pub(crate) async fn amend(\n    Path(id): Path<String>, Json(input): Json<AmendInput>,\n) \
+         -> Result<Json<AmendOutput>> {\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
@@ -3541,10 +3567,10 @@ async fn omnia_bodiless_post() {
     let tests = text(&project, "crates/orders/tests/settling.rs");
     for carried in [
         "use axum::http::header::CONTENT_TYPE;\n",
-        "    let request = Request::post(format!(\"/orders/{id}/pay\")).body(Body::empty())\
+        "    let request = Request::post(format!(\"/orders/{id}/pay\")).body(Bytes::new())\
          .expect(\"request\");\n",
         "    let request = Request::post(format!(\"/orders/{id}/amend\"))\n        \
-         .header(CONTENT_TYPE, \"application/json\")\n        .body(Body::from(\"{}\"))\n        \
+         .header(CONTENT_TYPE, \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
          .expect(\"request\");\n",
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
@@ -3596,9 +3622,8 @@ async fn omnia_path_params() {
     for carried in [
         "pub(crate) const ORDERS_ID_LINES_LINE_ID: &str = \"/orders/{id}/lines/{line_id}\";\n",
         "    Handlers::new().route(ORDERS_ID_LINES_LINE_ID, get(lines_read))\n",
-        "pub(crate) async fn lines_read<P>(\n    context: Context<P>, Path((id, line_id)): \
-         Path<(String, String)>,\n) -> Result<Json<LinesReadOutput>>\nwhere\n    P: \
-         Capabilities,\n{\n    let _ = (&context, &id, &line_id);\n    todo!(\"REQ-001 \
+        "pub(crate) async fn lines_read(\n    Path((id, line_id)): Path<(String, String)>,\n) -> \
+         Result<Json<LinesReadOutput>> {\n    let _ = (&id, &line_id);\n    todo!(\"REQ-001 \
          orders.lines.read: the handler\")\n}\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
@@ -3607,9 +3632,9 @@ async fn omnia_path_params() {
     assert!(
         tests.contains(
             "async fn a_line_is_read() {\n    let id = \"<id>\";\n    let line_id = \
-             \"<line_id>\";\n    let request =\n        \
-             Request::get(format!(\"/orders/{id}/lines/{line_id}\")).body(Body::empty()).expect(\"request\");\n    \
-             let (status, body) = call(&provider(), request).await;\n"
+             \"<line_id>\";\n    let runtime = boot(backends().await).await;\n    let request =\n        \
+             Request::get(format!(\"/orders/{id}/lines/{line_id}\")).body(Bytes::new()).expect(\"request\");\n    \
+             let (status, body) = call(&runtime, request).await;\n"
         ),
         "the test binds each parameter and formats the path from them: {tests}"
     );
@@ -3659,6 +3684,7 @@ async fn omnia_routed_start() {
         text(&project, "crates/common-stem/Cargo.toml"),
         OMNIA_MANIFEST
             .replace("name = \"orders\"", "name = \"common-stem\"")
+            .replace("orders-guest", "common-stem-guest")
             .replace("The `orders` stem", "The `common` stem"),
         "a `common` resource lands in `crates/common-stem/`"
     );
@@ -3677,9 +3703,8 @@ async fn omnia_routed_start() {
         "pub(crate) const HEALTH_LIVE: &str = \"/health/live\";\n",
         "    Handlers::new().route(HEALTH_LIVE, get(health_live))\n",
         "// REQ-001 start.health-live: Answers that the process is live.\npub(crate) async fn \
-         health_live<P>(context: Context<P>) -> Result<Json<HealthLiveOutput>>\nwhere\n    P: \
-         Capabilities,\n{\n",
-        "    todo!(\"REQ-001 start.health-live: the handler\")\n",
+         health_live() -> Result<Json<HealthLiveOutput>> {\n    todo!(\"REQ-001 \
+         start.health-live: the handler\")\n}\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
@@ -3749,15 +3774,14 @@ async fn omnia_topic() {
     let module = text(&project, "crates/orders/src/cancelling.rs");
     for carried in [
         "//! The `cancelling` part of the `orders` stem.\n\nuse common::topic;\nuse \
-         omnia_sdk::api::{Context, Handlers};\nuse omnia_sdk::{Capabilities, Result};\nuse \
-         serde::Deserialize;\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
-         Handlers::new().topic(topic::ORDERS_CANCEL_REQUESTED, on_cancel)\n}\n",
+         omnia_sdk::{Handlers, Result};\nuse serde::Deserialize;\n\npub(crate) fn handlers() -> \
+         Handlers {\n    Handlers::new().topic(topic::ORDERS_CANCEL_REQUESTED, on_cancel)\n}\n",
         "/// A delivery of `orders.cancel-requested`.\n#[derive(Debug, Deserialize)]\npub struct \
          OnCancelInput {}\n\n// REQ-001 orders.cancel: The behaviour `orders.cancel` states.\n// \
          REQ-002 orders.cancel.refuse-paid: The behaviour `orders.cancel.refuse-paid` \
-         states.\npub(crate) async fn on_cancel<P>(context: Context<P>, input: OnCancelInput) -> \
-         Result<()>\nwhere\n    P: Capabilities,\n{\n    let _ = (&context, &input);\n    \
-         todo!(\"REQ-001 orders.cancel, REQ-002 orders.cancel.refuse-paid: the consumer\")\n}\n",
+         states.\npub(crate) async fn on_cancel(input: OnCancelInput) -> Result<()> {\n    let _ = \
+         &input;\n    todo!(\"REQ-001 orders.cancel, REQ-002 orders.cancel.refuse-paid: the \
+         consumer\")\n}\n",
         "pub fn count() -> Result<()> {\n    todo!(\"REQ-003 orders.count: the behaviour\")\n}\n",
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
@@ -3806,11 +3830,10 @@ async fn omnia_topic() {
          `crates/orders/src/cancelling.rs`, key `REQ-001 orders.cancel, REQ-002 \
          orders.cancel.refuse-paid: the consumer`, registered in the part's `handlers()` under \
          `topic::ORDERS_CANCEL_REQUESTED`: fill `OnCancelInput` with the delivery's fields, then \
-         replace this block with the body, narrowing `P: Capabilities` to the traits the body \
-         reaches. Where the payload is not JSON, register it through \
+         replace this block with the body. Where the payload is not JSON, register it through \
          `.topic_with(topic::ORDERS_CANCEL_REQUESTED, on_cancel, decode)` instead, over a `fn \
-         decode(delivery: &Delivery) -> std::result::Result<OnCancelInput, DecodeError>` of the \
-         part.\n\n```rust\n    let _ = (&context, &input);\n    todo!(\"REQ-001 orders.cancel, \
+         decode(delivery: &Delivery) -> omnia_sdk::Result<OnCancelInput>` of the \
+         part.\n\n```rust\n    let _ = &input;\n    todo!(\"REQ-001 orders.cancel, \
          REQ-002 orders.cancel.refuse-paid: the consumer\")\n```\n",
         "From `references/omnia-api.md`, under \"Messaging — `Handlers::topic`\":",
         "From `references/translation.md`, under \"The table\":\n\n| The specification or design \
@@ -3876,7 +3899,7 @@ async fn omnia_held_topic() {
 // `.topic(..)` with no decoder, and the brief says how a payload that is
 // not JSON is taken instead: the part's own `decode` under `.topic_with(..)`
 // named for the consumer, with the messaging passage carrying the
-// registration's signature and the decoder's error. Where the slice's own
+// registration's signature and the decoder's bound. Where the slice's own
 // scenario says the delivery is XML, the brief says so, with the reader the
 // seed pins, in place of the conditional.
 #[tokio::test]
@@ -3894,21 +3917,20 @@ async fn omnia_xml_consumer() {
         module.contains("    Handlers::new().topic(topic::SHIPMENTS_DISPATCHED, on_dispatch)\n"),
         "the consumer is registered over JSON: {module}"
     );
-    for absent in ["topic_with", "Delivery", "DecodeError", "fn decode"] {
+    for absent in ["topic_with", "Delivery", "fn decode"] {
         assert!(!module.contains(absent), "`{absent}` is the turn's to write: {module}");
     }
     let brief = &model.seen()[0].messages[0];
     for carried in [
         "Where the payload is not JSON, register it through \
          `.topic_with(topic::SHIPMENTS_DISPATCHED, on_dispatch, decode)` instead, over a `fn \
-         decode(delivery: &Delivery) -> std::result::Result<OnDispatchInput, DecodeError>` of \
+         decode(delivery: &Delivery) -> omnia_sdk::Result<OnDispatchInput>` of \
          the part.",
-        "    pub fn topic_with<F, I, D>(self, topic: impl Into<String>, handler: F, decode: D) \
+        "    pub fn topic_with<F, I, M, D>(self, topic: impl Into<String>, handler: F, decode: D) \
          -> Self\n",
-        "pub struct DecodeError { .. }\n",
-        "- A payload that is not JSON is decoded by the part's own `fn decode(delivery: \
-         &Delivery) -> std::result::Result<Input, DecodeError>` under `.topic_with(topic::NAME, \
-         handler, decode)`",
+        "        D: Fn(&Delivery) -> omnia_sdk::Result<I> + Send + Sync + 'static,\n",
+        "- A payload that is not JSON is decoded by `fn decode(delivery: &Delivery) -> \
+         omnia_sdk::Result<Input>` under `.topic_with(topic::NAME, handler, decode)`.",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
@@ -3940,8 +3962,8 @@ async fn omnia_xml_consumer() {
     for carried in [
         "The design says the payload is XML, so register it through \
          `.topic_with(topic::SHIPMENTS_DISPATCHED, on_dispatch, decode)` instead, over a `fn \
-         decode(delivery: &Delivery) -> std::result::Result<OnDispatchInput, DecodeError>` of \
-         the part — `quick_xml::de::from_reader(delivery.payload.as_slice())`, with \
+         decode(delivery: &Delivery) -> omnia_sdk::Result<OnDispatchInput>` of \
+         the part — `quick_xml::de::from_reader(&delivery.payload[..])`, with \
          `quick-xml.workspace = true` in the stem's `[dependencies]`.",
         "The design says the inbound stream's payload is XML: a consumer this slice registers \
          goes through `.topic_with(topic::<NAME>, <handler>, decode)`",
@@ -4065,23 +4087,16 @@ async fn omnia_default_decoder() {
                     Errors\n///\n/// As the requirement states.\npub fn get_id_return_order() -> \
                     Result<()> {\n    todo!(\"REQ-001 orders.get-id.return-order: the \
                     behaviour\")\n}\n";
-    let consumer = "/// A delivery of `order-placed`.\n#[derive(Debug, Deserialize)]\npub struct \
-                    OnPlacedInput {\n    /// The order's id.\n    pub id: \
-                    String,\n}\n\npub(crate) async fn on_placed<P: StateStore>(context: \
-                    Context<P>, input: OnPlacedInput) -> Result<()> {\n    \
-                    context.state().set(&format!(\"orders/{}\", input.id), b\"placed\").await?;\n    \
-                    Ok(())\n}\n";
     let imports = "use omnia_sdk::Result;\n";
-    let json = "use common::topic;\nuse omnia_sdk::api::{Context, Handlers};\nuse \
-                omnia_sdk::{Capabilities, Result, StateStore};\nuse \
-                serde::Deserialize;\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> \
-                {\n    Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n";
+    let json = "use common::topic;\nuse omnia_sdk::{Handlers, Result};\nuse \
+                serde::Deserialize;\n\npub(crate) fn handlers() -> Handlers {\n    \
+                Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n";
     let registration = "    Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n";
     let decoded = "    Handlers::new().topic_with(topic::ORDER_PLACED, on_placed, \
                    decode)\n}\n\nfn decode(delivery: &Delivery) -> \
-                   std::result::Result<OnPlacedInput, DecodeError> {\n    \
-                   quick_xml::de::from_reader(delivery.payload.as_slice())\n        \
-                   .map_err(|error| DecodeError::new(error.to_string()))\n}\n";
+                   omnia_sdk::Result<OnPlacedInput> {\n    \
+                   quick_xml::de::from_reader(&delivery.payload[..])\n        \
+                   .map_err(|error| omnia_sdk::bad_request!(\"malformed XML: {error}\"))\n}\n";
     let edits = |project: &Scratch| {
         project.write(
             "crates/common/src/topic.rs",
@@ -4089,7 +4104,7 @@ async fn omnia_default_decoder() {
         );
         edit_files(&[
             ("crates/orders/src/reading.rs", imports, json),
-            ("crates/orders/src/reading.rs", function, consumer),
+            ("crates/orders/src/reading.rs", function, OMNIA_PLACED_CONSUMER),
             (
                 "crates/orders/src/lib.rs",
                 "Handlers::from([])",
@@ -4114,8 +4129,8 @@ async fn omnia_default_decoder() {
             ("crates/orders/src/reading.rs", registration, decoded),
             (
                 "crates/orders/src/reading.rs",
-                "use omnia_sdk::api::{Context, Handlers};\n",
-                "use omnia_sdk::api::{Context, DecodeError, Delivery, Handlers};\n",
+                "use omnia_sdk::{Handlers, Result};\n",
+                "use omnia_sdk::{Handlers, Result, messaging::Delivery};\n",
             ),
             (
                 "crates/orders/Cargo.toml",
@@ -4141,8 +4156,9 @@ async fn omnia_default_decoder() {
         "`.topic(topic::<NAME>, <handler>)` registers the SDK's decoder, which reads each \
          delivery as JSON and refuses a payload of any other format as malformed; the design \
          says this slice's inbound stream carries XML, so register the consumer through \
-         `.topic_with(topic::<NAME>, <handler>, decode)`",
-        "`quick_xml::de::from_reader(delivery.payload.as_slice())`, with `quick-xml.workspace = \
+         `.topic_with(topic::<NAME>, <handler>, decode)` over a `fn decode(delivery: &Delivery) \
+         -> omnia_sdk::Result<<Input>>` of the part",
+        "`quick_xml::de::from_reader(&delivery.payload[..])`, with `quick-xml.workspace = \
          true` in the stem's `[dependencies]`",
         expected.as_str(),
     ] {
@@ -4174,22 +4190,15 @@ async fn omnia_unconsumed_stream() {
     let filled = "/// The behaviour `orders.get-id.return-order` states.\n///\n/// # \
                   Errors\n///\n/// As the requirement states.\npub fn get_id_return_order() -> \
                   Result<()> {\n    Ok(())\n}\n";
-    let consumer = "/// A delivery of `order-placed`.\n#[derive(Debug, Deserialize)]\npub struct \
-                    OnPlacedInput {\n    /// The order's id.\n    pub id: \
-                    String,\n}\n\npub(crate) async fn on_placed<P: StateStore>(context: \
-                    Context<P>, input: OnPlacedInput) -> Result<()> {\n    \
-                    context.state().set(&format!(\"orders/{}\", input.id), b\"placed\").await?;\n    \
-                    Ok(())\n}\n";
     let imports = "use omnia_sdk::Result;\n";
     let registration = "    Handlers::new().topic_with(topic::ORDER_PLACED, on_placed, decode)\n";
     let decoded = format!(
-        "use common::topic;\nuse omnia_sdk::api::{{Context, DecodeError, Delivery, \
-         Handlers}};\nuse omnia_sdk::{{Capabilities, Result, StateStore}};\nuse \
-         serde::Deserialize;\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> \
+        "use common::topic;\nuse omnia_sdk::messaging::Delivery;\nuse omnia_sdk::{{Handlers, \
+         Result}};\nuse serde::Deserialize;\n\npub(crate) fn handlers() -> Handlers \
          {{\n{registration}}}\n\nfn decode(delivery: &Delivery) -> \
-         std::result::Result<OnPlacedInput, DecodeError> {{\n    \
-         quick_xml::de::from_reader(delivery.payload.as_slice())\n        .map_err(|error| \
-         DecodeError::new(error.to_string()))\n}}\n"
+         omnia_sdk::Result<OnPlacedInput> {{\n    \
+         quick_xml::de::from_reader(&delivery.payload[..])\n        .map_err(|error| \
+         omnia_sdk::bad_request!(\"malformed XML: {{error}}\"))\n}}\n"
     );
     let table_doc = "//! the topic by construction.\n";
     let function_only = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
@@ -4211,7 +4220,7 @@ async fn omnia_unconsumed_stream() {
                     &format!("{table_doc}{OMNIA_TABLE_LINE}"),
                 ),
                 ("crates/orders/src/reading.rs", imports, &decoded),
-                ("crates/orders/src/reading.rs", filled, consumer),
+                ("crates/orders/src/reading.rs", filled, OMNIA_PLACED_CONSUMER),
                 (
                     "crates/orders/src/lib.rs",
                     "Handlers::from([])",
@@ -4247,7 +4256,7 @@ async fn omnia_unconsumed_stream() {
         "the topic's constant at the end of `crates/common/src/topic.rs`, \
          `.topic_with(topic::<NAME>, <handler>, decode)` in the part's `handlers()`",
         "reading the XML payload the design says the stream carries — \
-         `quick_xml::de::from_reader(delivery.payload.as_slice())`, with `quick-xml.workspace = \
+         `quick_xml::de::from_reader(&delivery.payload[..])`, with `quick-xml.workspace = \
          true` in the stem's `[dependencies]` — and `<part>::handlers(),` in the entry's array:",
         expected.as_str(),
     ] {
@@ -4301,14 +4310,13 @@ async fn omnia_inbound_brief() {
     let filled = "/// The behaviour `orders.get-id.return-order` states.\n///\n/// # \
                   Errors\n///\n/// As the requirement states.\npub fn get_id_return_order() -> \
                   Result<()> {\n    Ok(())\n}\n";
-    let decoded = "use common::topic;\nuse omnia_sdk::api::{Context, DecodeError, Delivery, \
-                   Handlers};\nuse omnia_sdk::{Capabilities, Result, StateStore};\nuse \
-                   serde::Deserialize;\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> \
-                   {\n    Handlers::new().topic_with(topic::ORDER_PLACED, on_placed, \
-                   decode)\n}\n\nfn decode(delivery: &Delivery) -> \
-                   std::result::Result<OnPlacedInput, DecodeError> {\n    \
-                   quick_xml::de::from_reader(delivery.payload.as_slice())\n        \
-                   .map_err(|error| DecodeError::new(error.to_string()))\n}\n";
+    let decoded = "use common::topic;\nuse omnia_sdk::messaging::Delivery;\nuse \
+                   omnia_sdk::{Handlers, Result};\nuse serde::Deserialize;\n\npub(crate) fn \
+                   handlers() -> Handlers {\n    Handlers::new().topic_with(topic::ORDER_PLACED, \
+                   on_placed, decode)\n}\n\nfn decode(delivery: &Delivery) -> \
+                   omnia_sdk::Result<OnPlacedInput> {\n    \
+                   quick_xml::de::from_reader(&delivery.payload[..])\n        \
+                   .map_err(|error| omnia_sdk::bad_request!(\"malformed XML: {error}\"))\n}\n";
     let table_doc = "//! the topic by construction.\n";
     let function_only = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let registered = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/src/lib.rs", "crates/orders/Cargo.toml", "crates/common/src/topic.rs"]}"#;
@@ -4352,7 +4360,7 @@ async fn omnia_inbound_brief() {
         "never a route in its place, a `start` crate, or a requirement of the registration's own",
         recipe,
         "reading the XML payload the design says the stream carries — \
-         `quick_xml::de::from_reader(delivery.payload.as_slice())`",
+         `quick_xml::de::from_reader(&delivery.payload[..])`",
         "the constant spelling the topic the bullet names for the stream",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
@@ -4396,16 +4404,14 @@ async fn omnia_inbound_held() {
     project.write(
         "crates/orders/src/lib.rs",
         "//! # orders\n//!\n//! The `orders` stem.\n\npub mod inbound;\npub mod reading;\n\nuse \
-         omnia_sdk::Capabilities;\nuse omnia_sdk::api::Handlers;\n\n/// The stem's handlers, \
-         merged onto the root routers.\npub fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
-         Handlers::from([inbound::handlers()])\n}\n",
+         omnia_sdk::Handlers;\n\n/// The stem's handlers, merged onto the root router.\npub fn \
+         handlers() -> Handlers {\n    Handlers::from([inbound::handlers()])\n}\n",
     );
     project.write(
         "crates/orders/src/inbound.rs",
         format!(
-            "//! Consumes order placements.\n\nuse common::topic;\nuse omnia_sdk::api::{{Context, \
-             Handlers}};\nuse omnia_sdk::{{Capabilities, Result, StateStore}};\nuse \
-             serde::Deserialize;\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {{\n    \
+            "//! Consumes order placements.\n\nuse common::topic;\nuse omnia_sdk::{{Handlers, \
+             Result}};\nuse serde::Deserialize;\n\npub(crate) fn handlers() -> Handlers {{\n    \
              Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}}\n\n{OMNIA_PLACED_CONSUMER}"
         ),
     );
@@ -4446,19 +4452,20 @@ async fn omnia_refused_skip() {
                     input.station));\n";
     let skipping = "        tracing::info!(station = %input.station, \"position skipped: no stop \
                     tracked\");\n        return Ok(());\n";
-    let station_stub = "where\n    P: Capabilities,\n{\n    let _ = (&context, &input);\n    \
-                        todo!(\"REQ-001 orders.skip-station: the consumer\")\n}\n";
+    let station_stub =
+        "    let _ = &input;\n    todo!(\"REQ-001 orders.skip-station: the consumer\")\n";
     let station_filled = format!(
-        "where\n    P: StateStore,\n{{\n    if \
-         context.state().get(&format!(\"stations/{{}}\", input.station)).await?.is_none() \
-         {{\n{refusing}    }}\n    Ok(())\n}}\n"
+        "    if omnia_sdk::keyvalue::default()\n        .await?\n        \
+         .read(&format!(\"stations.{{}}\", input.station))\n        .await?\n        .is_none()\n    \
+         {{\n{refusing}    }}\n    Ok(())\n"
     );
-    let failure_stub = "where\n    P: Capabilities,\n{\n    let _ = (&context, &input);\n    \
-                        todo!(\"REQ-002 orders.skip-after-validation-failure: the consumer\")\n}\n";
-    let failure_filled = "where\n    P: StateStore,\n{\n    if input.reason.is_empty() {\n        \
+    let failure_stub = "    let _ = &input;\n    \
+                        todo!(\"REQ-002 orders.skip-after-validation-failure: the consumer\")\n";
+    let failure_filled = "    if input.reason.is_empty() {\n        \
                           return Err(bad_request!(\"invalid payload\"));\n    }\n    \
-                          context.state().increment(\"orders/validation-failures\", 1).await?;\n    \
-                          Ok(())\n}\n";
+                          omnia_sdk::keyvalue::default()\n        .await?\n        \
+                          .write(\"orders.validation-failures\", b\"1\", None)\n        .await?;\n    \
+                          Ok(())\n";
     let report =
         r#"{"covered": ["REQ-001", "REQ-002"], "written": ["crates/orders/src/positions.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
@@ -4467,8 +4474,8 @@ async fn omnia_refused_skip() {
             [edit_files(&[
                 (
                     "crates/orders/src/positions.rs",
-                    "use omnia_sdk::{Capabilities, Result};\n",
-                    "use omnia_sdk::{Capabilities, Result, StateStore, bad_request};\n",
+                    "use omnia_sdk::{Handlers, Result};\n",
+                    "use omnia_sdk::{Handlers, Result, bad_request};\n",
                 ),
                 ("crates/orders/src/positions.rs", station_stub, &station_filled),
                 ("crates/orders/src/positions.rs", failure_stub, failure_filled),
@@ -4578,11 +4585,11 @@ async fn omnia_scenario_check() {
     let model = ScriptedModel::answering([first, first, repaired])
         .calling(
             0,
-            [edit_files(&[
-                ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-                ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
-            ])],
+            [edit_files(&[(
+                "crates/orders/src/reading.rs",
+                OMNIA_HANDLER_MARKER,
+                OMNIA_HANDLER_FILLED,
+            )])],
         )
         .calling(
             1,
@@ -4608,10 +4615,10 @@ async fn omnia_scenario_check() {
     let [scaffolded, half] = refused.as_slice() else {
         panic!("two candidates are refused: {refused:?}");
     };
-    let ignored = "crates/orders/tests/reading.rs:40: REQ-001 is covered and the test \
+    let ignored = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
                    `an_order_is_returned_by_its_id` of its scenario `An order is returned by its \
                    id` is ignored";
-    let marker = "crates/orders/tests/reading.rs:45: REQ-001 is covered and the test \
+    let marker = "crates/orders/tests/reading.rs:48: REQ-001 is covered and the test \
                   `an_order_is_returned_by_its_id` of its scenario `An order is returned by its \
                   id` holds its marker";
     for correction in [scaffolded, half] {
@@ -4640,8 +4647,6 @@ async fn omnia_scenario_check() {
                 0,
                 [edit_files(&[
                     ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                    ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-                    ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
                     ("crates/orders/tests/reading.rs", &attributed_marker, OMNIA_TEST_FILLED),
                 ])],
             )
@@ -4661,7 +4666,7 @@ async fn omnia_scenario_check() {
         model.assert_exhausted();
 
         let fix = correction(&model);
-        let unattributed = "crates/orders/tests/reading.rs:38: REQ-001 is covered and the test \
+        let unattributed = "crates/orders/tests/reading.rs:39: REQ-001 is covered and the test \
                             `an_order_is_returned_by_its_id` of its scenario `An order is returned \
                             by its id` carries no `#[tokio::test]`";
         assert!(
@@ -4682,18 +4687,18 @@ async fn omnia_scenario_check() {
     {
         let project = omnia_tree().await;
         let with_placeholder = "async fn an_order_is_returned_by_its_id() {\n    let id = \"<id>\";\n    \
-                                let request = Request::get(format!(\"/orders/{id}\"))\n        \
-                                .body(Body::empty())\n        .expect(\"request\");\n    let (status, \
-                                body) = call(&provider(), request).await;\n    assert_eq!(status, \
-                                StatusCode::OK);\n    assert_eq!(body[\"id\"], \"42\");\n}\n";
+                                let runtime = boot(backends().await).await;\n    let request = \
+                                Request::get(format!(\"/orders/{id}\"))\n        \
+                                .body(Bytes::new())\n        .expect(\"request\");\n    let (status, \
+                                body) = call(&runtime, request).await;\n    runtime.shutdown();\n    \
+                                assert_eq!(status, StatusCode::OK);\n    assert_eq!(body[\"id\"], \
+                                \"42\");\n}\n";
         let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
             .calling(
                 0,
                 [edit_files(&[
                     ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                    ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-                    ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
                     ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, with_placeholder),
                 ])],
             )
@@ -4713,7 +4718,7 @@ async fn omnia_scenario_check() {
         model.assert_exhausted();
 
         let fix = correction(&model);
-        let placeholder = "crates/orders/tests/reading.rs:40: REQ-001 is covered and the test \
+        let placeholder = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
                            `an_order_is_returned_by_its_id` of its scenario `An order is returned by \
                            its id` leaves the placeholder `\"<id>\"` unfilled";
         assert!(
@@ -4983,62 +4988,11 @@ async fn omnia_dangling_crate() {
     );
 }
 
-// A filled handler left bounded `P: Capabilities` is refused at a wave's
-// verify with the traits its body reaches through the context named, while
-// a handler whose marker still stands is no finding; narrowing the bound to
-// the traits named is the repair.
-#[tokio::test]
-async fn omnia_broad_bounds() {
-    let project = omnia_tree().await;
-    let mut slice = slice_for("orders-reading", &["orders.read", "orders.list"]);
-    slice.requirements[0].trigger = Some(routed("GET", "/orders/{id}"));
-    slice.requirements[1].trigger = Some(routed("GET", "/orders"));
-    let scaffold = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &scaffold, &slice).await.expect("a turn filling nothing");
-    scaffold.assert_exhausted();
-    let broad = "    let rate_url = context.config().get(\"ORDERS_RATE_URL\").await.ok();\n    \
-                 let _ = (&id, &rate_url);\n    let _ = \
-                 context.state().get(\"orders/42\").await?;\n    Ok(Json(ReadOutput {}))\n";
-    let bound = ") -> Result<Json<ReadOutput>>\nwhere\n    P: Capabilities,\n";
-    let narrowed = ") -> Result<Json<ReadOutput>>\nwhere\n    P: Config + StateStore,\n";
-    let imported = "use omnia_sdk::{Capabilities, Config, Result, StateStore};\n";
-    let module = text(&project, "crates/orders/src/reading.rs")
-        .replace(OMNIA_HANDLER_MARKER, broad)
-        .replace(OMNIA_SDK_USE, imported);
-    project.write("crates/orders/src/reading.rs", &module);
-    let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files(&[("crates/orders/src/reading.rs", bound, narrowed)])]);
-
-    let verdict = OMNIA.verify(&project, &model).await.expect("the narrowed tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
-    let read_at = line_of(&module, "pub(crate) async fn read<P>");
-    for line in [
-        "a filled handler is bounded on the traits its body reaches through the context, and no \
-         wider"
-            .to_owned(),
-        format!(
-            "crates/orders/src/reading.rs:{read_at}: handler `read` is bounded `P: \
-             Capabilities` and reaches `Config`, `StateStore`"
-        ),
-    ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
-    }
-    assert!(!correction.contains("handler `list`"), "a marker is no finding: {correction}");
-    assert_eq!(
-        text(&project, "crates/orders/src/reading.rs"),
-        module.replace(bound, narrowed),
-        "the bound is narrowed and the rest stands"
-    );
-}
-
-// A required setting read through `Config::get` under a `pub(crate) const`
-// key, or under a key spelled at the read, is refused at a wave's verify
-// with each read's line named, while a read whose failure the body handles
-// is an optional setting and no finding; declaring the part's settings
-// struct and loading it once is the repair.
+// A required setting read through `config::require` or `config::get` under a
+// `pub(crate) const` key, or under a key spelled at the read, is refused at a
+// wave's verify with each read's line named, while a read whose failure the
+// body handles is an optional setting and no finding; declaring the part's
+// settings struct and loading it once is the repair.
 #[tokio::test]
 async fn omnia_old_settings() {
     let project = omnia_tree().await;
@@ -5047,26 +5001,24 @@ async fn omnia_old_settings() {
     scaffold.assert_exhausted();
     let path_constant = "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n";
     let key = "pub(crate) const ORDERS_RATE_URL: &str = \"ORDERS_RATE_URL\";\n";
-    let reads = "    let rate_url = context.config().get(ORDERS_RATE_URL).await?;\n    let token \
-                 = Config::get(context.provider(), \"ORDERS_TOKEN\").await?;\n    let region = \
-                 context.config().get(\"ORDERS_REGION\").await.ok();\n    let _ = (&id, \
-                 &rate_url, &token, &region);\n    Ok(Json(ReadOutput {}))\n";
-    let bound = "where\n    P: Config,\n";
-    let imported = "use omnia_sdk::{Capabilities, Config, Result};\n";
+    let reads = "    let rate_url: String = config::require(ORDERS_RATE_URL).await?;\n    let \
+                 token = config::get(\"ORDERS_TOKEN\")\n        .await?\n        .ok_or_else(|| \
+                 bad_request!(\"missing ORDERS_TOKEN\"))?;\n    let region = \
+                 config::get(\"ORDERS_REGION\").await?;\n    let _ = (&id, &rate_url, &token, \
+                 &region);\n    Ok(Json(ReadOutput {}))\n";
+    let imported = "use omnia_sdk::{Handlers, Result, bad_request, config};\n";
     let module = text(&project, "crates/orders/src/reading.rs")
         .replace(path_constant, &format!("{path_constant}\n{key}"))
         .replace(OMNIA_HANDLER_MARKER, reads)
-        .replace(OMNIA_BOUND, bound)
-        .replace(OMNIA_SDK_USE, imported);
+        .replace("use omnia_sdk::{Handlers, Result};\n", imported);
     project.write("crates/orders/src/reading.rs", &module);
     let settings = "// The settings the part reads: `ORDERS_RATE_URL`, \
                     `ORDERS_TOKEN`.\n#[derive(Debug, Settings)]\n#[setting(prefix = \
                     \"ORDERS_\")]\npub(crate) struct ReadingSettings {\n    rate_url: String,\n    \
                     token: String,\n}\n";
-    let loaded = "    let settings = ReadingSettings::load(context.config()).await?;\n    let \
-                  region = context.config().get(\"ORDERS_REGION\").await.ok();\n    let _ = \
-                  (&id, &settings.rate_url, &settings.token, &region);\n    Ok(Json(ReadOutput \
-                  {}))\n";
+    let loaded = "    let settings = ReadingSettings::load().await?;\n    let region = \
+                  config::get(\"ORDERS_REGION\").await?;\n    let _ = (&id, &settings.rate_url, \
+                  &settings.token, &region);\n    Ok(Json(ReadOutput {}))\n";
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
         [edit_files(&[
@@ -5075,7 +5027,7 @@ async fn omnia_old_settings() {
             (
                 "crates/orders/src/reading.rs",
                 imported,
-                "use omnia_sdk::{Capabilities, Config, Result, Settings};\n",
+                "use omnia_sdk::{Handlers, Result, Settings, config};\n",
             ),
         ])],
     );
@@ -5085,11 +5037,11 @@ async fn omnia_old_settings() {
 
     assert!(verdict.passed);
     let correction = correction(&model);
-    let constant_at = line_of(&module, "get(ORDERS_RATE_URL)");
-    let spelled_at = line_of(&module, "Config::get(context.provider()");
+    let constant_at = line_of(&module, "config::require(ORDERS_RATE_URL)");
+    let spelled_at = line_of(&module, "config::get(\"ORDERS_TOKEN\")");
     for line in [
         "a deployment setting a part requires is a field of its `#[derive(Settings)]` struct, \
-         loaded once with `<Part>Settings::load(context.config()).await?`"
+         loaded once with `<Part>Settings::load().await?`"
             .to_owned(),
         format!(
             "crates/orders/src/reading.rs:{constant_at}: a required setting is read under the \
@@ -5107,7 +5059,7 @@ async fn omnia_old_settings() {
     assert!(
         repaired.contains(settings)
             && repaired.contains(loaded)
-            && !repaired.contains("Config::get"),
+            && !repaired.contains("config::require"),
         "{repaired}"
     );
 }
@@ -5170,27 +5122,25 @@ async fn omnia_build_process() {
             (
                 "crates/start/src/lib.rs",
                 "//! The `start` stem.\n\npub mod start;\n\n/// The stem's handlers.\npub fn \
-                 handlers<P: omnia_sdk::Capabilities>() -> omnia_sdk::api::Handlers<P> {\n    \
-                 omnia_sdk::api::Handlers::from([start::handlers()])\n}\n",
+                 handlers() -> omnia_sdk::Handlers {\n    \
+                 omnia_sdk::Handlers::from([start::handlers()])\n}\n",
             ),
             (
                 "crates/start/src/start.rs",
-                "//! Startup helper.\n\nuse omnia_sdk::api::Context;\nuse omnia_sdk::{Config, \
-                 StateStore};\n\npub const START_BROKER_URL: &str = \"START_BROKER_URL\";\npub const \
-                 TABLE_KEY: &str = \"start/table\";\n\n/// Probe readiness.\npub async fn ready<P: \
-                 Config + StateStore>(\n    _input: (),\n    context: Context<P>,\n) -> \
-                 omnia_sdk::Result<Vec<String>> {\n    let _ = Config::get(context.provider(), \
-                 START_BROKER_URL).await?;\n    match StateStore::get(context.provider(), \
-                 TABLE_KEY).await? {\n        Some(_) => Ok(Vec::new()),\n        None => \
-                 Ok(Vec::new()),\n    }\n}\n",
+                "//! Startup helper.\n\nuse omnia_sdk::{config, keyvalue};\n\npub const \
+                 START_BROKER_URL: &str = \"START_BROKER_URL\";\npub const TABLE_KEY: &str = \
+                 \"start.table\";\n\n/// Probe readiness.\npub async fn ready() -> \
+                 omnia_sdk::Result<Vec<String>> {\n    let _: Option<String> = \
+                 config::get(START_BROKER_URL).await?;\n    match \
+                 keyvalue::default().await?.read(TABLE_KEY).await? {\n        Some(_) => \
+                 Ok(Vec::new()),\n        None => Ok(Vec::new()),\n    }\n}\n",
             ),
             (
                 "crates/start-prefetch/src/lib.rs",
-                "//! Prefetches stops.\n\nuse omnia_sdk::{Identity, StateStore};\n\n/// Load the \
-                 stops into the store.\npub async fn load_stops<P: StateStore + Identity>(provider: \
-                 &P, stops: &[u8]) -> omnia_sdk::Result<()> {\n    let _ = \
-                 Identity::access_token(provider, \"orders\").await?;\n    \
-                 StateStore::set(provider, \"orders/stops\", stops, None).await\n}\n",
+                "//! Prefetches stops.\n\nuse omnia_sdk::{identity, keyvalue};\n\n/// Load the \
+                 stops into the store.\npub async fn load_stops(stops: &[u8]) -> \
+                 omnia_sdk::Result<()> {\n    let _ = identity::access_token(\"orders\").await?;\n    \
+                 keyvalue::default().await?.write(\"orders.stops\", stops, None).await\n}\n",
             ),
         ];
         let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/start/src/start.rs", "crates/start-prefetch/src/lib.rs", "Cargo.toml"]}"#;
@@ -5297,10 +5247,10 @@ async fn omnia_stem_manifest() {
     {
         let project = omnia_tree().await;
         let doubles = "tokio.workspace = true\n";
-        let widened = "tokio.workspace = true\nbytes.workspace = true\n";
+        let widened = "tokio.workspace = true\nhttp.workspace = true\n";
         let fixed = "serde_json.workspace = true\n";
-        let moved = "serde_json.workspace = true\nbytes.workspace = true\n";
-        let using = "    let _ = bytes::Bytes::new();\n    Ok(())\n";
+        let moved = "serde_json.workspace = true\nhttp.workspace = true\n";
+        let using = "    let _ = http::StatusCode::OK;\n    Ok(())\n";
         let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/Cargo.toml", "crates/orders/src/reading.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
             .calling(
@@ -5323,15 +5273,18 @@ async fn omnia_stem_manifest() {
 
         let fix = correction(&model);
         for line in [
-            "a stem's manifest changes only inside `[dependencies]`",
-            "a crate a test alone needs (`bytes`, `http`) is never a third dev-dependency",
-            "`crates/orders/Cargo.toml`:\n+ bytes.workspace = true",
+            "a stem's manifest changes only inside `[dependencies]`: `[package]`, `[lints]` with \
+             `workspace = true`, `[[example]]`, `[build-dependencies]`, and \
+             `[target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]` stand as the \
+             adapter scaffolded them",
+            "a crate a test alone needs (`http`, `jiff`, `uuid`) is never an extra dev-dependency",
+            "`crates/orders/Cargo.toml`:\n+ http.workspace = true",
         ] {
             assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
         }
         assert_eq!(
             text(&project, "crates/orders/Cargo.toml"),
-            format!("{OMNIA_MANIFEST}bytes.workspace = true\n"),
+            format!("{OMNIA_MANIFEST}http.workspace = true\n"),
             "the test's crate is the last `[dependencies]` line"
         );
     }
@@ -5413,31 +5366,33 @@ async fn omnia_data_wrapper() {
 )]
 async fn omnia_empty_miss() {
     let project = omnia_tree().await;
-    let empty = "    let cached = StateStore::get(provider, RATES_KEY).await?;\n    let table = \
-                 match cached {\n        Some(bytes) => {\n            let decoded: HashMap<String, \
-                 u32> = serde_json::from_slice(&bytes).unwrap_or_default();\n            \
+    let empty = "    let cached = keyvalue::default().await?.read(RATES_KEY).await?;\n    let \
+                 table = match cached {\n        Some(bytes) => {\n            let decoded: \
+                 HashMap<String, u32> = serde_json::from_slice(&bytes).unwrap_or_default();\n            \
                  tracing::debug!(entries = decoded.len(), \"rates read from the store\");\n            \
                  decoded\n        }\n        None => HashMap::new(),\n    };\n    Ok(table)\n";
-    let fetched = "    if let Some(bytes) = StateStore::get(provider, RATES_KEY).await? {\n        \
-                   return Ok(serde_json::from_slice(&bytes).unwrap_or_default());\n    }\n    let \
-                   bytes = fetch_rates(provider).await?;\n    StateStore::set(provider, RATES_KEY, \
-                   &bytes, Some(3600)).await?;\n    decode(&bytes)\n";
+    let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
+                   bucket.read(RATES_KEY).await? {\n        return \
+                   Ok(serde_json::from_slice(&bytes).unwrap_or_default());\n    }\n    let bytes = \
+                   fetch_rates().await?;\n    bucket.write(RATES_KEY, &bytes, \
+                   Some(Duration::from_secs(3600))).await?;\n    decode(&bytes)\n";
     let module = |rates: &str| {
         format!(
-            "//! Rates by region.\n\nuse std::collections::HashMap;\n\nuse omnia_sdk::{{HttpRequest, \
-             StateStore}};\n\n/// The store key the rate table sits under.\npub const RATES_KEY: \
-             &str = \"rates/table\";\n\n/// The rate table, fetched when the store holds none.\n///\n\
-             /// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub async fn rates<P: \
-             HttpRequest + StateStore>(provider: &P) -> omnia_sdk::Result<HashMap<String, \
-             u32>> {{\n{rates}}}\n\n/// The regions a customer chose, none when none yet.\n///\n/// \
-             # Errors\n///\n/// `server_error` when the store refuses.\npub async fn chosen<P: \
-             StateStore>(provider: &P, customer: &str) -> omnia_sdk::Result<Vec<String>> {{\n    \
-             let key = format!(\"rates/chosen/{{customer}}\");\n    let Some(bytes) = \
-             StateStore::get(provider, &key).await? else {{\n        return Ok(Vec::new());\n    \
-             }};\n    Ok(serde_json::from_slice(&bytes).unwrap_or_default())\n}}\n\nasync fn \
-             fetch_rates<P: HttpRequest>(_provider: &P) -> omnia_sdk::Result<Vec<u8>> {{\n    \
-             Ok(Vec::new())\n}}\n\nfn decode(bytes: &[u8]) -> omnia_sdk::Result<HashMap<String, \
-             u32>> {{\n    Ok(serde_json::from_slice(bytes).unwrap_or_default())\n}}\n"
+            "//! Rates by region.\n\nuse std::collections::HashMap;\nuse std::time::Duration;\n\n\
+             use omnia_sdk::keyvalue;\n\n/// The store key the rate table sits under.\npub const \
+             RATES_KEY: &str = \"rates.table\";\n\n/// The rate table, fetched when the store \
+             holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the upstream \
+             refuses.\npub async fn rates() -> omnia_sdk::Result<HashMap<String, u32>> \
+             {{\n{rates}}}\n\n/// The regions a customer chose, none when none yet.\n///\n/// # \
+             Errors\n///\n/// `server_error` when the store refuses.\npub async fn \
+             chosen(customer: &str) -> omnia_sdk::Result<Vec<String>> {{\n    let key = \
+             format!(\"rates.chosen.{{customer}}\");\n    let Some(bytes) = \
+             keyvalue::default().await?.read(&key).await? else {{\n        return \
+             Ok(Vec::new());\n    }};\n    \
+             Ok(serde_json::from_slice(&bytes).unwrap_or_default())\n}}\n\nasync fn fetch_rates() \
+             -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n\nfn decode(bytes: &[u8]) \
+             -> omnia_sdk::Result<HashMap<String, u32>> {{\n    \
+             Ok(serde_json::from_slice(bytes).unwrap_or_default())\n}}\n"
         )
     };
     let first_tree = module(empty);
@@ -5455,8 +5410,8 @@ async fn omnia_empty_miss() {
     let fix = correction(&model);
     for line in [
         "a table read from the store under one key answers empty on a miss",
-        "crates/rates/src/cache.rs:23: a miss answered as no entries (`None => HashMap::new()`) \
-         after the read at line 16",
+        "crates/rates/src/cache.rs:24: a miss answered as no entries (`None => HashMap::new()`) \
+         after the read at line 17",
     ] {
         assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
@@ -5467,7 +5422,7 @@ async fn omnia_empty_miss() {
          one on the hit's own arm are no finding: {fix}"
     );
     assert!(
-        text(&project, "crates/rates/src/cache.rs").contains("StateStore::set(provider, RATES_KEY"),
+        text(&project, "crates/rates/src/cache.rs").contains("bucket.write(RATES_KEY"),
         "the miss fetches and stores the table"
     );
     assert!(
@@ -5478,22 +5433,22 @@ async fn omnia_empty_miss() {
 
     {
         let project = omnia_tree().await;
-        let empty = "    let cached = StateStore::get(provider, ZONES_KEY).await?;\n    let table = \
-                     match cached {\n        Some(bytes) => {\n            let decoded: Vec<String> = \
-                     serde_json::from_slice(&bytes)?;\n            tracing::debug!(entries = \
-                     decoded.len(), \"zones read from the store\");\n            decoded\n        }\n        \
-                     None => Vec::new(),\n    };\n    Ok(table)\n";
-        let fetched = "    if let Some(bytes) = StateStore::get(provider, ZONES_KEY).await? {\n        \
-                       return Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_zones(provider).await?;\n    StateStore::set(provider, ZONES_KEY, &bytes, \
-                       Some(3600)).await?;\n    Ok(serde_json::from_slice(&bytes)?)\n";
+        let empty = "    let cached: Option<Vec<String>> = \
+                     keyvalue::default().await?.get_json(ZONES_KEY).await?;\n    let table = \
+                     match cached {\n        Some(decoded) => {\n            \
+                     tracing::debug!(entries = decoded.len(), \"zones read from the store\");\n            \
+                     decoded\n        }\n        None => Vec::new(),\n    };\n    Ok(table)\n";
+        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(zones) = \
+                       bucket.get_json(ZONES_KEY).await? {\n        return Ok(zones);\n    }\n    \
+                       let zones = fetch_zones().await?;\n    bucket.set_json(ZONES_KEY, &zones, \
+                       Some(Duration::from_secs(3600))).await?;\n    Ok(zones)\n";
         let module = |zones: &str| {
             format!(
-                "//! Zones by region.\n\nuse omnia_sdk::{{HttpRequest, StateStore}};\n\n/// The store \
-                 key the zone table sits under.\npub const ZONES_KEY: &str = \
-                 \"zones/table\";\n\npub(crate) async fn zones<P: HttpRequest + StateStore>(provider: \
-                 &P) -> omnia_sdk::Result<Vec<String>> {{\n{zones}}}\n\nasync fn fetch_zones<P: \
-                 HttpRequest>(_provider: &P) -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
+                "//! Zones by region.\n\nuse std::time::Duration;\n\nuse omnia_sdk::keyvalue;\n\n\
+                 /// The store key the zone table sits under.\npub const ZONES_KEY: &str = \
+                 \"zones.table\";\n\npub(crate) async fn zones() -> \
+                 omnia_sdk::Result<Vec<String>> {{\n{zones}}}\n\nasync fn fetch_zones() -> \
+                 omnia_sdk::Result<Vec<String>> {{\n    Ok(Vec::new())\n}}\n"
             )
         };
         let first_tree = module(empty);
@@ -5513,8 +5468,8 @@ async fn omnia_empty_miss() {
         let fix = correction(&model);
         assert!(
             fix.contains(
-                "crates/zones/src/cache.rs:16: a miss answered as no entries (`None => Vec::new()`) \
-                 after the read at line 9"
+                "crates/zones/src/cache.rs:17: a miss answered as no entries (`None => Vec::new()`) \
+                 after the read at line 11"
             ),
             "the arm past the window is named: {fix}"
         );
@@ -5532,26 +5487,28 @@ async fn omnia_empty_miss() {
 
     {
         let project = omnia_tree().await;
-        let empty = "    let cached = StateStore::get(provider, ZONES_KEY).await?;\n    let zones = \
-                     match cached {\n        Some(bytes) => serde_json::from_slice(&bytes)?,\n        \
-                     None => Vec::new(),\n    };\n    Ok(zones)\n";
-        let fetched = "    if let Some(bytes) = StateStore::get(provider, ZONES_KEY).await? {\n        \
-                       return Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_zones(provider).await?;\n    StateStore::set(provider, ZONES_KEY, &bytes, \
-                       Some(3600)).await?;\n    Ok(serde_json::from_slice(&bytes)?)\n";
+        let empty = "    let cached = keyvalue::default().await?.read(ZONES_KEY).await?;\n    let \
+                     zones = match cached {\n        Some(bytes) => \
+                     serde_json::from_slice(&bytes)?,\n        None => Vec::new(),\n    };\n    \
+                     Ok(zones)\n";
+        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
+                       bucket.read(ZONES_KEY).await? {\n        return \
+                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
+                       fetch_zones().await?;\n    bucket.write(ZONES_KEY, &bytes, \
+                       Some(Duration::from_secs(3600))).await?;\n    \
+                       Ok(serde_json::from_slice(&bytes)?)\n";
         let module = |zones: &str| {
             format!(
-                "//! Zones priced by the cached rates.\n\nuse omnia_sdk::{{HttpRequest, \
-                 StateStore}};\n\n/// The store key the rate table sits under.\npub const RATES_KEY: \
-                 &str = \"rates/table\";\n/// The store key the zone table sits under.\npub const \
-                 ZONES_KEY: &str = \"zones/table\";\n\n/// The zones priced, once the rates are \
-                 cached.\n///\n/// # Errors\n///\n/// `not_found` until the rates are cached.\npub \
-                 async fn priced<P: HttpRequest + StateStore>(provider: &P) -> \
-                 omnia_sdk::Result<Vec<String>> {{\n    let Some(rates) = StateStore::get(provider, \
-                 RATES_KEY).await? else {{\n        return Err(omnia_sdk::not_found!(\"the rate table \
-                 is not cached yet\"));\n    }};\n    let _ = rates;\n{zones}}}\n\nasync fn \
-                 fetch_zones<P: HttpRequest>(_provider: &P) -> omnia_sdk::Result<Vec<u8>> {{\n    \
-                 Ok(Vec::new())\n}}\n"
+                "//! Zones priced by the cached rates.\n\nuse std::time::Duration;\n\nuse \
+                 omnia_sdk::keyvalue;\n\n/// The store key the rate table sits under.\npub const \
+                 RATES_KEY: &str = \"rates.table\";\n/// The store key the zone table sits \
+                 under.\npub const ZONES_KEY: &str = \"zones.table\";\n\n/// The zones priced, \
+                 once the rates are cached.\n///\n/// # Errors\n///\n/// `not_found` until the \
+                 rates are cached.\npub async fn priced() -> omnia_sdk::Result<Vec<String>> {{\n    \
+                 let Some(rates) = keyvalue::default().await?.read(RATES_KEY).await? else {{\n        \
+                 return Err(omnia_sdk::not_found!(\"the rate table is not cached yet\"));\n    \
+                 }};\n    let _ = rates;\n{zones}}}\n\nasync fn fetch_zones() -> \
+                 omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
             )
         };
         let first_tree = module(empty);
@@ -5571,8 +5528,8 @@ async fn omnia_empty_miss() {
         let fix = correction(&model);
         assert!(
             fix.contains(
-                "crates/zones/src/cache.rs:23: a miss answered as no entries (`None => Vec::new()`) \
-                 after the read at line 20"
+                "crates/zones/src/cache.rs:25: a miss answered as no entries (`None => Vec::new()`) \
+                 after the read at line 22"
             ),
             "the second read's miss is named after the first read's `else`: {fix}"
         );
@@ -5591,32 +5548,36 @@ async fn omnia_empty_miss() {
 
     {
         let project = omnia_tree().await;
-        let tail = "    if let Some(bytes) = StateStore::get(provider, FEES_KEY).await? {\n        return \
-                    Ok(serde_json::from_slice(&bytes)?);\n    }\n    Ok(HashMap::new())\n";
-        let fetched = "    if let Some(bytes) = StateStore::get(provider, FEES_KEY).await? {\n        \
-                       return Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_fees(provider).await?;\n    StateStore::set(provider, FEES_KEY, &bytes, \
-                       Some(3600)).await?;\n    Ok(serde_json::from_slice(&bytes)?)\n";
+        let tail = "    if let Some(bytes) = keyvalue::default().await?.read(FEES_KEY).await? {\n        \
+                    return Ok(serde_json::from_slice(&bytes)?);\n    }\n    Ok(HashMap::new())\n";
+        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
+                       bucket.read(FEES_KEY).await? {\n        return \
+                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
+                       fetch_fees().await?;\n    bucket.write(FEES_KEY, &bytes, \
+                       Some(Duration::from_secs(3600))).await?;\n    \
+                       Ok(serde_json::from_slice(&bytes)?)\n";
         let arm = "        Ok(None) | Err(_) => Ok(BTreeMap::new()),\n";
-        let loaded = "        Ok(None) => {\n            let bytes = fetch_fees(provider).await?;\n            \
-                      StateStore::set(provider, SURCHARGES_KEY, &bytes, Some(3600)).await?;\n            \
+        let loaded = "        Ok(None) => {\n            let bytes = fetch_fees().await?;\n            \
+                      bucket.write(SURCHARGES_KEY, &bytes, \
+                      Some(Duration::from_secs(3600))).await?;\n            \
                       Ok(serde_json::from_slice(&bytes)?)\n        }\n        Err(error) => \
                       Err(error),\n";
         let module = |fees: &str, none: &str| {
             format!(
-                "//! Fees by region.\n\nuse std::collections::{{BTreeMap, HashMap}};\n\nuse \
-                 omnia_sdk::{{HttpRequest, StateStore}};\n\n/// The store key the fee table sits \
-                 under.\npub const FEES_KEY: &str = \"fees/table\";\n\n/// The store key the surcharge \
-                 table sits under.\npub const SURCHARGES_KEY: &str = \"fees/surcharges\";\n\n/// The fee \
-                 table, fetched when the store holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` \
-                 when the upstream refuses.\npub async fn fees<P: HttpRequest + StateStore>(provider: \
-                 &P) -> omnia_sdk::Result<HashMap<String, u32>> {{\n{fees}}}\n\n/// The surcharge \
-                 table, fetched when the store holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` \
-                 when the upstream refuses.\npub async fn surcharges<P: HttpRequest + \
-                 StateStore>(provider: &P) -> omnia_sdk::Result<BTreeMap<String, u32>> {{\n    match \
-                 StateStore::get(provider, SURCHARGES_KEY).await {{\n        Ok(Some(bytes)) => \
-                 Ok(serde_json::from_slice(&bytes)?),\n{none}    }}\n}}\n\nasync fn fetch_fees<P: \
-                 HttpRequest>(_provider: &P) -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
+                "//! Fees by region.\n\nuse std::collections::{{BTreeMap, HashMap}};\nuse \
+                 std::time::Duration;\n\nuse omnia_sdk::keyvalue::{{self, Bucket}};\n\n/// The \
+                 store key the fee table sits under.\npub const FEES_KEY: &str = \
+                 \"fees.table\";\n\n/// The store key the surcharge table sits under.\npub const \
+                 SURCHARGES_KEY: &str = \"fees.surcharges\";\n\n/// The fee table, fetched when \
+                 the store holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the \
+                 upstream refuses.\npub async fn fees() -> omnia_sdk::Result<HashMap<String, u32>> \
+                 {{\n{fees}}}\n\n/// The surcharge table, fetched when the store holds \
+                 none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub \
+                 async fn surcharges() -> omnia_sdk::Result<BTreeMap<String, u32>> {{\n    let \
+                 bucket = keyvalue::default().await?;\n    match Bucket::read(&bucket, \
+                 SURCHARGES_KEY).await {{\n        Ok(Some(bytes)) => \
+                 Ok(serde_json::from_slice(&bytes)?),\n{none}    }}\n}}\n\nasync fn fetch_fees() \
+                 -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
             )
         };
         let first_tree = module(tail, arm);
@@ -5641,10 +5602,10 @@ async fn omnia_empty_miss() {
 
         let fix = correction(&model);
         for line in [
-            "crates/fees/src/cache.rs:22: a miss answered as no entries (`Ok(HashMap::new())`) after \
-             the read at line 19",
-            "crates/fees/src/cache.rs:33: a miss answered as no entries (`Ok(None) | Err(_) => \
-             Ok(BTreeMap::new())`) after the read at line 31",
+            "crates/fees/src/cache.rs:23: a miss answered as no entries (`Ok(HashMap::new())`) after \
+             the read at line 20",
+            "crates/fees/src/cache.rs:35: a miss answered as no entries (`Ok(None) | Err(_) => \
+             Ok(BTreeMap::new())`) after the read at line 33",
         ] {
             assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
         }
@@ -5654,9 +5615,7 @@ async fn omnia_empty_miss() {
             "the fetch helper's own empty tail is no finding: {fix}"
         );
         assert_eq!(
-            text(&project, "crates/fees/src/cache.rs")
-                .matches("StateStore::set(provider, ")
-                .count(),
+            text(&project, "crates/fees/src/cache.rs").matches("bucket.write(").count(),
             2,
             "both misses fetch and store the table"
         );
@@ -5669,23 +5628,26 @@ async fn omnia_empty_miss() {
 
     {
         let project = omnia_tree().await;
-        let empty = "    let cached = StateStore::get(\n        provider,\n        RATES_KEY,\n    )\n    \
-                     .await?;\n    let table = match cached {\n        Some(bytes) => \
+        let empty = "    let bucket = keyvalue::default().await?;\n    let cached = \
+                     Bucket::read(\n        &bucket,\n        RATES_KEY,\n    )\n    .await?;\n    \
+                     let table = match cached {\n        Some(bytes) => \
                      serde_json::from_slice(&bytes)?,\n        None => HashMap::new(),\n    };\n    \
                      Ok(table)\n";
-        let fetched = "    if let Some(bytes) = StateStore::get(provider, RATES_KEY).await? {\n        \
-                       return Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_rates(provider).await?;\n    StateStore::set(provider, RATES_KEY, \
-                       &bytes, Some(3600)).await?;\n    Ok(serde_json::from_slice(&bytes)?)\n";
+        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
+                       bucket.read(RATES_KEY).await? {\n        return \
+                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
+                       fetch_rates().await?;\n    bucket.write(RATES_KEY, &bytes, \
+                       Some(Duration::from_secs(3600))).await?;\n    \
+                       Ok(serde_json::from_slice(&bytes)?)\n";
         let module = |rates: &str| {
             format!(
-                "//! Rates by region.\n\nuse std::collections::HashMap;\n\nuse omnia_sdk::{{HttpRequest, \
-                 StateStore}};\n\n/// The store key the rate table sits under.\npub const RATES_KEY: \
-                 &str = \"rates/table\";\n\n/// The rate table, fetched when the store holds none.\n///\n\
-                 /// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub async fn rates<P: \
-                 HttpRequest + StateStore>(provider: &P) -> omnia_sdk::Result<HashMap<String, \
-                 u32>> {{\n{rates}}}\n\nasync fn fetch_rates<P: HttpRequest>(_provider: &P) -> \
-                 omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
+                "//! Rates by region.\n\nuse std::collections::HashMap;\nuse \
+                 std::time::Duration;\n\nuse omnia_sdk::keyvalue::{{self, Bucket}};\n\n/// The \
+                 store key the rate table sits under.\npub const RATES_KEY: &str = \
+                 \"rates.table\";\n\n/// The rate table, fetched when the store holds none.\n///\n\
+                 /// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub async fn \
+                 rates() -> omnia_sdk::Result<HashMap<String, u32>> {{\n{rates}}}\n\nasync fn \
+                 fetch_rates() -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
             )
         };
         let first_tree = module(empty);
@@ -5704,7 +5666,7 @@ async fn omnia_empty_miss() {
             "crates/rates/src/cache.rs:{}: a miss answered as no entries (`None => \
              HashMap::new()`) after the read at line {}",
             line_of(&first_tree, "None => HashMap::new()"),
-            line_of(&first_tree, "StateStore::get(")
+            line_of(&first_tree, "Bucket::read(")
         );
         assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
         assert_eq!(
@@ -5713,8 +5675,7 @@ async fn omnia_empty_miss() {
             "the fetch helper's own empty answer is no finding: {fix}"
         );
         assert!(
-            text(&project, "crates/rates/src/cache.rs")
-                .contains("StateStore::set(provider, RATES_KEY"),
+            text(&project, "crates/rates/src/cache.rs").contains("bucket.write(RATES_KEY"),
             "the miss fetches and stores the table"
         );
     }
@@ -5822,14 +5783,13 @@ async fn omnia_stem_unmerged() {
     project.write(
         "crates/order-items/src/lib.rs",
         "//! The `order-items` stem.\n\npub mod adding;\n\n/// The stem's handlers.\npub fn \
-         handlers<P: omnia_sdk::Capabilities>() -> omnia_sdk::api::Handlers<P> {\n    \
-         omnia_sdk::api::Handlers::from([adding::handlers()])\n}\n",
+         handlers() -> omnia_sdk::Handlers {\n    \
+         omnia_sdk::Handlers::from([adding::handlers()])\n}\n",
     );
     project.write(
         "crates/billing/src/lib.rs",
-        "//! The `billing` stem.\n\nmod charging;\n\npub(crate) fn handlers<P: \
-         omnia_sdk::Capabilities>() -> omnia_sdk::api::Handlers<P> {\n    \
-         omnia_sdk::api::Handlers::from([charging::handlers()])\n}\n",
+        "//! The `billing` stem.\n\nmod charging;\n\npub(crate) fn handlers() -> \
+         omnia_sdk::Handlers {\n    omnia_sdk::Handlers::from([charging::handlers()])\n}\n",
     );
     project.write(
         "crates/auth/src/lib.rs",
@@ -5841,7 +5801,7 @@ async fn omnia_stem_unmerged() {
         "src/lib.rs",
         omnia_seed("src/lib.rs").replace(
             OMNIA_ROOT_ANCHOR,
-            "    Handlers::from([order_items::handlers()]).with_state(Client::new(provider))\n",
+            "    Handlers::from([order_items::handlers()]).into_router()\n",
         ),
     );
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
@@ -5882,24 +5842,21 @@ async fn omnia_stem_unmerged() {
 // entry that composes parts is a part folded into it, as a verify's shell
 // leaves a tree when it moves a file, so the verdict is refused with each
 // named at its line, whatever the checks answered, while the parts the
-// entry declares, its `use` lines and two folds, a plain library entry
-// exposing neither fold, and `common`'s own entry pass. Declaring the module
-// and putting the items back in a part is the repair.
+// entry declares, its `use` lines and fold, a plain library entry exposing
+// no fold, and `common`'s own entry pass. Declaring the module and putting
+// the items back in a part is the repair.
 #[tokio::test]
 async fn omnia_undeclared_part() {
     let project = omnia_tree().await;
     let folded = "\n/// A quote for an order.\n#[derive(serde::Serialize)]\npub struct Quote {\n    \
                   /// The total in cents.\n    pub total_cents: i64,\n}\n\npub(crate) async fn \
-                  price<P: Capabilities>(\n    input: pricing::PriceInput, context: \
-                  Context<P>,\n) -> omnia_sdk::Result<Quote> {\n    let _ = (&input, \
-                  &context);\n    todo!()\n}\n\nmod helpers {\n    pub(crate) fn cents(total: \
-                  f64) -> i64 {\n        (total * 100.0) as i64\n    }\n}\n";
+                  price(context: Context, input: pricing::PriceInput) -> omnia_sdk::Result<Quote> \
+                  {\n    let _ = (&context, &input);\n    todo!()\n}\n\nmod helpers {\n    \
+                  pub(crate) fn cents(total: f64) -> i64 {\n        (total * 100.0) as i64\n    \
+                  }\n}\n";
     let entry = format!(
         "{}{folded}",
-        OMNIA_ENTRY.replace(
-            "use omnia_sdk::api::Handlers;\n",
-            "use omnia_sdk::api::{Context, Handlers};\n"
-        )
+        OMNIA_ENTRY.replace("use omnia_sdk::Handlers;\n", "use omnia_sdk::{Context, Handlers};\n")
     );
     project.write("crates/orders/src/lib.rs", &entry);
     project.write("crates/orders/src/reading.rs", OMNIA_PART);
@@ -6012,7 +5969,7 @@ async fn omnia_unused_dep() {
     let project = omnia_tree().await;
     let unused = "uuid.workspace = true\n";
     let manifest = format!(
-        "{OMNIA_MANIFEST}chrono.workspace = true\nquick-xml = {{ version = \"0.37\", features = \
+        "{OMNIA_MANIFEST}jiff.workspace = true\nquick-xml = {{ version = \"0.37\", features = \
          [\"serialize\"] }}\nhttp.workspace = true\n{unused}"
     );
     project.write("crates/orders/Cargo.toml", &manifest);
@@ -6020,8 +5977,8 @@ async fn omnia_unused_dep() {
     project.write(
         "crates/orders/src/reading.rs",
         "//! Reads orders.\n\n/// When an order was read.\n#[must_use]\npub fn read_at() -> \
-         chrono::DateTime<chrono::Utc> {\n    chrono::Utc::now()\n}\n\n/// An order read from \
-         its wire form.\n///\n/// # Errors\n///\n/// `bad_request` for a payload that does not \
+         jiff::Timestamp {\n    jiff::Timestamp::now()\n}\n\n/// An order read from its wire \
+         form.\n///\n/// # Errors\n///\n/// `bad_request` for a payload that does not \
          parse.\npub fn parse(payload: &[u8]) -> omnia_sdk::Result<Order> {\n    \
          quick_xml::de::from_reader(payload).map_err(|error| omnia_sdk::bad_request!(\"order: \
          {error}\"))\n}\n\n// An id is the caller's, never a `uuid` minted here.\n/// An \
@@ -6052,23 +6009,23 @@ async fn omnia_unused_dep() {
     ] {
         assert!(fix.contains(&line), "the correction carries `{line}`: {fix}");
     }
-    for absent in ["chrono", "quick-xml", "http", "serde_json"] {
+    for absent in ["jiff", "quick-xml", "http", "serde_json"] {
         assert!(!fix.contains(absent), "`{absent}` is no finding: {fix}");
     }
     let manifest = text(&project, "crates/orders/Cargo.toml");
-    assert!(manifest.contains("chrono") && !manifest.contains("uuid"), "{manifest}");
+    assert!(manifest.contains("jiff") && !manifest.contains("uuid"), "{manifest}");
 
     {
         let project = omnia_tree().await;
         let unused = "uuid.workspace = true\n";
-        let manifest = format!("{OMNIA_MANIFEST}chrono.workspace = true\n{unused}");
+        let manifest = format!("{OMNIA_MANIFEST}jiff.workspace = true\n{unused}");
         project.write("crates/orders/Cargo.toml", &manifest);
         project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
         project.write(
             "crates/orders/src/reading.rs",
             "//! Reads orders.\n\n/// The id's wire form.\n#[must_use]\npub fn id_format() -> &'static \
              str {\n    \"uuid\"\n}\n\n/// Logs when an order was read.\npub fn read_at() {\n    \
-             tracing::info!(at = %chrono::Utc::now(), \"order read, its id a uuid::Uuid\");\n}\n",
+             tracing::info!(at = %jiff::Timestamp::now(), \"order read, its id a uuid::Uuid\");\n}\n",
         );
         let model = ScriptedModel::answering([PASSED, PASSED])
             .calling(1, [edit_files(&[("crates/orders/Cargo.toml", unused, "")])]);
@@ -6086,15 +6043,15 @@ async fn omnia_unused_dep() {
             )),
             "a crate spelled only in a string literal is a finding: {fix}"
         );
-        assert!(!fix.contains("chrono"), "a path in a macro's arguments is a use: {fix}");
+        assert!(!fix.contains("jiff"), "a path in a macro's arguments is a use: {fix}");
         assert!(!text(&project, "crates/orders/Cargo.toml").contains("uuid"));
     }
 }
 
 // A part that publishes in a stem whose entry registers no part, and whose
 // crate no other stem calls, is never run, so the verdict is refused with
-// the part named at its first `Publish` in code, a mention in its doc
-// counting for nothing, while a publishing stem whose entry registers a
+// the part named at its first `messaging::default` in code, a mention in its
+// doc counting for nothing, while a publishing stem whose entry registers a
 // part and one another stem's module reaches pass. The repair writes the
 // trigger: the topic's constant, the `.topic(..)` in the part's
 // `handlers()`, and the part's entry in the stem's array.
@@ -6110,18 +6067,20 @@ async fn omnia_pub_unreached() {
     let entry = OMNIA_ENTRY
         .replace("pub mod reading;", "pub mod publishing;")
         .replace("Handlers::from([reading::handlers()])", "Handlers::from([])");
-    let handler = "pub(crate) async fn on_placed<P: Config + Publish>(\n    context: Context<P>, \
-                   input: Order,\n) -> Result<()> {\n    todo!()\n}\n";
+    let handler = "pub(crate) async fn on_placed(input: Order) -> Result<()> {\n    \
+                   let payload = serde_json::to_vec(&input).expect(\"json\");\n    \
+                   messaging::default().await?.send(\"orders.events\", \
+                   Message::new(&payload)).await\n}\n";
     let part = format!(
-        "//! Publishes placed orders.\n\nuse common::topic;\nuse omnia_sdk::api::{{Context, \
-         Handlers}};\nuse omnia_sdk::{{Capabilities, Config, Publish, Result}};\n\n/// An order \
-         as the wire carries it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// \
-         Its id.\n    pub id: String,\n}}\n\n{handler}"
+        "//! Publishes placed orders through `messaging::default`.\n\nuse common::topic;\nuse \
+         omnia_sdk::messaging::{{self, Message}};\nuse omnia_sdk::{{Handlers, Result}};\n\n/// An \
+         order as the wire carries it.\n#[derive(serde::Deserialize, serde::Serialize)]\npub \
+         struct Order {{\n    /// Its id.\n    pub id: String,\n}}\n\n{handler}"
     );
     project.write("crates/orders/src/lib.rs", &entry);
     project.write("crates/orders/src/publishing.rs", &part);
     reached_publishers(&project);
-    let registration = "pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+    let registration = "pub(crate) fn handlers() -> Handlers {\n    \
                         Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n\n";
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
@@ -6141,12 +6100,12 @@ async fn omnia_pub_unreached() {
 
     assert!(verdict.passed);
     let correction = correction(&model);
-    let publish_at = line_of(&part, "use omnia_sdk::{Capabilities, Config, Publish, Result};");
+    let publish_at = line_of(&part, "messaging::default()");
     for line in [
         "the host runs a stem through its `handlers()` alone".to_owned(),
         format!(
-            "crates/orders/src/publishing.rs:{publish_at}: `Publish` in a stem no route or topic \
-             reaches"
+            "crates/orders/src/publishing.rs:{publish_at}: `messaging::default` in a stem no \
+             route or topic reaches"
         ),
     ] {
         assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
@@ -6175,26 +6134,26 @@ fn reached_publishers(project: &Scratch) {
     project.write(
         "crates/billing/src/charging.rs",
         "//! Takes charges.\n\nuse audit::recording::record;\nuse common::topic;\nuse \
-         omnia_sdk::api::{Context, Handlers};\nuse omnia_sdk::{Capabilities, Publish, \
-         Result};\n\npub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
-         Handlers::new().topic(topic::BILLING_CHARGED, on_charged)\n}\n\npub(crate) async fn \
-         on_charged<P: Publish>(context: Context<P>, input: String) -> Result<()> {\n    \
-         record(context.provider(), &input).await\n}\n",
+         omnia_sdk::messaging::{self, Message};\nuse omnia_sdk::{Handlers, Result};\n\npub(crate) \
+         fn handlers() -> Handlers {\n    Handlers::new().topic(topic::BILLING_CHARGED, \
+         on_charged)\n}\n\npub(crate) async fn on_charged(input: String) -> Result<()> {\n    \
+         messaging::default().await?.send(\"billing.events\", \
+         Message::new(input.as_bytes())).await?;\n    record(&input).await\n}\n",
     );
     project.write("crates/audit/src/lib.rs", "//! # audit\n\npub mod recording;\n");
     project.write(
         "crates/audit/src/recording.rs",
-        "//! Records what the stems did.\n\nuse omnia_sdk::Publish;\n\n/// Record one \
-         action.\n///\n/// # Errors\n///\n/// `bad_gateway` when the stream refuses.\npub async \
-         fn record<P: Publish>(provider: &P, action: &str) -> omnia_sdk::Result<()> {\n    \
-         todo!()\n}\n",
+        "//! Records what the stems did.\n\nuse omnia_sdk::messaging::{self, Message};\n\n/// \
+         Record one action.\n///\n/// # Errors\n///\n/// `bad_gateway` when the stream \
+         refuses.\npub async fn record(action: &str) -> omnia_sdk::Result<()> {\n    \
+         messaging::connect(\"audit\").await?.send(\"audit.events\", \
+         Message::new(action.as_bytes())).await\n}\n",
     );
     project.write(
         "src/lib.rs",
         omnia_seed("src/lib.rs").replace(
             OMNIA_ROOT_ANCHOR,
-            "    Handlers::from([orders::handlers(), billing::handlers()])\n        \
-             .with_state(Client::new(provider))\n",
+            "    Handlers::from([orders::handlers(), billing::handlers()]).into_router()\n",
         ),
     );
 }
@@ -6213,23 +6172,19 @@ fn reached_publishers(project: &Scratch) {
 async fn omnia_swallowed_err() {
     let project = omnia_tree().await;
     let invalid = "        tracing::warn!(\"invalid order\");\n        return Ok(());\n";
-    let unstored = "    if remember(provider, &order).await.is_err() {\n        return \
-                    Ok(());\n    }\n";
+    let unstored = "    if remember(&order).await.is_err() {\n        return Ok(());\n    }\n";
     let unsent = "        Err(_) => Ok(()),\n";
     let module = format!(
-        "//! Reads orders.\n\nuse omnia_sdk::api::Context;\nuse omnia_sdk::{{HttpRequest, \
-         StateStore, bad_request}};\n\n/// An order as the wire carries \
-         it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// Its id.\n    pub id: \
-         String,\n}}\n\npub(crate) async fn on_placed<P: HttpRequest + StateStore>(\n    input: \
-         Order, context: Context<P>,\n) -> omnia_sdk::Result<()> {{\n    let provider = \
-         context.provider();\n    let Ok(order) = validate(&input) else {{\n{invalid}    \
-         }};\n{unstored}    match notify(provider, &order).await {{\n        Ok(()) => \
-         Ok(()),\n{unsent}    }}\n}}\n\npub(crate) async fn lines<P: StateStore>(provider: &P, \
-         id: &str) -> omnia_sdk::Result<Vec<String>> {{\n    let Some(bytes) = \
-         StateStore::get(provider, &format!(\"orders/{{id}}/lines\")).await? else {{\n        \
-         return Ok(vec![]);\n    }};\n    match serde_json::from_slice(&bytes) {{\n        \
-         Ok(lines) => Ok(lines),\n        Err(error) => return Err(bad_request!(\"lines: \
-         {{error}}\")),\n    }}\n}}\n"
+        "//! Reads orders.\n\nuse omnia_sdk::{{bad_request, keyvalue}};\n\n/// An order as the \
+         wire carries it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// Its id.\n    \
+         pub id: String,\n}}\n\npub(crate) async fn on_placed(input: Order) -> \
+         omnia_sdk::Result<()> {{\n    let Ok(order) = validate(&input) else {{\n{invalid}    \
+         }};\n{unstored}    match notify(&order).await {{\n        Ok(()) => Ok(()),\n{unsent}    \
+         }}\n}}\n\npub(crate) async fn lines(id: &str) -> omnia_sdk::Result<Vec<String>> {{\n    \
+         let Some(bytes) = keyvalue::default().await?.read(&format!(\"orders.{{id}}.lines\")).await? \
+         else {{\n        return Ok(vec![]);\n    }};\n    match serde_json::from_slice(&bytes) \
+         {{\n        Ok(lines) => Ok(lines),\n        Err(error) => return \
+         Err(bad_request!(\"lines: {{error}}\")),\n    }}\n}}\n"
     );
     project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
     project.write("crates/orders/src/reading.rs", &module);
@@ -6241,7 +6196,7 @@ async fn omnia_swallowed_err() {
                 invalid,
                 "        return Err(bad_request!(\"invalid order\"));\n",
             ),
-            ("crates/orders/src/reading.rs", unstored, "    remember(provider, &order).await?;\n"),
+            ("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
             ("crates/orders/src/reading.rs", unsent, "        Err(error) => Err(error),\n"),
         ])],
     );
@@ -6290,17 +6245,15 @@ async fn omnia_swallowed_err() {
     {
         let project = omnia_tree().await;
         let invalid = "    let Ok(order) = validate(&input) else { return Ok(()) };\n";
-        let unstored = "    if remember(provider, &order).await.is_err() { return Ok(()); }\n";
-        let unsent = "    if let Err(error) = notify(provider, &order).await { \
+        let unstored = "    if remember(&order).await.is_err() { return Ok(()); }\n";
+        let unsent = "    if let Err(error) = notify(&order).await { \
                       tracing::warn!(%error); return Ok(()); }\n";
         let module = format!(
-            "//! Reads orders.\n\nuse omnia_sdk::api::Context;\nuse omnia_sdk::{{HttpRequest, \
-             StateStore, bad_request}};\n\n/// An order as the wire carries \
+            "//! Reads orders.\n\nuse omnia_sdk::bad_request;\n\n/// An order as the wire carries \
              it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// Its id.\n    pub id: \
-             String,\n}}\n\npub(crate) async fn on_placed<P: HttpRequest + StateStore>(\n    input: \
-             Order, context: Context<P>,\n) -> omnia_sdk::Result<()> {{\n    let provider = \
-             context.provider();\n{invalid}{unstored}{unsent}    let Ok(()) = audit(provider, \
-             &order).await else {{ return Err(bad_request!(\"unaudited\")) }};\n    Ok(())\n}}\n"
+             String,\n}}\n\npub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> \
+             {{\n{invalid}{unstored}{unsent}    let Ok(()) = audit(&order).await else {{ return \
+             Err(bad_request!(\"unaudited\")) }};\n    Ok(())\n}}\n"
         );
         project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
         project.write("crates/orders/src/reading.rs", &module);
@@ -6308,12 +6261,8 @@ async fn omnia_swallowed_err() {
             1,
             [edit_files(&[
                 ("crates/orders/src/reading.rs", invalid, "    let order = validate(&input)?;\n"),
-                (
-                    "crates/orders/src/reading.rs",
-                    unstored,
-                    "    remember(provider, &order).await?;\n",
-                ),
-                ("crates/orders/src/reading.rs", unsent, "    notify(provider, &order).await?;\n"),
+                ("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
+                ("crates/orders/src/reading.rs", unsent, "    notify(&order).await?;\n"),
             ])],
         );
 
@@ -6351,7 +6300,7 @@ async fn omnia_swallowed_err() {
         let repaired = text(&project, "crates/orders/src/reading.rs");
         assert!(
             repaired.contains("let order = validate(&input)?;")
-                && repaired.contains("notify(provider, &order).await?;")
+                && repaired.contains("notify(&order).await?;")
                 && !repaired.contains("return Ok(())"),
             "{repaired}"
         );
@@ -6362,12 +6311,10 @@ async fn omnia_swallowed_err() {
         let invalid = "    let Ok(order) = validate(&input)\n        .await\n    else {\n        return \
                        Ok(());\n    };\n";
         let module = format!(
-            "//! Reads orders.\n\nuse omnia_sdk::api::Context;\nuse omnia_sdk::{{HttpRequest, \
-             StateStore}};\n\n/// An order as the wire carries it.\n#[derive(serde::Deserialize)]\npub \
-             struct Order {{\n    /// Its id.\n    pub id: String,\n}}\n\npub(crate) async fn \
-             on_placed<P: HttpRequest + StateStore>(\n    input: Order, context: Context<P>,\n) -> \
-             omnia_sdk::Result<()> {{\n    let provider = context.provider();\n{invalid}    \
-             remember(provider, &order).await?;\n    Ok(())\n}}\n"
+            "//! Reads orders.\n\n/// An order as the wire carries it.\n#[derive(serde::Deserialize)]\n\
+             pub struct Order {{\n    /// Its id.\n    pub id: String,\n}}\n\npub(crate) async fn \
+             on_placed(input: Order) -> omnia_sdk::Result<()> {{\n{invalid}    \
+             remember(&order).await?;\n    Ok(())\n}}\n"
         );
         project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
         project.write("crates/orders/src/reading.rs", &module);
@@ -6457,7 +6404,7 @@ async fn omnia_format_setting() {
 #[tokio::test]
 async fn omnia_module_unparsed() {
     let project = omnia_tree().await;
-    let unterminated = "    let key = format!(\"orders/{id}\")\n";
+    let unterminated = "    let key = format!(\"orders.{id}\")\n";
     let module = format!(
         "//! Reads orders.\n\n/// The key of an order.\n#[must_use]\npub fn key(id: &str) -> \
          String {{\n{unterminated}    key\n}}\n\npub fn run() {{}}\n"
@@ -6470,7 +6417,7 @@ async fn omnia_module_unparsed() {
             [edit_files(&[(
                 "crates/orders/src/reading.rs",
                 unterminated,
-                "    let key = format!(\"orders/{id}\");\n",
+                "    let key = format!(\"orders.{id}\");\n",
             )])],
         )
         .calling(2, [edit_files(&[("crates/orders/src/reading.rs", "\npub fn run() {}\n", "")])]);
@@ -6508,15 +6455,9 @@ async fn omnia_module_unparsed() {
         "the repaired module is read by every rule: {lifecycle}"
     );
     assert!(
-        text(&project, "crates/orders/src/reading.rs").contains("format!(\"orders/{id}\");"),
+        text(&project, "crates/orders/src/reading.rs").contains("format!(\"orders.{id}\");"),
         "the syntax is repaired"
     );
-}
-
-fn line_of(text: &str, needle: &str) -> usize {
-    text.lines()
-        .position(|line| line.contains(needle))
-        .map_or_else(|| panic!("`{needle}` is a line of:\n{text}"), |index| index + 1)
 }
 
 // A later serial slice of a part (`index > 1`) extends the held module and
@@ -6535,8 +6476,6 @@ async fn omnia_serial_extend() {
         0,
         [edit_files(&[
             ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-            ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-            ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
             ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         ])],
     );
@@ -6570,12 +6509,11 @@ async fn omnia_serial_extend() {
     let expected_module = format!(
         "{}\n\npub(crate) const ORDERS: &str = \"/orders\";\n\n/// The output of `GET \
          /orders`.\n#[derive(Debug, Serialize)]\npub struct ListOutput {{}}\n\n// REQ-002 \
-         orders.list: Lists every order.\npub(crate) async fn list<P>(context: Context<P>) -> \
-         Result<Json<ListOutput>>\nwhere\n    P: Capabilities,\n{{\n    let _ = &context;\n    \
-         todo!(\"REQ-002 orders.list: the handler\")\n}}\n\n// REQ-003 orders.count: Counts the \
-         orders.\n/// The behaviour `orders.count` states.\n///\n/// # Errors\n///\n/// As the \
-         requirement states.\npub fn count() -> Result<()> {{\n    todo!(\"REQ-003 orders.count: \
-         the behaviour\")\n}}\n",
+         orders.list: Lists every order.\npub(crate) async fn list() -> Result<Json<ListOutput>> \
+         {{\n    todo!(\"REQ-002 orders.list: the handler\")\n}}\n\n// REQ-003 orders.count: \
+         Counts the orders.\n/// The behaviour `orders.count` states.\n///\n/// # Errors\n///\n/// \
+         As the requirement states.\npub fn count() -> Result<()> {{\n    todo!(\"REQ-003 \
+         orders.count: the behaviour\")\n}}\n",
         held_module
             .replace(
                 "Handlers::new().route(ORDERS_ID, get(read))",
@@ -6593,9 +6531,10 @@ async fn omnia_serial_extend() {
         "{}\n\n// REQ-002 orders.list: Every order is listed\n//   Given an order 42\n//   When GET \
          /orders is called\n//   Then the orders are answered\n#[tokio::test]\n#[ignore = \
          \"REQ-002 Every order is listed: unfilled\"]\nasync fn every_order_is_listed() {{\n    \
-         let request = Request::get(\"/orders\").body(Body::empty()).expect(\"request\");\n    \
-         let (status, body) = call(&provider(), request).await;\n    let _ = (&status, &body);\n    \
-         todo!(\"REQ-002 Every order is listed: arrange, act, assert\")\n}}\n",
+         let runtime = boot(backends().await).await;\n    let request = \
+         Request::get(\"/orders\").body(Bytes::new()).expect(\"request\");\n    let (status, \
+         body) = call(&runtime, request).await;\n    runtime.shutdown();\n    let _ = (&status, \
+         &body);\n    todo!(\"REQ-002 Every order is listed: arrange, act, assert\")\n}}\n",
         held_tests.trim_end()
     );
     assert_eq!(
@@ -6663,7 +6602,7 @@ async fn omnia_serial_routes() {
     let module = text(&project, "crates/orders/src/reading.rs");
     assert!(
         module.contains(
-            "pub(crate) fn handlers<P: Capabilities>() -> Handlers<P> {\n    \
+            "pub(crate) fn handlers() -> Handlers {\n    \
              Handlers::new().route(ORDERS_ID, get(read))\n}\n"
         ),
         "a held module with no `handlers()` yet gains `handlers()` on the first routed slice: \
@@ -6791,8 +6730,6 @@ async fn omnia_unwired_handler() {
             0,
             [edit_files(&[
                 ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                ("crates/orders/src/reading.rs", OMNIA_BOUND, OMNIA_BOUND_NARROWED),
-                ("crates/orders/src/reading.rs", OMNIA_SDK_USE, OMNIA_SDK_USE_NARROWED),
                 ("crates/orders/src/reading.rs", chained, unchained),
                 ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],

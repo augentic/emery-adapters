@@ -25,78 +25,6 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
-[policy.omnia]
-audit-as-crates-io = false
-
-[policy.omnia-backend]
-audit-as-crates-io = false
-
-[policy.omnia-cli]
-audit-as-crates-io = false
-
-[policy.omnia-compile]
-audit-as-crates-io = false
-
-[policy.omnia-core]
-audit-as-crates-io = false
-
-[policy.omnia-guest-macros]
-audit-as-crates-io = false
-
-[policy.omnia-host-macros]
-audit-as-crates-io = false
-
-[policy.omnia-link]
-audit-as-crates-io = false
-
-[policy.omnia-plugin]
-audit-as-crates-io = false
-
-[policy.omnia-sdk]
-audit-as-crates-io = false
-
-[policy.omnia-test]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-blobstore]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-config]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-docstore]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-http]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-identity]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-keyvalue]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-messaging]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-model]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-otel]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-sql]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-vault]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-vcs]
-audit-as-crates-io = false
-
-[policy.omnia-wasi-websocket]
-audit-as-crates-io = false
-
 [[exemptions.addr2line]]
 version = "0.26.1"
 criteria = "safe-to-deploy"
@@ -135,14 +63,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.aws-lc-sys]]
 version = "0.47.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.axum]]
-version = "0.8.9"
-criteria = "safe-to-deploy"
-
-[[exemptions.axum-core]]
-version = "0.5.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.base16ct]]
@@ -290,19 +210,11 @@ version = "0.2.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling]]
-version = "0.13.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.darling]]
 version = "0.20.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling]]
 version = "0.24.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.darling_core]]
-version = "0.13.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.darling_core]]
@@ -385,24 +297,12 @@ criteria = "safe-to-deploy"
 version = "2.5.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.fixedbitset]]
-version = "0.5.7"
-criteria = "safe-to-deploy"
-
 [[exemptions.flagset]]
 version = "0.4.7"
 criteria = "safe-to-deploy"
 
 [[exemptions.flate2]]
 version = "1.1.11"
-criteria = "safe-to-deploy"
-
-[[exemptions.fromenv]]
-version = "0.1.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.fromenv-derive]]
-version = "0.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fs-set-times]]
@@ -474,7 +374,7 @@ version = "0.4.15"
 criteria = "safe-to-deploy"
 
 [[exemptions.hyper]]
-version = "1.12.0"
+version = "1.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.hyper-rustls]]
@@ -577,6 +477,18 @@ criteria = "safe-to-deploy"
 version = "1.0.18"
 criteria = "safe-to-deploy"
 
+[[exemptions.jiff]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.jiff-core]]
+version = "1.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.jiff-static]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.jni]]
 version = "0.22.4"
 criteria = "safe-to-deploy"
@@ -618,7 +530,7 @@ version = "1.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.libsqlite3-sys]]
-version = "0.39.1"
+version = "0.40.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.litemap]]
@@ -643,10 +555,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.manyhow-macros]]
 version = "0.14.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.matchit]]
-version = "0.8.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.maybe-owned]]
@@ -709,6 +617,102 @@ criteria = "safe-to-deploy"
 version = "0.1.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.omnia]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-cli]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-compile]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-core]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-guest-macros]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-host-macros]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-link]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-plugin]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-sdk]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-test]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-blobstore]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-config]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-docstore]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-http]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-identity]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-keyvalue]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-messaging]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-model]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-otel]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-sql]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-types]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-vault]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-vcs]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.omnia-wasi-websocket]]
+version = "0.38.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.once_cell]]
 version = "1.12.0"
 criteria = "safe-to-deploy"
@@ -738,35 +742,35 @@ version = "1.2.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_allocator]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast_macros]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ast_visit]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_data_structures]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_diagnostics]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_ecmascript]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_estree]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_index]]
@@ -774,27 +778,23 @@ version = "5.0.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_parser]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_regular_expression]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_span]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_str]]
-version = "0.157.0"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.oxc_syntax]]
-version = "0.157.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.petgraph]]
-version = "0.8.3"
+version = "0.161.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.phf]]
@@ -922,35 +922,35 @@ version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_ast]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_parser]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_python_trivia]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_source_file]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_text_size]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_unicode_names2]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.ruff_unicode_names2_generator]]
-version = "0.0.21"
+version = "0.0.23"
 criteria = "safe-to-deploy"
 
 [[exemptions.rusqlite]]
-version = "0.41.1"
+version = "0.43.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rustc-hash]]
@@ -1086,7 +1086,7 @@ version = "0.8.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.sqlite-wasm-rs]]
-version = "0.6.2"
+version = "0.6.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.stable_deref_trait]]
@@ -1174,7 +1174,7 @@ version = "0.7.20"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml]]
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml_writer]]
@@ -1286,11 +1286,11 @@ version = "0.2.130"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasm-pkg-client]]
-version = "0.16.1"
+version = "0.16.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasm-pkg-common]]
-version = "0.16.1"
+version = "0.16.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasm-streams]]

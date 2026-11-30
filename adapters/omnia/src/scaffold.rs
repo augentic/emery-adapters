@@ -223,11 +223,11 @@ impl Scaffold {
     // Every file the scaffold wrote or found and every list it holds a line
     // in, each with what a whole write of it must keep, sorted by path: a
     // module its requirement ids and the items the scaffold named, a test
-    // file its ids and its tests, and a manifest, an entry, a list, or a
-    // table's data file every line it holds, so a list is added to and
-    // never cut; and, for a module or a test file the scaffold wrote, each
-    // marker it laid under the key the brief quotes, so the turn fills a
-    // marker by naming it.
+    // file its ids and its tests, and a manifest, an entry, a fixed harness
+    // file, a list, or a table's data file every line it holds, so a list is
+    // added to and never cut; and, for a module or a test file the scaffold
+    // wrote, each marker it laid under the key the brief quotes, so the turn
+    // fills a marker by naming it.
     fn guarded(&self) -> Vec<Guarded> {
         let mut keeps: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut markers: BTreeMap<&str, Vec<Marker>> = BTreeMap::new();

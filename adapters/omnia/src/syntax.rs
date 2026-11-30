@@ -1,13 +1,13 @@
 //! What the scaffold and the checks read of Rust through `syn`: the parse, the lines, and the shapes several rules share.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::mem;
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 use syn::{
-    Expr, ExprLit, ExprMethodCall, FnArg, Item, ItemFn, ItemUse, Lit, LitStr, Macro, MetaList,
-    Path, Type, UseTree, Visibility,
+    Expr, ExprLit, ExprMethodCall, FnArg, GenericArgument, Item, ItemFn, ItemUse, Lit, LitStr,
+    Macro, MetaList, Path, PathArguments, ReturnType, Type, UseTree, Visibility,
 };
 
 // Where `syn` refused a file, and why.
@@ -16,14 +16,14 @@ pub struct Unparsed {
     pub message: String,
 }
 
-// Every name a file mentions: each identifier at the first line it stands
-// on, and each path of two or more segments, read from the syntax tree and
+// Every name a file mentions: each identifier, and each path of two or
+// more segments at the line it starts on, read from the syntax tree and
 // from the token streams of its macros and attribute lists. A name inside a
 // string literal or a comment is no mention.
 #[derive(Default)]
 pub struct Mentions {
-    idents: BTreeMap<String, usize>,
-    paths: Vec<Vec<String>>,
+    idents: BTreeSet<String>,
+    paths: Vec<(usize, Vec<String>)>,
 }
 
 impl Mentions {
@@ -35,42 +35,46 @@ impl Mentions {
 
     // Whether `name` stands anywhere as an identifier.
     pub fn contains(&self, name: &str) -> bool {
-        self.idents.contains_key(name)
-    }
-
-    // The first line `name` stands on as an identifier.
-    pub fn first(&self, name: &str) -> Option<usize> {
-        self.idents.get(name).copied()
+        self.idents.contains(name)
     }
 
     // Whether a path leads with `head` and goes on, `<head>::<item>`.
     pub fn path_leads(&self, head: &str) -> bool {
-        self.paths.iter().any(|path| path.first().is_some_and(|first| first == head))
+        self.paths.iter().any(|(_, path)| path.first().is_some_and(|first| first == head))
     }
 
-    // Whether a path ends with `tail`, `<stem>::router`.
+    // Whether a path ends with `tail`, `<stem>::handlers`.
     pub fn path_ends(&self, tail: &[&str]) -> bool {
-        self.paths.iter().any(|path| {
-            path.len() >= tail.len()
-                && path.iter().rev().zip(tail.iter().rev()).all(|(segment, name)| segment == name)
-        })
+        self.first_path_ending(tail).is_some()
+    }
+
+    // The earliest line of a path ending with `tail`, `messaging::default`.
+    pub fn first_path_ending(&self, tail: &[&str]) -> Option<usize> {
+        self.paths
+            .iter()
+            .filter(|(_, path)| {
+                path.len() >= tail.len()
+                    && path
+                        .iter()
+                        .rev()
+                        .zip(tail.iter().rev())
+                        .all(|(segment, name)| segment == name)
+            })
+            .map(|(at, _)| *at)
+            .min()
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &[String]> {
-        self.paths.iter().map(Vec::as_slice)
+        self.paths.iter().map(|(_, path)| path.as_slice())
     }
 
     fn ident(&mut self, ident: &Ident) {
-        let at = line(ident.span());
-        self.idents
-            .entry(ident.to_string())
-            .and_modify(|first| *first = (*first).min(at))
-            .or_insert(at);
+        self.idents.insert(ident.to_string());
     }
 
-    fn path(&mut self, segments: Vec<String>) {
+    fn path(&mut self, at: usize, segments: Vec<String>) {
         if segments.len() > 1 {
-            self.paths.push(segments);
+            self.paths.push((at, segments));
         }
     }
 
@@ -78,30 +82,34 @@ impl Mentions {
     // tokens: a macro's arguments, an attribute list's.
     fn tokens(&mut self, stream: TokenStream) {
         let mut path: Vec<String> = Vec::new();
+        let mut path_line = 0;
         let mut colons = 0;
         for token in stream {
             match token {
                 TokenTree::Ident(ident) => {
                     self.ident(&ident);
                     if colons != 2 {
-                        self.path(mem::take(&mut path));
+                        self.path(path_line, mem::take(&mut path));
+                    }
+                    if path.is_empty() {
+                        path_line = line(ident.span());
                     }
                     path.push(ident.to_string());
                     colons = 0;
                 }
                 TokenTree::Punct(punct) if punct.as_char() == ':' => colons += 1,
                 TokenTree::Group(group) => {
-                    self.path(mem::take(&mut path));
+                    self.path(path_line, mem::take(&mut path));
                     colons = 0;
                     self.tokens(group.stream());
                 }
                 TokenTree::Punct(_) | TokenTree::Literal(_) => {
-                    self.path(mem::take(&mut path));
+                    self.path(path_line, mem::take(&mut path));
                     colons = 0;
                 }
             }
         }
-        self.path(path);
+        self.path(path_line, path);
     }
 }
 
@@ -111,15 +119,16 @@ impl<'ast> Visit<'ast> for Mentions {
     }
 
     fn visit_path(&mut self, node: &'ast Path) {
-        self.path(node.segments.iter().map(|segment| segment.ident.to_string()).collect());
+        let at = node.segments.first().map_or(0, |segment| line(segment.ident.span()));
+        self.path(at, node.segments.iter().map(|segment| segment.ident.to_string()).collect());
         visit::visit_path(self, node);
     }
 
     fn visit_item_use(&mut self, node: &'ast ItemUse) {
         let mut paths = Vec::new();
         use_paths(&node.tree, &mut Vec::new(), &mut paths);
-        for path in paths {
-            self.path(path);
+        for (at, path) in paths {
+            self.path(at, path);
         }
         visit::visit_item_use(self, node);
     }
@@ -136,8 +145,8 @@ impl<'ast> Visit<'ast> for Mentions {
 }
 
 // Every path a `use` tree imports, `use a::{b::c, d}` being `a::b::c` and
-// `a::d`, a glob's last segment `*`.
-fn use_paths(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+// `a::d`, a glob's last segment `*`, each at its leaf's line.
+fn use_paths(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<(usize, Vec<String>)>) {
     let leaf = |prefix: &[String], last: &str| {
         prefix.iter().cloned().chain([last.to_owned()]).collect::<Vec<_>>()
     };
@@ -147,9 +156,13 @@ fn use_paths(tree: &UseTree, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>
             use_paths(&path.tree, prefix, out);
             prefix.pop();
         }
-        UseTree::Name(name) => out.push(leaf(prefix, &name.ident.to_string())),
-        UseTree::Rename(rename) => out.push(leaf(prefix, &rename.ident.to_string())),
-        UseTree::Glob(_) => out.push(leaf(prefix, "*")),
+        UseTree::Name(name) => {
+            out.push((line(name.ident.span()), leaf(prefix, &name.ident.to_string())));
+        }
+        UseTree::Rename(rename) => {
+            out.push((line(rename.ident.span()), leaf(prefix, &rename.ident.to_string())));
+        }
+        UseTree::Glob(glob) => out.push((line(glob.star_token.span), leaf(prefix, "*"))),
         UseTree::Group(group) => {
             for item in &group.items {
                 use_paths(item, prefix, out);
@@ -580,26 +593,26 @@ pub fn holds_todo(block: &syn::Block) -> bool {
     todos.0
 }
 
-// Every `pub(crate) async fn(<context>: Context<..>, ..)` handler in
-// `file` that `handlers()` names in no `.route(..)`, `.topic(..)`, or
-// `.topic_with(..)`, at its line.
+// Every `pub(crate) async fn` handler or consumer in `file` that
+// `handlers()` names in no `.route(..)`, `.topic(..)`, or `.topic_with(..)`,
+// and that no other function in `file` calls, at its line.
 pub fn unregistered_handlers(file: &syn::File) -> Vec<(usize, String)> {
-    let registered: BTreeSet<String> = file
+    let per_fn: Vec<(String, BTreeSet<String>)> = file
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Fn(item) if item.sig.ident == "handlers" => Some(Idents::of(&item.block)),
+            Item::Fn(item) => Some((item.sig.ident.to_string(), Idents::of(&item.block))),
             _ => None,
         })
-        .flatten()
         .collect();
     file.items
         .iter()
         .filter_map(|item| {
             let Item::Fn(item) = item else { return None };
             let name = item.sig.ident.to_string();
-            (is_handler_fn(item) && !registered.contains(&name))
-                .then(|| (line(item.sig.fn_token.span), name))
+            let referenced =
+                per_fn.iter().any(|(owner, idents)| owner != &name && idents.contains(&name));
+            (is_handler_fn(item) && !referenced).then(|| (line(item.sig.fn_token.span), name))
         })
         .collect()
 }
@@ -621,14 +634,78 @@ impl<'ast> Visit<'ast> for Idents {
     }
 }
 
-// A handler takes the context first: a `pub(crate) async fn` whose first
-// parameter is a `Context<..>`.
-pub fn is_handler_fn(item: &ItemFn) -> bool {
+const EXTRACTORS: &[&str] =
+    &["Context", "HeaderMap", "Json", "Metadata", "Path", "Query", "Request"];
+
+const RESPONSES: &[&str] = &["Bytes", "Html", "Json", "Message", "Response", "StatusCode"];
+
+// A route handler or topic consumer in a part: a `pub(crate) async fn`
+// taking owned extractors or a delivery input (never `&self` or `&T`) and
+// either extracting from the request or returning a response or consumer
+// unit inside `Result`.
+fn is_handler_fn(item: &ItemFn) -> bool {
     if !is_crate(&item.vis) || item.sig.asyncness.is_none() {
         return false;
     }
-    let Some(FnArg::Typed(first)) = item.sig.inputs.first() else {
+    let mut has_extractor = false;
+    for arg in &item.sig.inputs {
+        let FnArg::Typed(typed) = arg else { return false };
+        if matches!(&*typed.ty, Type::Reference(_)) {
+            return false;
+        }
+        if let Type::Path(ty) = &*typed.ty
+            && EXTRACTORS.iter().any(|name| path_ends(&ty.path, &[name]))
+        {
+            has_extractor = true;
+        }
+    }
+    let ReturnType::Type(_, output) = &item.sig.output else {
         return false;
     };
-    matches!(&*first.ty, Type::Path(ty) if path_ends(&ty.path, &["Context"]))
+    has_extractor || is_handler_output(output, !item.sig.inputs.is_empty())
+}
+
+fn is_handler_output(ty: &Type, has_inputs: bool) -> bool {
+    let ok = unwrap_result_ok(ty).unwrap_or(ty);
+    match ok {
+        Type::ImplTrait(_) => true,
+        Type::Tuple(tuple) if tuple.elems.is_empty() => has_inputs,
+        Type::Tuple(tuple) => tuple.elems.iter().any(is_response_type),
+        _ => is_response_type(ok),
+    }
+}
+
+fn unwrap_result_ok(ty: &Type) -> Option<&Type> {
+    let Type::Path(type_path) = ty else { return None };
+    let segment = type_path.path.segments.last()?;
+    if segment.ident != "Result" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    match args.args.first()? {
+        GenericArgument::Type(ok) => Some(ok),
+        _ => None,
+    }
+}
+
+fn is_response_type(ty: &Type) -> bool {
+    let Type::Path(type_path) = ty else { return false };
+    if RESPONSES.iter().any(|name| path_ends(&type_path.path, &[name])) {
+        return true;
+    }
+    let Some(segment) = type_path.path.segments.last() else {
+        return false;
+    };
+    segment.ident == "Option"
+        && matches!(
+            &segment.arguments,
+            PathArguments::AngleBracketed(args)
+                if matches!(
+                    args.args.first(),
+                    Some(GenericArgument::Type(Type::Path(inner)))
+                        if path_ends(&inner.path, &["Message"])
+                )
+        )
 }

@@ -978,8 +978,10 @@ fn literal(expr: &Expression<'_>) -> bool {
         }
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => !p.method && literal(&p.value),
-                ObjectPropertyKind::SpreadProperty(_) => false,
+                ObjectPropertyKind::ObjectProperty(p) => literal(&p.value),
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    false
+                }
             })
         }
         Expression::UnaryExpression(unary) => {
@@ -1055,8 +1057,9 @@ fn settings(expr: &Expression<'_>) -> bool {
                 match property {
                     ObjectPropertyKind::ObjectProperty(p) => {
                         any |= literal(&p.value);
-                        all &= p.method || plain(&p.value);
+                        all &= plain(&p.value);
                     }
+                    ObjectPropertyKind::MethodProperty(_) => {}
                     ObjectPropertyKind::SpreadProperty(_) => all = false,
                 }
             }
@@ -1087,8 +1090,10 @@ fn table(expr: &Expression<'_>) -> bool {
     match bare(expr) {
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => !p.method && datum(&p.value),
-                ObjectPropertyKind::SpreadProperty(_) => false,
+                ObjectPropertyKind::ObjectProperty(p) => datum(&p.value),
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    false
+                }
             })
         }
         Expression::ArrayExpression(array) => {
@@ -1343,7 +1348,8 @@ fn fn_valued(expr: &Expression<'_>) -> bool {
         Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => true,
         Expression::ObjectExpression(object) => {
             object.properties.iter().any(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => p.method || fn_valued(&p.value),
+                ObjectPropertyKind::ObjectProperty(p) => fn_valued(&p.value),
+                ObjectPropertyKind::MethodProperty(_) => true,
                 ObjectPropertyKind::SpreadProperty(_) => false,
             })
         }

@@ -160,7 +160,7 @@ impl Target {
                     unrun("cargo test", "the lint failed")
                 };
                 let guest = if tests.passed() {
-                    host_check(export, "cargo build", &["--target", "wasm32-wasip2"])
+                    host_check(export, "cargo build", &["--target", "wasm32-wasip3"])
                 } else if linted {
                     unrun("cargo build", "the tests failed")
                 } else {
@@ -280,7 +280,7 @@ impl Target {
                         }
                         let text = code_lines(&fs::read_to_string(&path)?);
                         if part != "lib"
-                            && text.contains("Context<")
+                            && declares_handler(&text)
                             && !spells_word(&entry, &format!("{part}::handlers"))
                         {
                             unreached.push(format!("crates/{stem}/src/{part}.rs"));
@@ -418,6 +418,10 @@ fn code_lines(text: &str) -> String {
     text.split_inclusive('\n')
         .map(|line| if line.trim_start().starts_with("//") { "\n" } else { line })
         .collect()
+}
+
+fn declares_handler(text: &str) -> bool {
+    text.contains("fn handlers(") || text.contains("pub(crate) async fn ")
 }
 
 // Whether `text` reaches into the crate `name`: `name::` spelled at the
@@ -651,10 +655,8 @@ impl Fidelity {
         // the tests the tree declares, against the covered scenarios
         let names = target.test_names(&export)?;
         let integrated = build.integrated();
-        let requirements = spec
-            .and_then(|spec| spec["requirements"].as_array())
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let requirements =
+            spec.and_then(|spec| spec["requirements"].as_array()).map_or_default(Vec::as_slice);
         let scenarios = scenarios_of(requirements, &integrated, &names);
 
         // the modules the lists do not reach, the routes they mount, the
@@ -884,8 +886,8 @@ pub struct HostCheck {
 }
 
 impl HostCheck {
-    fn passed(&self) -> bool {
-        self.exit == Some(0)
+    pub const fn passed(&self) -> bool {
+        matches!(self.exit, Some(0))
     }
 
     // The one line of the note the table shows: the TAP counts for Node's
@@ -941,7 +943,7 @@ pub fn scenarios_of(
             continue;
         }
         let stem = requirement["subject"].as_str().and_then(stem).unwrap_or("").to_owned();
-        let listed = requirement["scenarios"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let listed = requirement["scenarios"].as_array().map_or_default(Vec::as_slice);
         for scenario in listed {
             scenarios.push(Scenario {
                 stem: stem.clone(),

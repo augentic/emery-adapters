@@ -17,17 +17,16 @@ use super::settings::Settings;
 use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test, Type};
 use super::trigger;
 use super::types::{Body, DefaultFn, LaidField, LaidVariant};
-use crate::layout::{HANDLER_LIST_ANCHOR, STEM_DEPENDENCIES, STEM_MANIFEST_HEADER};
+use crate::layout::{
+    HANDLER_LIST_ANCHOR, STEM_DEPENDENCIES, stem_build_script, stem_guest, stem_manifest_header,
+    stem_test_support,
+};
 use crate::syntax;
 
 const DERIVES: &str = "Debug, Clone, PartialEq, Eq, Serialize, Deserialize";
 
 // The derives of a type a float reaches, which `Eq` cannot hold.
 const DERIVES_WITHOUT_EQ: &str = "Debug, Clone, PartialEq, Serialize, Deserialize";
-
-// The bound every scaffolded handler and consumer opens with: the turn
-// narrows it to the capabilities the body reaches.
-const BOUND: &str = "P: Capabilities";
 
 // The value a seeded setting holds until the turn fills it.
 const PLACEHOLDER: &str = "<value>";
@@ -39,7 +38,7 @@ pub fn gate_stub(gate: &Gate) -> String {
 }
 
 fn gate_stub_lines(gate: &Gate) -> Vec<String> {
-    let mut lines = vec!["let _ = (context, headers);".to_owned()];
+    let mut lines = vec!["let _ = headers;".to_owned()];
     lines.extend(marker_lines(&gate.marker()));
     lines
 }
@@ -77,6 +76,7 @@ pub fn stub(names: &[String], marker: &str) -> String {
 fn stub_lines(names: &[String], marker: &str) -> Vec<String> {
     let borrowed: Vec<String> = names.iter().map(|name| format!("&{name}")).collect();
     let borrow = match borrowed.as_slice() {
+        [] => return marker_lines(marker),
         [one] => format!("let _ = {one};"),
         several => format!("let _ = ({});", several.join(", ")),
     };
@@ -100,8 +100,11 @@ impl Stem {
     pub fn render(&self, kind: Kind) -> String {
         match kind {
             Kind::Manifest => self.render_manifest(),
+            Kind::Build => stem_build_script(&self.dir),
+            Kind::Guest => stem_guest(&self.dir),
             Kind::Entry => self.render_entry(),
             Kind::Module => self.render_module(),
+            Kind::Support => stem_test_support(&self.dir),
             Kind::Tests => self.render_tests(),
         }
     }
@@ -114,11 +117,7 @@ impl Stem {
             STEM_DEPENDENCIES.iter().map(|name| dependency_line(name)).collect();
         dependencies.extend(self.dependencies());
         dependencies.sort_by(|a, b| dependency_name(a).cmp(dependency_name(b)));
-        format!(
-            "{}\n{}\n",
-            STEM_MANIFEST_HEADER.replace("<package>", &self.package).replace("<stem>", &self.name),
-            dependencies.join("\n")
-        )
+        format!("{}\n{}\n", stem_manifest_header(&self.dir), dependencies.join("\n"))
     }
 
     // The stem's entry, as the layout reference spells it, with the part in
@@ -130,17 +129,15 @@ impl Stem {
             String::new(),
             format!("The `{}` stem.", self.name),
         ]));
-        source.push(Item::Mods(vec![self.part.clone()]));
+        source.push(Item::Mods(Vis::Pub, vec![self.part.clone()]));
         let mut uses = Uses::default();
-        uses.add("omnia_sdk", &["Capabilities"]);
-        uses.add("omnia_sdk::api", &["Handlers"]);
+        uses.add("omnia_sdk", &["Handlers"]);
         source.push(uses);
         source.push(
             Fn::new("handlers")
-                .docs(["The stem's handlers, merged onto the root routers."])
+                .docs(["The stem's handlers, merged onto the root router."])
                 .vis(Vis::Pub)
-                .generics("<P: Capabilities>")
-                .returns("Handlers<P>")
+                .returns("Handlers")
                 .body(["Handlers::from([])"]),
         );
         let text = source.render();
@@ -188,24 +185,21 @@ impl Stem {
         source.render()
     }
 
-    // The test file: the prelude the scenarios act through, each helper
-    // only where a test calls it, then one ignored test per scenario.
+    // The test file: the host harness module, the prelude the scenarios act
+    // through, each helper only where a test calls it, then one ignored test
+    // per scenario.
     fn render_tests(&self) -> String {
         let sending = self.sending();
-        let delivering = self.delivering();
-        let ident = self.package.replace('-', "_");
 
         let mut source = Source::default();
         source.push(Doc::new([format!(
-            "The acceptance scenarios of the `{}` part of the `{}` stem, over the guest doubles.",
+            "The acceptance scenarios of the `{}` part of the `{}` stem, over the host backends.",
             self.part, self.name
         )]));
+        source.push(Item::Mods(Vis::Private, vec!["support".to_owned()]));
         source.push(self.test_imports());
 
-        source.push(provider(&self.seeded()));
-        if sending || delivering {
-            source.push(router(&ident));
-        }
+        source.push(backends(&self.seeded()));
         if sending {
             source.push(call());
         }
@@ -257,21 +251,16 @@ impl Stem {
         if let Some(path) = self.gating.as_ref().and_then(Gating::imported) {
             uses.add(path, &[Gate::ERROR, Gate::FN]);
         }
-        if routed || consuming {
-            uses.add("omnia_sdk::api", &["Context", "Handlers"]);
-        }
         let tabled = self.types.iter().any(|design_type| design_type.body.is_table());
+        let ungated = self.handlers.iter().any(|handler| !handler.gated);
         let mut sdk = Vec::new();
-        if routed || consuming {
-            sdk.push("Capabilities");
-        }
-        if laying {
-            sdk.push("Config");
-        }
         if tabled {
             sdk.push("Error");
         }
-        if routed || consuming || tabled || !self.functions.is_empty() {
+        if routed || consuming {
+            sdk.push("Handlers");
+        }
+        if ungated || consuming || tabled || !self.functions.is_empty() {
             sdk.push("Result");
         }
         if self.settings.is_some() || self.laid_gate().is_some_and(|gate| gate.settings.is_some()) {
@@ -304,8 +293,7 @@ impl Stem {
             .collect();
         Fn::new("handlers")
             .vis(Vis::Crate)
-            .generics("<P: Capabilities>")
-            .returns("Handlers<P>")
+            .returns("Handlers")
             .body(Chain::new("Handlers::new()", calls).tail(0))
     }
 
@@ -381,8 +369,9 @@ impl Stem {
     }
 
     // Extends the held `text` of a test file for a later serial slice of the
-    // part: inserts missing imports and helpers (`router`, `call`), and
-    // appends the slice's new ignored scenario tests at the end of the file.
+    // part: inserts missing `mod support;`, imports, and helpers (`backends`,
+    // `call`), and appends the slice's new ignored scenario tests at the end
+    // of the file.
     pub fn extend_tests(&self, text: &str) -> String {
         if self.scenarios.is_empty() {
             return text.to_owned();
@@ -391,14 +380,11 @@ impl Stem {
         let mut next = text.to_owned();
         let uses = missing_uses(self.test_imports(), parsed.as_ref());
         insert_uses(&mut next, uses, parsed.as_ref());
+        ensure_support_mod(&mut next, parsed.as_ref());
 
-        let ident = self.package.replace('-', "_");
         let mut appended = Source::default();
-        if !self.held_fn("provider") {
-            appended.push(provider(&self.seeded()));
-        }
-        if (self.sending() || self.delivering()) && !self.held_fn("router") {
-            appended.push(router(&ident));
+        if !self.held_fn("backends") {
+            appended.push(backends(&self.seeded()));
         }
         if self.sending() && !self.held_fn("call") {
             appended.push(call());
@@ -428,7 +414,6 @@ impl Stem {
             .any(|test| matches!(&test.act, Act::Route(route) if self.gates(route)));
         let mut uses = Uses::default();
         if sending {
-            uses.add("axum::body", &["Body"]);
             let mut headers = Vec::new();
             if with_gate {
                 headers.push("AUTHORIZATION");
@@ -438,26 +423,28 @@ impl Stem {
             }
             uses.add("axum::http::header", &headers);
             uses.add("axum::http", &["Request", "StatusCode"]);
+            uses.add("bytes", &["Bytes"]);
         }
         if delivering {
             uses.add("common", &["topic"]);
         }
-        if sending || delivering {
-            uses.add("omnia_sdk::api", &["Client", "Router"]);
-        }
-        let mut doubles = vec!["Provider"];
-        if !self.seeded().is_empty() {
-            doubles.push("MapConfig");
-        }
         if sending {
-            doubles.push("send");
+            uses.add("omnia", &["Provides", "Runtime"]);
+        }
+        let mut host = vec!["Backends"];
+        if sending {
+            host.push("send");
         }
         if delivering {
-            doubles.push("deliver");
+            host.push("deliver");
         }
-        uses.add("omnia_test::guest", &doubles);
+        uses.add("omnia_test::host", &host);
         if sending {
+            uses.add("omnia_wasi_http", &["WasiHttp"]);
             uses.add("serde_json", &["Value"]);
+        }
+        if sending || delivering {
+            uses.add("support", &["boot"]);
         }
         uses
     }
@@ -469,32 +456,32 @@ fn dependency_name(line: &str) -> &str {
     line.split(['.', ' ', '=']).next().unwrap_or(line)
 }
 
-// The doubles every scenario starts from, each setting the part reads
+// The backends every scenario starts from, each setting the part reads
 // seeded with a placeholder the turn fills.
-fn provider(keys: &[&str]) -> Fn {
-    let item = Fn::new("provider").returns("Provider");
+fn backends(keys: &[&str]) -> Fn {
+    let item = Fn::new("backends").asynchronous().returns("Backends");
     if keys.is_empty() {
         return item
             .comments([
-                "The doubles every scenario starts from: set a setting or a response on them in \
+                "The backends every scenario starts from: set a setting or a double on them in \
                  the arrangement.",
             ])
-            .body(["Provider::default()"]);
+            .body(["Backends::defaults().await"]);
     }
     let seeds: Vec<String> =
         keys.iter().map(|key| format!("(\"{}\", \"{PLACEHOLDER}\")", escape(key))).collect();
     let inline = format!("[{}]", seeds.join(", "));
-    let joined = format!("Provider::default().config(MapConfig::default().with({inline}))");
+    let joined = format!("Backends::defaults().await.config({inline})");
     let body = if joined.chars().count() <= BODY_WIDTH {
         vec![joined]
     } else {
         let mut lines = seeded(&seeds, &inline);
-        lines.push("Provider::default().config(MapConfig::default().with(settings))".to_owned());
+        lines.push("Backends::defaults().await.config(settings)".to_owned());
         lines
     };
     item.comments([
-        "The doubles every scenario starts from, the part's settings seeded: give each its",
-        "value for the scenarios, and set a response on the doubles in the arrangement.",
+        "The backends every scenario starts from, the part's settings seeded: give each its",
+        "value for the scenarios, and set a double on the backends in the arrangement.",
     ])
     .body(body)
 }
@@ -515,28 +502,21 @@ fn seeded(seeds: &[String], inline: &str) -> Vec<String> {
     lines
 }
 
-// The stem's router over the doubles, built as the guest builds it.
-fn router(ident: &str) -> Fn {
-    Fn::new("router")
-        .comments(["The stem's router over the doubles, as the guest builds it."])
-        .params(["provider: &Provider"])
-        .returns("Router<Provider>")
-        .body([format!("{ident}::handlers().with_state(Client::new(provider.clone()))")])
-}
-
-// One request through the stem's router, its body read as JSON so a test
+// One request through the stem's component, its body read as JSON so a test
 // asserts fields and never bytes.
 fn call() -> Fn {
     Fn::new("call")
         .comments([
-            "One request through the stem's router, answered as its status and its body as JSON:",
+            "One request through the stem's component, answered as its status and its body as \
+             JSON:",
             "`Value::Null` for an empty body, the text as a `Value::String` where it is not JSON.",
         ])
         .asynchronous()
-        .params(["provider: &Provider", "request: Request<Body>"])
+        .generics("<B: Provides<WasiHttp>>")
+        .params(["runtime: &Runtime<B>", "request: Request<Bytes>"])
         .returns("(StatusCode, Value)")
         .body([
-            "let response = send(&router(provider), request).await;",
+            "let response = send(runtime, request).await.expect(\"request served\");",
             "let status = response.status();",
             "let body = response.into_body();",
             "let body = if body.is_empty() {",
@@ -579,6 +559,12 @@ fn insert_uses(text: &mut String, uses: Uses, file: Option<&syn::File>) {
         *text = lines.join("\n") + "\n";
         return;
     }
+    if let Some(last) = lines.iter().rposition(|line| line.starts_with("mod ")) {
+        lines.insert(last + 1, "");
+        lines.insert(last + 2, trimmed);
+        *text = lines.join("\n") + "\n";
+        return;
+    }
     if let Some(last) = lines.iter().rposition(|line| line.starts_with("//!")) {
         lines.insert(last + 1, "");
         lines.insert(last + 2, trimmed);
@@ -586,6 +572,24 @@ fn insert_uses(text: &mut String, uses: Uses, file: Option<&syn::File>) {
         return;
     }
     *text = format!("{rendered}\n{text}");
+}
+
+fn ensure_support_mod(text: &mut String, file: Option<&syn::File>) {
+    let declared = file.map_or_else(
+        || text.lines().any(|line| line.trim() == "mod support;"),
+        |file| syntax::mods(file).iter().any(|name| name == "support"),
+    );
+    if declared {
+        return;
+    }
+    let mut lines: Vec<&str> = text.lines().collect();
+    if let Some(last) = lines.iter().rposition(|line| line.starts_with("//!")) {
+        lines.insert(last + 1, "");
+        lines.insert(last + 2, "mod support;");
+        *text = lines.join("\n") + "\n";
+    } else {
+        *text = format!("mod support;\n\n{text}");
+    }
 }
 
 fn append_source(text: &mut String, appended: &Source) {
@@ -610,8 +614,8 @@ impl Handler {
     }
 
     // Its input where the method carries a body, its output, and the
-    // handler under its requirements: the context first, then each
-    // extractor the route needs, its body the marker.
+    // handler under its requirements: each extractor the route needs, its
+    // body the marker.
     fn render(&self, source: &mut Source) {
         let route = escape(&format!("{} {}", self.route.method, self.route.path));
         if let Some(input) = &self.input {
@@ -628,7 +632,7 @@ impl Handler {
                 .attr("#[derive(Debug, Serialize)]")
                 .vis(Vis::Pub),
         );
-        let mut params = vec!["context: Context<P>".to_owned()];
+        let mut params = Vec::new();
         if self.gated {
             params.push("headers: HeaderMap".to_owned());
         }
@@ -656,7 +660,7 @@ impl Handler {
         };
         let mut body = Vec::new();
         if self.gated {
-            body.push(format!("{}(&context, &headers).await?;", Gate::FN));
+            body.push(format!("{}(&headers).await?;", Gate::FN));
         }
         body.extend(stub_lines(&self.borrowed(), &self.marker));
         source.push(
@@ -664,10 +668,8 @@ impl Handler {
                 .comments(stated(&self.stated))
                 .vis(Vis::Crate)
                 .asynchronous()
-                .generics("<P>")
                 .params(params)
                 .returns(returns)
-                .bounds([BOUND])
                 .body(body),
         );
     }
@@ -743,10 +745,8 @@ impl Gate {
         Fn::new(Self::FN)
             .vis(Vis::Pub)
             .asynchronous()
-            .generics("<P>")
-            .params(["context: &Context<P>", "headers: &HeaderMap"])
+            .params(["headers: &HeaderMap"])
             .returns(format!("std::result::Result<(), {}>", Self::ERROR))
-            .bounds(["P: Config"])
             .body(gate_stub_lines(self))
     }
 }
@@ -770,11 +770,9 @@ impl Consumer {
                 .comments(stated(&self.stated))
                 .vis(Vis::Crate)
                 .asynchronous()
-                .generics("<P>")
-                .params(["context: Context<P>".to_owned(), format!("input: {}", self.input)])
+                .params([format!("input: {}", self.input)])
                 .returns("Result<()>")
-                .bounds([BOUND])
-                .body(stub_lines(&["context".to_owned(), "input".to_owned()], &self.marker)),
+                .body(stub_lines(&["input".to_owned()], &self.marker)),
         );
     }
 }
@@ -989,7 +987,7 @@ impl Test {
 
     // The act of the scenario, laid from the typed route or topic its
     // requirement carries: the request sent, the delivery made, or the
-    // provider alone.
+    // backends alone.
     fn act_lines(&self, stem: &Stem) -> Vec<String> {
         match &self.act {
             Act::Route(route) => {
@@ -1017,6 +1015,7 @@ impl Test {
                 if gated {
                     lines.push("let authorization = \"<authorization>\";".to_owned());
                 }
+                lines.push("let runtime = boot(backends().await).await;".to_owned());
                 let target = if params.is_empty() {
                     Expr::from(format!("\"{}\"", escape(&route.path)))
                 } else {
@@ -1028,15 +1027,16 @@ impl Test {
                 }
                 if stem.sends_body(route) {
                     calls.push(Call::new(".header", ["CONTENT_TYPE", "\"application/json\""]));
-                    calls.push(Call::new(".body", ["Body::from(\"{}\")"]));
+                    calls.push(Call::new(".body", ["Bytes::from(\"{}\")"]));
                 } else {
-                    calls.push(Call::new(".body", ["Body::empty()"]));
+                    calls.push(Call::new(".body", ["Bytes::new()"]));
                 }
                 calls.push(Call::new(".expect", ["\"request\""]));
                 let receiver =
                     Call::new(format!("Request::{}", trigger::method_fn(&route.method)), [target]);
                 lines.extend(Chain::new(receiver, calls).bound(0, "request"));
-                lines.push("let (status, body) = call(&provider(), request).await;".to_owned());
+                lines.push("let (status, body) = call(&runtime, request).await;".to_owned());
+                lines.push("runtime.shutdown();".to_owned());
                 lines.push("let _ = (&status, &body);".to_owned());
                 lines
             }
@@ -1048,19 +1048,19 @@ impl Test {
                     .map_or("TOPIC", |consumer| consumer.constant.as_str());
                 let delivery = Call::new(
                     "deliver",
-                    [
-                        "&router(&provider)".to_owned(),
-                        format!("topic::{constant}"),
-                        "b\"{}\"".to_owned(),
-                    ],
+                    ["&runtime".to_owned(), format!("topic::{constant}"), "b\"{}\"".to_owned()],
                 );
-                let mut lines = vec!["let provider = provider();".to_owned()];
+                let mut lines = vec![
+                    "let backends = backends().await;".to_owned(),
+                    "let runtime = boot(backends.clone()).await;".to_owned(),
+                ];
                 lines.extend(Chain::new(delivery, Vec::new()).awaited().bound(0, "outcome"));
-                lines.push("let _ = &outcome;".to_owned());
+                lines.push("runtime.shutdown();".to_owned());
+                lines.push("let _ = (&backends, &outcome);".to_owned());
                 lines
             }
             Act::Call => {
-                vec!["let provider = provider();".to_owned(), "let _ = &provider;".to_owned()]
+                vec!["let backends = backends().await;".to_owned(), "let _ = &backends;".to_owned()]
             }
         }
     }

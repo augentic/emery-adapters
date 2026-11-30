@@ -1,157 +1,66 @@
-//! Holds a filled handler's `P` bound to the traits its body reaches, and a
-//! deployment setting to the part's `#[derive(Settings)]` struct.
+//! Holds a required deployment setting to the part's `#[derive(Settings)]` struct.
 
 use std::collections::BTreeSet;
 
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprCall, ExprMethodCall, FnArg, ItemConst, ItemFn, Lit, Pat, TypeParamBound};
+use syn::{Expr, ExprCall, ExprMatch, ExprMethodCall, ItemConst, Lit, Local, Macro, Pat};
 
 use super::{Module, Tree};
 use crate::syntax::{self, path_ends};
 
-// Each accessor of the context, with the trait it borrows the provider as.
-const ACCESSORS: &[(&str, &str)] = &[
-    ("blobs", "BlobStore"),
-    ("broadcast", "Broadcast"),
-    ("config", "Config"),
-    ("docs", "DocumentStore"),
-    ("http", "HttpRequest"),
-    ("identity", "Identity"),
-    ("model", "Model"),
-    ("plugins", "Plugins"),
-    ("publish", "Publish"),
-    ("state", "StateStore"),
-    ("tables", "TableStore"),
-    ("vault", "Vault"),
-    ("vcs", "Vcs"),
+const CONFIG_FNS: &[&str] = &["require", "get", "parse"];
+
+const REFUSAL_MACROS: &[&str] = &[
+    "bad_request",
+    "not_found",
+    "conflict",
+    "server_error",
+    "bad_gateway",
+    "bail",
+    "panic",
+    "unreachable",
 ];
 
 impl Tree<'_> {
-    pub fn broad_bounds(&self) -> Option<String> {
-        let mut lines: Vec<String> = self.modules.iter().flat_map(Module::broad_bounds).collect();
-        if lines.is_empty() {
-            return None;
-        }
-        lines.sort();
-        Some(format!(
-            "a filled handler is bounded on the traits its body reaches through the context, and \
-             no wider, since `P: Capabilities` grants every capability and hides which the \
-             handler uses: replace `P: Capabilities` on each handler named with the traits \
-             listed, `where P: StateStore + Config` for `context.state()` and \
-             `context.config()`, adding the bounds of any helper the body hands \
-             `context.provider()` to, through `edit_files`:\n{}",
-            lines.join("\n")
-        ))
-    }
-
     pub fn old_settings(&self) -> Option<String> {
         let mut lines: Vec<String> = self.modules.iter().flat_map(Module::old_settings).collect();
         if lines.is_empty() {
             return None;
         }
         lines.sort();
+        lines.dedup();
         Some(format!(
             "a deployment setting a part requires is a field of its `#[derive(Settings)]` \
-             struct, loaded once with `<Part>Settings::load(context.config()).await?`, and never \
-             a `pub(crate) const` key read through `Config::get` or a key spelled at the read: \
-             declare the struct, `#[setting(prefix = \"<PART>_\")]` over the shared prefix or \
-             `#[setting(key = \"..\")]` per field, typed as its value parses, and replace each \
-             read named through `edit_files`:\n{}",
+             struct, loaded once with `<Part>Settings::load().await?`, and never a \
+             `pub(crate) const` key read through `config::require` or `config::get`, or a key \
+             spelled at the read: declare the struct, `#[setting(prefix = \"<PART>_\")]` over \
+             the shared prefix or `#[setting(key = \"..\")]` per field, typed as its value \
+             parses, and replace each read named through `edit_files`:\n{}",
             lines.join("\n")
         ))
     }
 }
 
 impl Module {
-    fn broad_bounds(&self) -> Vec<String> {
-        let Some(file) = self.file() else { return Vec::new() };
-        file.items
-            .iter()
-            .filter_map(|item| match item {
-                syn::Item::Fn(item) if syntax::is_handler_fn(item) => Some(item),
-                _ => None,
-            })
-            .filter(|item| !syntax::holds_marker(&item.block) && names_capabilities(item))
-            .map(|item| {
-                let line = syntax::line(item.sig.fn_token.span);
-                let reached = reached_traits(item);
-                let traits = if reached.is_empty() {
-                    "no capability through the context".to_owned()
-                } else {
-                    reached.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
-                };
-                format!(
-                    "{}:{line}: handler `{}` is bounded `P: Capabilities` and reaches {traits}",
-                    self.path, item.sig.ident
-                )
-            })
-            .collect()
-    }
-
     fn old_settings(&self) -> Vec<String> {
         let Some(file) = self.file() else { return Vec::new() };
+        let local_fns = file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Fn(item) => Some(item.sig.ident.to_string()),
+                _ => None,
+            })
+            .collect();
         let mut reads = Reads {
             module: self,
             constants: file.items.iter().filter_map(setting_constant).collect(),
+            local_fns,
             lines: Vec::new(),
         };
         reads.visit_file(file);
         reads.lines
     }
-}
-
-// Whether the fn's generics bound a parameter on `Capabilities`, inline or
-// in its `where` clause.
-fn names_capabilities(item: &ItemFn) -> bool {
-    struct Bounds(bool);
-
-    impl<'ast> Visit<'ast> for Bounds {
-        fn visit_type_param_bound(&mut self, node: &'ast TypeParamBound) {
-            if let TypeParamBound::Trait(bound) = node {
-                self.0 |= path_ends(&bound.path, &["Capabilities"]);
-            }
-            visit::visit_type_param_bound(self, node);
-        }
-    }
-
-    let mut bounds = Bounds(false);
-    bounds.visit_generics(&item.sig.generics);
-    bounds.0
-}
-
-// The traits the body borrows the provider as, by the accessors it calls on
-// the context parameter.
-fn reached_traits(item: &ItemFn) -> BTreeSet<&'static str> {
-    struct Reached<'c> {
-        context: &'c str,
-        traits: BTreeSet<&'static str>,
-    }
-
-    impl<'ast> Visit<'ast> for Reached<'_> {
-        fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-            if node.args.is_empty()
-                && matches!(&*node.receiver, Expr::Path(path) if path.path.is_ident(self.context))
-                && let Some((_, name)) = ACCESSORS.iter().find(|(name, _)| node.method == name)
-            {
-                self.traits.insert(name);
-            }
-            visit::visit_expr_method_call(self, node);
-        }
-    }
-
-    let context = match item.sig.inputs.first() {
-        Some(FnArg::Typed(first)) => match &*first.pat {
-            Pat::Ident(ident) => ident.ident.to_string(),
-            _ => return BTreeSet::new(),
-        },
-        _ => return BTreeSet::new(),
-    };
-    let mut reached = Reached {
-        context: &context,
-        traits: BTreeSet::new(),
-    };
-    reached.visit_block(&item.block);
-    reached.traits
 }
 
 // A `pub(crate) const KEY: &str = "KEY"` setting constant, by name.
@@ -165,14 +74,15 @@ fn setting_constant(item: &syn::Item) -> Option<String> {
     (screaming && value.value() == name).then_some(name)
 }
 
-// Each required read of a setting, `Config::get(.., KEY).await?` and
-// `context.config().get(KEY).await?`, under a setting constant or a key
-// spelled at the read; a read whose failure the body handles itself, as
-// `.await.is_ok_and(..)` or `.await.ok()`, is an optional setting and no
-// finding.
+// Each required read of a setting — `config::require(KEY).await?`, or
+// `config::{get, parse}(KEY).await?` turned into an error or panic on
+// `None` — under a setting constant or a key spelled at the read; an
+// optional read (`config::get("KEY").await?`, `config::parse("KEY").await?`,
+// or `.await.ok()`) is no finding.
 struct Reads<'m> {
     module: &'m Module,
     constants: Vec<String>,
+    local_fns: BTreeSet<String>,
     lines: Vec<String>,
 }
 
@@ -198,34 +108,146 @@ impl Reads<'_> {
             self.module.path
         ));
     }
+
+    fn config_call<'a>(&self, expr: &'a Expr) -> Option<(&'static str, usize, &'a Expr)> {
+        let Expr::Call(ExprCall { func, args, .. }) = expr else {
+            return None;
+        };
+        if args.len() != 1 {
+            return None;
+        }
+        let key = args.first()?;
+        let Expr::Path(path) = &**func else { return None };
+        let name = CONFIG_FNS.iter().copied().find(|&name| {
+            if path_ends(&path.path, &["config", name]) {
+                return true;
+            }
+            path.path.is_ident(name)
+                && !self.local_fns.contains(name)
+                && (self.module.mentions.path_ends(&["config", name])
+                    || self.module.mentions.path_ends(&["config", "*"]))
+        })?;
+        Some((name, syntax::head_line(func).unwrap_or_default(), key))
+    }
 }
 
 impl<'ast> Visit<'ast> for Reads<'_> {
     fn visit_expr_try(&mut self, node: &'ast syn::ExprTry) {
-        let mut inner = &*node.expr;
-        while let Expr::Await(awaited) = inner {
-            inner = &awaited.base;
-        }
-        match inner {
-            Expr::Call(ExprCall { func, args, .. }) => {
-                if let Expr::Path(path) = &**func
-                    && path_ends(&path.path, &["Config", "get"])
-                    && let Some(key) = args.iter().nth(1)
-                {
-                    self.read(syntax::head_line(func).unwrap_or_default(), key);
-                }
-            }
-            Expr::MethodCall(call) if call.method == "get" && call.args.len() == 1 => {
-                if let Expr::MethodCall(accessor) = &*call.receiver
-                    && accessor.method == "config"
-                    && accessor.args.is_empty()
-                    && let Some(key) = call.args.first()
-                {
-                    self.read(syntax::head_line(&call.receiver).unwrap_or_default(), key);
-                }
-            }
-            _ => {}
+        let inner = peel_await(&node.expr);
+        if let Some(("require", line, key)) = self.config_call(inner) {
+            self.read(line, key);
+        } else if let Expr::Try(tried) = inner
+            && let Some(("get" | "parse", line, key)) = self.config_call(peel_await(&tried.expr))
+        {
+            self.read(line, key);
         }
         visit::visit_expr_try(self, node);
     }
+
+    fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+        if (node.method == "ok_or" || node.method == "ok_or_else")
+            && let Some(("get" | "parse", line, key)) =
+                self.config_call(peel_try_await(&node.receiver))
+        {
+            self.read(line, key);
+        } else if node.method == "expect" || node.method == "unwrap" {
+            if let Some(("require", line, key)) = self.config_call(peel_await(&node.receiver)) {
+                self.read(line, key);
+            } else if let Some(("get" | "parse", line, key)) =
+                self.config_call(peel_try_await(&node.receiver))
+            {
+                self.read(line, key);
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_local(&mut self, node: &'ast Local) {
+        if let Some(init) = &node.init
+            && let Some((_, diverge)) = &init.diverge
+            && pat_leads_some(&node.pat)
+            && refuses(diverge)
+            && let Some(("get" | "parse", line, key)) = self.config_call(peel_try_await(&init.expr))
+        {
+            self.read(line, key);
+        }
+        visit::visit_local(self, node);
+    }
+
+    fn visit_expr_match(&mut self, node: &'ast ExprMatch) {
+        if let Some(("get" | "parse", line, key)) = self.config_call(peel_try_await(&node.expr))
+            && node.arms.iter().any(|arm| pat_is_none(&arm.pat) && refuses(&arm.body))
+        {
+            self.read(line, key);
+        }
+        visit::visit_expr_match(self, node);
+    }
+}
+
+fn peel_await(mut expr: &Expr) -> &Expr {
+    loop {
+        match expr {
+            Expr::Await(awaited) => expr = &awaited.base,
+            Expr::Paren(paren) => expr = &paren.expr,
+            _ => return expr,
+        }
+    }
+}
+
+fn peel_try_await(mut expr: &Expr) -> &Expr {
+    loop {
+        match expr {
+            Expr::Await(awaited) => expr = &awaited.base,
+            Expr::Try(tried) => expr = &tried.expr,
+            Expr::Paren(paren) => expr = &paren.expr,
+            _ => return expr,
+        }
+    }
+}
+
+fn pat_leads_some(pat: &Pat) -> bool {
+    match pat {
+        Pat::TupleStruct(tuple) => path_ends(&tuple.path, &["Some"]),
+        Pat::Or(or) => or.cases.first().is_some_and(pat_leads_some),
+        Pat::Paren(paren) => pat_leads_some(&paren.pat),
+        Pat::Guard(guard) => pat_leads_some(&guard.pat),
+        _ => false,
+    }
+}
+
+fn pat_is_none(pat: &Pat) -> bool {
+    match pat {
+        Pat::Ident(ident) => ident.ident == "None",
+        Pat::Path(path) => path_ends(&path.path, &["None"]),
+        Pat::Or(or) => or.cases.iter().any(pat_is_none),
+        Pat::Paren(paren) => pat_is_none(&paren.pat),
+        Pat::Guard(guard) => pat_is_none(&guard.pat),
+        _ => false,
+    }
+}
+
+fn refuses(expr: &Expr) -> bool {
+    #[derive(Default)]
+    struct Refusal(bool);
+
+    impl<'ast> Visit<'ast> for Refusal {
+        fn visit_expr_call(&mut self, node: &'ast ExprCall) {
+            if let Expr::Path(func) = &*node.func {
+                self.0 |= path_ends(&func.path, &["Err"]);
+            }
+            visit::visit_expr_call(self, node);
+        }
+
+        fn visit_macro(&mut self, node: &'ast Macro) {
+            if let Some(segment) = node.path.segments.last() {
+                let name = segment.ident.to_string();
+                self.0 |= REFUSAL_MACROS.contains(&name.as_str());
+            }
+            visit::visit_macro(self, node);
+        }
+    }
+
+    let mut refusal = Refusal::default();
+    refusal.visit_expr(expr);
+    refusal.0
 }

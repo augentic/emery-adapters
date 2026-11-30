@@ -33,8 +33,11 @@ pub struct Stem {
     // extending a held module and test file in place.
     serial: bool,
     pub manifest: File,
+    pub build: File,
+    pub guest: File,
     pub entry: File,
     pub module: File,
+    pub support: File,
     pub tests: Option<File>,
     pub paths: Vec<(String, String)>,
     pub settings: Option<Settings>,
@@ -76,8 +79,11 @@ impl Stem {
             brief: slice.brief.join("\n"),
             serial: slice.index > 1,
             manifest: File::at(format!("{root}/Cargo.toml")),
+            build: File::at(format!("{root}/build.rs")),
+            guest: File::at(format!("{root}/guest.rs")),
             entry: File::at(format!("{root}/src/lib.rs")),
             module: File::at(format!("{root}/src/{part}.rs")),
+            support: File::at(format!("{root}/tests/support/mod.rs")),
             tests: None,
             part,
             doc,
@@ -356,7 +362,14 @@ impl Stem {
         if requirements.iter().any(|requirement| !requirement.scenarios.is_empty()) {
             self.tests = Some(File::at(format!("crates/{}/tests/{}.rs", self.dir, self.part)));
         }
-        let files = [&mut self.manifest, &mut self.entry, &mut self.module];
+        let files = [
+            &mut self.manifest,
+            &mut self.build,
+            &mut self.guest,
+            &mut self.entry,
+            &mut self.module,
+            &mut self.support,
+        ];
         for file in files.into_iter().chain(self.tests.as_mut()) {
             file.read(root)?;
         }
@@ -401,8 +414,11 @@ impl Stem {
     pub const fn file(&self, kind: Kind) -> Option<&File> {
         match kind {
             Kind::Manifest => Some(&self.manifest),
+            Kind::Build => Some(&self.build),
+            Kind::Guest => Some(&self.guest),
             Kind::Entry => Some(&self.entry),
             Kind::Module => Some(&self.module),
+            Kind::Support => Some(&self.support),
             Kind::Tests => self.tests.as_ref(),
         }
     }
@@ -416,24 +432,26 @@ impl Stem {
 
     // What a whole write of the file must keep: a module its requirement
     // ids and the items the scaffold named, a test file its ids and its
-    // tests, and a manifest or an entry every line it holds, so a list is
-    // added to and never cut.
+    // tests, and a manifest, an entry, or a fixed harness file every line
+    // it holds, so a list is added to and never cut and a fixed file stands.
     pub fn keeps(&self, kind: Kind) -> Vec<String> {
         match kind {
             Kind::Module => self.module_tokens(),
             Kind::Tests => self.test_tokens(),
-            Kind::Manifest | Kind::Entry => lines_of(&self.text(kind).unwrap_or_default()),
+            Kind::Manifest | Kind::Build | Kind::Guest | Kind::Entry | Kind::Support => {
+                lines_of(&self.text(kind).unwrap_or_default())
+            }
         }
     }
 
     // The markers the file holds under the keys the brief quotes, each
-    // standing for the block the scaffold laid; a manifest or an entry
-    // holds none.
+    // standing for the block the scaffold laid; only a module and a test
+    // file hold markers.
     pub fn markers(&self, kind: Kind) -> Vec<Marker> {
         match kind {
             Kind::Module => self.module_markers(),
             Kind::Tests => self.test_markers(),
-            Kind::Manifest | Kind::Entry => Vec::new(),
+            Kind::Manifest | Kind::Build | Kind::Guest | Kind::Entry | Kind::Support => Vec::new(),
         }
     }
 
@@ -627,32 +645,38 @@ impl Default for Namespaces {
     fn default() -> Self {
         Self {
             values: Names::taken(&[
-                "handlers", "get", "post", "put", "patch", "delete", "provider", "router", "call",
-                "send", "deliver", "load",
+                "handlers", "get", "post", "put", "patch", "delete", "backends", "boot", "call",
+                "send", "deliver", "load", "support",
             ]),
             types: Names::taken(&[
-                "Capabilities",
-                "Client",
+                "Backends",
+                "Bytes",
                 "Context",
-                "DecodeError",
                 "Delivery",
+                "Deployment",
                 "Deserialize",
+                "Error",
                 "Handlers",
+                "HeaderMap",
                 "IntoResponse",
                 "Json",
-                "MapConfig",
+                "Metadata",
                 "Path",
-                "Provider",
+                "Provides",
                 "Query",
+                "Request",
+                "Response",
                 "Result",
                 "Router",
+                "Runtime",
                 "Serialize",
                 "Settings",
                 "StatusCode",
                 "Value",
+                "WasiHttp",
             ]),
             constants: Names::default(),
-            tests: Names::taken(&["provider", "router", "call", "send", "deliver"]),
+            tests: Names::taken(&["backends", "boot", "call", "send", "deliver", "support"]),
         }
     }
 }
@@ -765,13 +789,24 @@ fn shared_lead<'a>(tails: &[Vec<&'a str>]) -> Vec<&'a str> {
 #[derive(Clone, Copy)]
 pub enum Kind {
     Manifest,
+    Build,
+    Guest,
     Entry,
     Module,
+    Support,
     Tests,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Manifest, Self::Entry, Self::Module, Self::Tests];
+    pub const ALL: [Self; 7] = [
+        Self::Manifest,
+        Self::Build,
+        Self::Guest,
+        Self::Entry,
+        Self::Module,
+        Self::Support,
+        Self::Tests,
+    ];
 }
 
 pub struct File {
@@ -858,11 +893,10 @@ pub struct Handler {
 }
 
 impl Handler {
-    // The names the body borrows as laid, the context first, then each
-    // path parameter and the input, so the lints stay quiet.
+    // The names the body borrows as laid, each path parameter and the
+    // input, so the lints stay quiet.
     pub fn borrowed(&self) -> Vec<String> {
-        let mut names = vec!["context".to_owned()];
-        names.extend(self.params.iter().map(|param| param.field.clone()));
+        let mut names: Vec<String> = self.params.iter().map(|param| param.field.clone()).collect();
         names.extend(self.input.as_ref().map(|_| "input".to_owned()));
         names
     }
@@ -886,7 +920,7 @@ pub struct Consumer {
 
 impl Consumer {
     pub fn stub(&self) -> String {
-        render::stub(&["context".to_owned(), "input".to_owned()], &self.marker)
+        render::stub(&["input".to_owned()], &self.marker)
     }
 }
 
@@ -970,7 +1004,7 @@ pub struct Test {
 }
 
 // What a scenario's test acts through: the route or the topic its
-// requirement carries, or the provider alone for a function.
+// requirement carries, or the backends alone for a function.
 #[derive(Clone)]
 pub enum Act {
     Route(Route),

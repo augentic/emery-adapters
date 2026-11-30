@@ -17,8 +17,8 @@ impl<'a> Toml<'a> {
         let mut table = "";
         for (index, line) in text.lines().enumerate() {
             let line = uncommented(line).trim();
-            if line.starts_with('[') {
-                table = line.trim_start_matches('[').trim_end_matches(']').trim();
+            if let Some(inner) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+                table = inner.trim();
                 toml.tables.push((index + 1, table));
             } else if let Some((name, value)) = line.split_once('=') {
                 toml.keys.push(Key {
@@ -82,9 +82,8 @@ impl<'a> Toml<'a> {
         let mut in_dependencies = false;
         for line in text.lines() {
             let trimmed = uncommented(line).trim();
-            if trimmed.starts_with('[') {
-                let table = trimmed.trim_start_matches('[').trim_end_matches(']').trim();
-                in_dependencies = table == "dependencies";
+            if let Some(inner) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+                in_dependencies = inner.trim() == "dependencies";
                 out.push(line);
             } else if !in_dependencies {
                 out.push(line);
