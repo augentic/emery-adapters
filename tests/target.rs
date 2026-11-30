@@ -80,21 +80,19 @@ const OMNIA_ROOT_LINE: &str = "    Handlers::from([\n        // one `<stem>::han
                                ])\n    .into_router()\n";
 const OMNIA_PATH_CRATE_ANCHOR: &str = "omnia-sdk.workspace = true\n";
 const OMNIA_PATH_CRATE_LINE: &str = "orders = { path = \"crates/orders\" }\n";
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 const OMNIA_FAILED: &str = r#"{"passed": false, "failures": ["check 2 (cargo test --workspace): crates/orders/tests/reading.rs — `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"]}"#;
 // A pin of the root manifest and the edit a turn might put to it.
 const OMNIA_PIN: &str = "omnia-sdk = \"0.38.1\"\n";
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 const OMNIA_PIN_EDITED: &str = "omnia-sdk = \"0.39.0\"\n";
 
 // A reference table's element type and the table itself as a TypeScript
 // source declares them, the table's third row spelled in single quotes
 // with an apostrophe escaped.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
 const OMNIA_ZONE_SIGNATURE: &str = "export interface DeliveryZone {\n  from: string;\n  to: \
                                      string;\n  zone: string;\n  courier: string;\n  minDays: \
                                      number;\n  rural: boolean;\n}";
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
 const OMNIA_ZONES_TABLE: &str = "export const ZONES: readonly DeliveryZone[] = [\n  { from: \
                                  \"0110\", to: \"0139\", zone: \"northland-kerikeri\", courier: \
                                  \"nzpost\", minDays: 2, rural: false },\n  { from: \"0140\", to: \
@@ -103,7 +101,6 @@ const OMNIA_ZONES_TABLE: &str = "export const ZONES: readonly DeliveryZone[] = [
                                  'o\\'hara', courier: \"nzpost\", minDays: 3, rural: true },\n];";
 // The table's data module as the adapter lays it, the rows one object per
 // line in one constant.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
 const OMNIA_ZONES_DATA: &str = "[\n  {\"from\": \"0110\", \"to\": \"0139\", \"zone\": \
                                 \"northland-kerikeri\", \"courier\": \"nzpost\", \"minDays\": 2, \
                                 \"rural\": false},\n  {\"from\": \"0140\", \"to\": \"0149\", \
@@ -112,7 +109,6 @@ const OMNIA_ZONES_DATA: &str = "[\n  {\"from\": \"0110\", \"to\": \"0139\", \"zo
                                 \"0199\", \"zone\": \"o'hara\", \"courier\": \"nzpost\", \
                                 \"minDays\": 3, \"rural\": true}\n]\n";
 // The fn reading the table, as the adapter lays it.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
 const OMNIA_ZONES_READER: &str = "/// The design type `orders.ZONES`, its rows the file \
                                   `data/zones.json`.\n///\n/// ```text\n/// export const ZONES: \
                                   readonly DeliveryZone[] = [\n/// ```\n///\n/// # \
@@ -123,7 +119,7 @@ const OMNIA_ZONES_READER: &str = "/// The design type `orders.ZONES`, its rows t
                                   error.to_string()))\n}\n";
 // A consumer of `order-placed` as a turn fills one, writing the delivery's
 // order under its id.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 const OMNIA_PLACED_CONSUMER: &str = "/// A delivery of `order-placed`.\n#[derive(Debug, \
                                      Deserialize)]\npub struct OnPlacedInput {\n    /// The \
                                      order's id.\n    pub id: String,\n}\n\npub(crate) async fn \
@@ -259,7 +255,6 @@ const OMNIA_SUPPORT: &str = "//! The stem's component, booted over the backends 
                              })\n        .await\n        .expect(\"runtime boots\")\n}\n";
 // The line a consuming stem's manifest carries among the four, naming the
 // crate whose topic table the part's registration reads.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
 const OMNIA_TOPIC_DEPENDENCY: &str = "common.workspace = true\n";
 // The `orders` stem's entry as the adapter scaffolds it for the routed slice: the
 // part's line, then the `handlers()` the root router lists, the part's
@@ -336,7 +331,7 @@ const OMNIA_FUNCTION_MODULE: &str = "//! The `reading` part of the `orders` stem
 // The part behind the entry: its path as a `pub(crate)` constant, its
 // `handlers()` over a route and a topic, and its handlers, `pub(crate)` so
 // one the stem never registers is the compiler's to refuse.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 const OMNIA_PART: &str = "//! Reads orders.\n\nuse axum::Json;\nuse axum::extract::Path;\nuse \
                           axum::routing::get;\nuse common::topic;\nuse omnia_sdk::{Handlers, \
                           Result};\n\npub(crate) const ORDER: &str = \
@@ -679,7 +674,7 @@ const fn fill_function() -> (&'static str, &'static str, &'static str) {
 
 // One `edit_files` call declaring a second module a turn writes under `stem`
 // in the entry the scaffold wrote with the slice's one `pub mod` line, `part`'s.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 fn declare_module(stem: &str, part: &str, module: &str) -> (&'static str, String) {
     let edit = serde_json::json!({
         "path": format!("crates/{stem}/src/lib.rs"),
@@ -711,7 +706,7 @@ fn edit_files(edits: &[(&str, &str, &str)]) -> (&'static str, String) {
 }
 
 // One `write_files` call removing `paths`, as the model would put it.
-#[expect(dead_code, reason = "used by scenarios ported in B16–B18")]
+#[expect(dead_code, reason = "used by scenarios ported in B17–B18")]
 fn delete_files(paths: &[&str]) -> (&'static str, String) {
     ("write_files", serde_json::json!({ "delete": paths }).to_string())
 }
@@ -2390,4 +2385,1518 @@ async fn omnia_probe() {
             .expect("the write reached its tool");
         write.outcome.expect("a write of the manifest as held passes");
     }
+}
+
+// The roles follow the slice, not the design whole: its own text selects a
+// role, a design paragraph citing one of its ids, inside a `through` range,
+// or citing none does too, while a paragraph citing other slices' ids alone
+// selects nothing, and the inbound surface's `HTTP`, `REST`, and `API` and
+// the store's `DATABASE_URL` and `order fetch` select no upstream; a SQL
+// store among the roles quotes the SQL query shape after the doubles and
+// names no crate in the manifest, since `Row` is the SDK's.
+#[tokio::test]
+async fn omnia_scoped_roles() {
+    let project = omnia_tree().await;
+    let mut slice = omnia_slice();
+    slice.requirements[0].id = "REQ-002".to_owned();
+    slice.requirements[0].statement =
+        vec!["Answers the order by its id to a caller presenting a bearer token.".to_owned()];
+    slice.design = "# Design\n\n## APIs and integrations\n\nInbound HTTP surfaces, a REST API \
+                    over JSON: `GET /api/orders/{id}` answers the order (REQ-002).\n\nCache \
+                    (Redis via `ioredis:Redis`): order-by-id reads are cache-aside under \
+                    `orders-api:order:{id}` with a TTL of 60 seconds (REQ-001 through \
+                    REQ-003).\n\nBroker (Kafka via `kafkajs`): `order.placed` is published on \
+                    placement and consumed by the fulfilment worker (REQ-007 through \
+                    REQ-009).\n\nStore (PostgreSQL via `pg:Pool`): connection string from \
+                    `DATABASE_URL`; order fetch `SELECT * FROM orders WHERE id = $1`.\n"
+        .to_owned();
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert_eq!(
+        text(&project, "crates/orders/Cargo.toml"),
+        OMNIA_MANIFEST,
+        "the SQL store names no crate beyond the four fixed lines"
+    );
+    let brief = &model.seen()[0].messages[0];
+    let (_, scaffolded) = brief
+        .split_once("What the adapter scaffolded for this slice before this turn:\n\n")
+        .expect("the brief carries the scaffold section after the design");
+    for carried in [
+        "- `crates/orders/Cargo.toml`: scaffolded. One `<crate>.workspace = true` line at the \
+         end of `[dependencies]` for each crate your code uses beyond the four it holds;",
+        "pub mod identity {",
+        "pub mod keyvalue {",
+        "pub mod sql {",
+        "impl FixedIdentity {",
+        "// omnia_wasi_keyvalue",
+        "impl ScriptedTables {",
+        "From `references/handlers.md`, under \"A SQL query\":\n\n",
+        "| a secret read from a vault",
+        "| a store: a SQL database",
+    ] {
+        assert!(
+            scaffolded.contains(carried),
+            "the slice's own words, a paragraph citing its id within a range, and an uncited \
+             paragraph select `{carried}`: {scaffolded}"
+        );
+    }
+    let doubles_pos = scaffolded
+        .find("From `references/testing.md`, under \"The doubles\":")
+        .expect("the testing doubles table is quoted");
+    let sql_pos = scaffolded
+        .find("From `references/handlers.md`, under \"A SQL query\":")
+        .expect("the SQL query passage is quoted");
+    assert!(
+        doubles_pos < sql_pos,
+        "the SQL query passage follows `The doubles` so tests keep their doubles under the budget"
+    );
+    for absent in [
+        "pub mod messaging",
+        "pub mod http",
+        "impl Sink",
+        "impl MatchedHttp",
+        "| a message is consumed",
+        "| a message is published",
+        "| an upstream REST or GraphQL call",
+        "Messaging — `Handlers::topic`",
+        "under \"A cache-aside read\"",
+    ] {
+        assert!(
+            !scaffolded.contains(absent),
+            "a paragraph citing other slices' ids alone and the inbound surface's words select \
+             no `{absent}`, and the design's words select no idiom: {scaffolded}"
+        );
+    }
+}
+
+// The handlers reference's idioms follow the slice's own words: a
+// requirement that probes a store carries the probe's section and not the
+// cache's, and one that reads through a cache the cache's and not the
+// probe's. The passages stand after the scaffold section and its guard
+// sentence, and are no text of the slice: a design type a passage alone
+// names is left out of the design's cut.
+#[tokio::test]
+async fn omnia_idioms() {
+    for (subject, statement, carried, absent, fenced) in [
+        (
+            "health.ready",
+            "Answers whether the store answers a probe within its deadline.",
+            "A probe",
+            "A cache-aside read",
+            "use axum::Json;",
+        ),
+        (
+            "orders.read",
+            "Answers the order from the cache, else from the store, caching it under a TTL.",
+            "A cache-aside read",
+            "A probe",
+            "use std::time::Duration;",
+        ),
+        (
+            "orders.amend",
+            "Amends the order under optimistic concurrency, refusing a concurrent write.",
+            "A compare-and-swap update",
+            "A probe",
+            "use axum::Json;",
+        ),
+        (
+            "orders.on-position",
+            "A position for a station the service does not track is skipped.",
+            "A skipped message",
+            "A probe",
+            "use common::topic;",
+        ),
+    ] {
+        let project = omnia_tree().await;
+        let mut slice = omnia_slice();
+        subject.clone_into(&mut slice.requirements[0].subject);
+        slice.requirements[0].statement = vec![statement.to_owned()];
+        slice.design.push_str(
+            "\nType: cache.memory\n```\ninterface Memory {\n  entries: number;\n}\n```\n",
+        );
+        let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+        OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+        model.assert_exhausted();
+
+        let brief = &model.seen()[0].messages[0];
+        let section = format!("From `references/handlers.md`, under \"{carried}\":\n\n");
+        assert!(
+            brief.contains(&section),
+            "`{subject}` carries the `{carried}` idiom whole: {brief}"
+        );
+        assert!(
+            brief.contains(&format!("```rust\n{fenced}\n")),
+            "the idiom's fence is quoted: {brief}"
+        );
+        assert!(
+            !brief.contains(&format!("under \"{absent}\"")),
+            "`{subject}` calls for no `{absent}` idiom: {brief}"
+        );
+        let (before, passages) = brief
+            .split_once("What the references spell for these shapes, quoted; `read_doc` answers the rest of each document:\n\n")
+            .expect("the passages are introduced once");
+        assert!(
+            before.ends_with(
+                "A marker the brief quotes a \
+                 key for is filled by one `edit_files` edit whose `find` is that key alone and \
+                 whose `replace` is the text that takes the block's place, so its lines are \
+                 never copied; a `find` copied from the brief matches where the formatter has \
+                 broken its lines or moved its indentation.\n\n"
+            ),
+            "the passages follow the scaffold section and its guard sentences: {before}"
+        );
+        assert!(
+            passages.starts_with("From `references/"),
+            "the passages stand after the scaffold section, as the brief's own text: {passages}"
+        );
+        assert!(
+            before.contains(
+                "Design types left out, owned by other slices and named by none of this slice's \
+                 text: `cache.memory`."
+            ),
+            "the passages name `Memory` and keep no design type in the cut: {before}"
+        );
+    }
+}
+
+// Two requirements stating one route share one handler, its marker naming
+// both, and two under different routes of one path share the path's
+// constant; a scenario's test and a handler's name that would collide take
+// the requirement's number as a suffix.
+#[tokio::test]
+async fn omnia_shared_route() {
+    let project = omnia_tree().await;
+    let mut slice = slice_for(
+        "orders-reading",
+        &["orders.get-id.return-order", "orders.get-id.refuse-unknown", "orders.delete-id"],
+    );
+    for (requirement, (method, statement)) in slice.requirements.iter_mut().zip([
+        ("GET", "GET /orders/{id} answers the order by its id."),
+        ("GET", "GET /orders/{id} answers `not_found` for an id no order holds."),
+        ("DELETE", "DELETE /orders/{id} removes the order."),
+    ]) {
+        requirement.statement = vec![statement.to_owned()];
+        requirement.trigger = Some(routed(method, "/orders/{id}"));
+        requirement.scenarios = vec![Scenario {
+            name: "The order is answered".to_owned(),
+            given: Vec::new(),
+            when: "the route is called".to_owned(),
+            then: "it answers".to_owned(),
+            and: Vec::new(),
+        }];
+    }
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let module = text(&project, "crates/orders/src/reading.rs");
+    for carried in [
+        "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n",
+        "    Handlers::new().route(ORDERS_ID, get(get_id)).route(ORDERS_ID, delete(delete_id))\n",
+        "// REQ-001 orders.get-id.return-order: GET /orders/{id} answers the order by its id.\n\
+         // REQ-002 orders.get-id.refuse-unknown: GET /orders/{id} answers `not_found` for an id \
+         no order holds.\npub(crate) async fn get_id(Path(id): Path<String>) -> \
+         Result<Json<GetIdOutput>> {\n",
+        "    todo!(\"REQ-001 orders.get-id.return-order, REQ-002 orders.get-id.refuse-unknown: \
+         the handler\")\n",
+        "// REQ-003 orders.delete-id: DELETE /orders/{id} removes the order.\npub(crate) async \
+         fn delete_id(Path(id): Path<String>) -> Result<Json<DeleteIdOutput>> {\n",
+        "    todo!(\"REQ-003 orders.delete-id: the handler\")\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert_eq!(module.matches("const ORDERS_ID").count(), 1, "one constant per path: {module}");
+    let tests = text(&project, "crates/orders/tests/reading.rs");
+    for carried in [
+        "#[ignore = \"REQ-001 The order is answered: unfilled\"]\nasync fn the_order_is_answered() {",
+        "#[ignore = \"REQ-002 The order is answered: unfilled\"]\nasync fn \
+         the_order_is_answered_002() {",
+        "#[ignore = \"REQ-003 The order is answered: unfilled\"]\nasync fn \
+         the_order_is_answered_003() {",
+    ] {
+        assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
+    }
+}
+
+// A requirement under the `start` stem scaffolds nothing, since the seed and
+// the host are `start`: the brief names its id under the `start` note, and
+// the slice's other stem is scaffolded as any is.
+#[tokio::test]
+async fn omnia_start_stem() {
+    let project = omnia_tree().await;
+    let slice = slice_for("start", &["start.refuse-without-secret", "orders.read"]);
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
+    assert!(
+        project.read("crates/orders/src/start.rs").is_some(),
+        "the other stem's part is named for the slice"
+    );
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains(
+            "The `start` stem (REQ-001): the seed and the host are `start`, so nothing was \
+             scaffolded for it; cover what they satisfy and leave the rest out, as the \
+             guardrails' table says."
+        ),
+        "the brief carries the `start` note: {brief}"
+    );
+    assert!(!brief.contains("Stem `start`"), "no `start` stem is briefed: {brief}");
+}
+
+// A requirement carrying no route and no topic is scaffolded as a `pub fn`
+// with a marker, the part declaring no `handlers()`, the entry's array
+// empty, and no test file where no scenario states one.
+#[tokio::test]
+async fn omnia_plain_fn() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice()).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert_eq!(text(&project, "crates/orders/src/reading.rs"), OMNIA_FUNCTION_MODULE);
+    assert_eq!(
+        text(&project, "crates/orders/src/lib.rs"),
+        omnia_function_entry(),
+        "the entry's array is empty"
+    );
+    assert_parses(&project, &["crates/orders/src/lib.rs", "crates/orders/src/reading.rs"]);
+    assert!(project.read("crates/orders/tests/reading.rs").is_none(), "no test file is scaffolded");
+    let brief = &model.seen()[0].messages[0];
+    for carried in [
+        "- `crates/orders/src/lib.rs`: scaffolded, `pub mod reading;` in its list.",
+        "- No scenario states a test, so no test file was scaffolded.",
+        "1. The function `get_id_return_order` in `crates/orders/src/reading.rs`, key `REQ-001 \
+         orders.get-id.return-order: the behaviour`, since the requirement states no route and \
+         no message: replace this block with the function whole, the signature the behaviour \
+         needs over its body.\n\n```rust\npub fn get_id_return_order() -> Result<()> {\n    \
+         todo!(\"REQ-001 orders.get-id.return-order: the behaviour\")\n}\n```\n",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
+    }
+    for absent in ["Routing — `Handlers::route`", "The doubles"] {
+        assert!(
+            !brief.contains(absent),
+            "no `{absent}` passage for a slice with no route and no test: {brief}"
+        );
+    }
+}
+
+// A requirement the engine lowers with no statement, one its sources
+// conflict over, reads `[conflict]` on its requirement line, pointing at the
+// specification's notes, so no line ends at the colon; its marker and the
+// brief name it as any other.
+#[tokio::test]
+async fn omnia_conflict() {
+    let project = omnia_tree().await;
+    let mut slice = slice();
+    slice.requirements[0].statement = Vec::new();
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let reading = text(&project, "crates/orders/src/reading.rs");
+    assert!(
+        reading.contains(
+            "// REQ-001 orders.get-id.return-order: [conflict] the sources disagree; the \
+             specification's notes under this id say what each states\n/// The behaviour \
+             `orders.get-id.return-order` states.\n"
+        ),
+        "the requirement line says the sources conflict: {reading}"
+    );
+    assert!(!reading.contains("return-order: \n"), "no line ends at the colon: {reading}");
+    assert!(
+        reading.contains("    todo!(\"REQ-001 orders.get-id.return-order: the behaviour\")\n"),
+        "the marker stands as for any requirement: {reading}"
+    );
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains(
+            "1. The function `get_id_return_order` in `crates/orders/src/reading.rs`, key `REQ-001 \
+             orders.get-id.return-order: the behaviour`, since the requirement states no route \
+             and no message:"
+        ),
+        "the brief lists the marker: {brief}"
+    );
+}
+
+// A design type whose signature declares an enumeration in any of the
+// source languages is scaffolded as a `pub enum` over its variants, each
+// renamed to the literal the wire carries where the signature spells one
+// and a numeric enumeration's doc saying what the wire carries, so a turn
+// never writes a struct standing for one; a union of object types, which no
+// enum lays, is the empty marker the brief cites, and every laid type is
+// named finished.
+#[tokio::test]
+async fn omnia_enums() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        ("orders.OrderStatus", "pub enum OrderStatus {\n    Placed,\n    Paid,\n}"),
+        ("orders.CustomerTier", "export type CustomerTier = 'standard' | 'gold';"),
+        ("orders.Channel", "class Channel(str, Enum):\n    WEB = \"web\"\n    SHOP = \"shop\""),
+        ("orders.Priority", "export enum Priority {\n  Low,\n  High,\n}"),
+        (
+            "orders.ChangeType",
+            "export enum ChangeType {\n  ExitedFirstStation = 1,\n  NormalStep = 2,\n}",
+        ),
+        ("orders.OrderRef", "export type OrderRef = { id: string } | { code: string };"),
+        ("orders.Order", "interface Order {\n  id: string;\n}"),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+    for declared in [
+        "pub enum OrderStatus {\n    /// The `Placed` variant.\n    Placed,\n    /// The `Paid` \
+         variant.\n    Paid,\n}",
+        "pub enum CustomerTier {\n    /// The `standard` variant.\n    #[serde(rename = \
+         \"standard\")]\n    Standard,\n    /// The `gold` variant.\n    #[serde(rename = \
+         \"gold\")]\n    Gold,\n}",
+        "pub enum Channel {\n    /// The `web` variant.\n    #[serde(rename = \"web\")]\n    \
+         Web,\n    /// The `shop` variant.\n    #[serde(rename = \"shop\")]\n    Shop,\n}",
+        "pub enum Priority {\n    /// The `Low` variant.\n    Low,\n    /// The `High` \
+         variant.\n    High,\n}",
+        "pub enum ChangeType {\n    /// The `1` variant.\n    #[serde(rename = \"1\", alias = \
+         \"ExitedFirstStation\")]\n    ExitedFirstStation,\n    /// The `2` variant.\n    \
+         #[serde(rename = \"2\", alias = \"NormalStep\")]\n    NormalStep,\n}",
+        "pub struct OrderRef {}",
+        "pub struct Order {\n    /// The `id` field.\n    pub id: String,\n}",
+    ] {
+        let declaration = format!("{derives}{declared}\n");
+        assert!(part.contains(&declaration), "the part declares `{declared}`: {part}");
+    }
+    assert!(
+        part.contains(
+            "///   High,\n/// }\n/// ```\n///\n/// The source enumerates by number; the wire \
+             carries each variant's name here.\n#[derive("
+        ),
+        "the numeric enumeration's doc says what the wire carries: {part}"
+    );
+    assert_eq!(part.matches(&format!("{derives}pub enum ")).count(), 5, "{part}");
+    assert_eq!(part.matches(&format!("{derives}pub struct ")).count(), 2, "{part}");
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let brief = &model.seen()[0].messages[0];
+    for cited in [
+        "The design types `OrderStatus` (`orders.OrderStatus`), `CustomerTier` \
+         (`orders.CustomerTier`), `Channel` (`orders.Channel`), `Priority` (`orders.Priority`), \
+         `ChangeType` (`orders.ChangeType`), and `Order` (`orders.Order`) in \
+         `crates/orders/src/reading.rs` are scaffolded as their signatures spell, each field and \
+         variant documented and the wire's names kept through `serde(rename)`; they are \
+         finished, so change a field only where a scenario's wire shape or the check requires it.",
+        "1. `pub struct OrderRef {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.OrderRef`, whose signature the scaffold could not lay, its key as quoted. \
+         Replace it with the struct the signature in its doc spells",
+    ] {
+        assert!(brief.contains(cited), "the brief cites `{cited}`: {brief}");
+    }
+    assert!(!brief.contains("`pub enum OrderStatus {}`"), "a laid type is no marker: {brief}");
+}
+
+// A TypeScript interface is laid field by field: the wire's name kept
+// through `serde(rename)` over its snake-case spelling, an optional field
+// an `Option`, a `number` an integer where its name counts and a float
+// otherwise, which drops `Eq` from the derives, an array of an owned type a
+// `Vec` of its claimed name, a `Record` a `BTreeMap` with the import it
+// needs, a field typed by a design type another slice declares a
+// `serde_json::Value` under a doc naming it, and a generic interface a
+// generic struct; the brief names the laid types finished and the carried
+// field as one to leave.
+#[tokio::test]
+async fn omnia_ts_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.design = "# Design\n\nType: orders.Order\n```\n```\n\nType: orders.Address\n```\n```\n\n\
+                    Type: orders.OrderLine\n```\n```\n\nType: orders.Page\n```\n```\n"
+        .to_owned();
+    slice.types = [
+        (
+            "orders.Order",
+            "export interface Order {\n  customerId: string;\n  lines: OrderLine[];\n  shipTo: \
+             Address;\n  courierNote?: string;\n  subtotalCents: number;\n  weightKg: number;\n  \
+             weightGrams: number;\n  meta: Record<string, unknown>;\n}",
+        ),
+        (
+            "orders.OrderLine",
+            "export class OrderLine {\n  @JsonProperty(\"codigoSku\")\n  @JsonType(String)\n  \
+             public sku: string;\n  quantity: number;\n}",
+        ),
+        ("orders.Page", "export interface Page<T> {\n  items: T[];\n  total: number;\n}"),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    assert!(
+        part.contains(
+            "\n\nuse std::collections::BTreeMap;\n\nuse omnia_sdk::Result;\nuse serde::{Deserialize, \
+             Serialize};\n\n"
+        ),
+        "the map's import leads the file in the standard library's group: {part}"
+    );
+    for declared in [
+        "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct Order {\n    /// \
+         The `customerId` field.\n    #[serde(rename = \"customerId\")]\n    pub customer_id: \
+         String,\n    /// The `lines` field.\n    pub lines: Vec<OrderLine>,\n    /// The `shipTo` \
+         field.\n    /// Carries the design's `orders.Address`, declared by another slice, as a \
+         value.\n    #[serde(rename = \"shipTo\")]\n    pub ship_to: serde_json::Value,\n    /// \
+         The `courierNote` field.\n    #[serde(rename = \"courierNote\")]\n    pub courier_note: \
+         Option<String>,\n    /// The `subtotalCents` field.\n    #[serde(rename = \
+         \"subtotalCents\")]\n    pub subtotal_cents: i64,\n    /// The `weightKg` field.\n    \
+         #[serde(rename = \"weightKg\")]\n    pub weight_kg: f64,\n    /// The `weightGrams` \
+         field.\n    #[serde(rename = \"weightGrams\")]\n    pub weight_grams: i64,\n    /// The \
+         `meta` field.\n    pub meta: BTreeMap<String, serde_json::Value>,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct OrderLine {\n    \
+         /// The `codigoSku` field.\n    #[serde(rename = \"codigoSku\")]\n    #[serde(default)]\n    \
+         pub sku: String,\n    /// The `quantity` field.\n    pub \
+         quantity: i64,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct Page<T> {\n    \
+         /// The `items` field.\n    pub items: Vec<T>,\n    /// The `total` field.\n    pub \
+         total: i64,\n}\n",
+    ] {
+        assert!(part.contains(declared), "the part lays `{declared}`: {part}");
+    }
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let brief = &model.seen()[0].messages[0];
+    let cited = "The design types `Order` (`orders.Order`), `OrderLine` (`orders.OrderLine`), and `Page` \
+         (`orders.Page`) in `crates/orders/src/reading.rs` are scaffolded as their signatures \
+         spell, each field and variant documented and the wire's names kept through \
+         `serde(rename)`; they are finished, so change a field only where a scenario's wire shape \
+         or the check requires it.\n\
+         The field `Order.ship_to` (`orders.Address`) is `serde_json::Value` because the type it \
+         stands for is declared by another slice or by no design type: leave it as laid, and \
+         read the value's fields where the behaviour needs them.\n\nMarkers, in fill order";
+    assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
+    assert!(!brief.contains("whose signature the scaffold could not lay"), "{brief}");
+    let design = "The design, cut to this slice:\n\n# Design\n\nType: orders.Order — laid in the \
+                  tree by the adapter before this turn, as the scaffold section says.\n\nType: \
+                  orders.Address\n```\n```\n\nType: orders.OrderLine — laid in the tree by the \
+                  adapter before this turn, as the scaffold section says.\n\nType: orders.Page — \
+                  laid in the tree by the adapter before this turn, as the scaffold section \
+                  says.\n\nWhat the adapter scaffolded for this slice before this turn:";
+    assert!(
+        brief.contains(design),
+        "the laid types are pointed at and the one a laid field carries stands: {brief}"
+    );
+}
+
+// A `number` field is laid as the design spells it before its name decides
+// it: a schema column `INTEGER` makes it an `i64` whatever its last word,
+// `NUMERIC` an `f64` though the word counts, another signature's typed
+// declaration of the field decides it, and a sentence calling the field an
+// integer does too; a name the design spells both ways falls back to its
+// last word.
+#[tokio::test]
+async fn omnia_number_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.design = "# Design\n\n## Data\n\nThe `weight` is read in grams, as an integer; the \
+                    `tax` is an integer too.\n\nType: orders.Order\n```\n```\n\nType: \
+                    orders.Row\n```rust\npub struct Row {\n    pub rate: f64,\n    pub \
+                    discount: i64,\n}\n```\n\n## Schema\n\n```sql\nCREATE TABLE orders (\n  id \
+                    BIGSERIAL PRIMARY KEY,\n  weight INTEGER NOT NULL,\n  total NUMERIC(10,2) \
+                    NOT NULL,\n  discount DECIMAL(5,2)\n);\n```\n"
+        .to_owned();
+    slice.types = vec![DesignType {
+        key: "orders.Order".to_owned(),
+        signature: "export interface Order {\n  weight: number;\n  total: number;\n  rate: \
+                    number;\n  discount: number;\n  tax: number;\n  depth: number;\n}"
+            .to_owned(),
+    }];
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    assert!(
+        part.contains(
+            "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct Order {\n    \
+             /// The `weight` field.\n    pub weight: i64,\n    /// The `total` field.\n    pub \
+             total: f64,\n    /// The `rate` field.\n    pub rate: f64,\n    /// The `discount` \
+             field.\n    pub discount: f64,\n    /// The `tax` field.\n    pub tax: i64,\n    \
+             /// The `depth` field.\n    pub depth: f64,\n}\n"
+        ),
+        "the schema, the typed signature, and the prose decide each number: {part}"
+    );
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+}
+
+// A default is read whole past the first `=`: a string default spelling
+// `=` is the `serde(default)` fn's answer, a comparison is no literal and
+// leaves the field optional with no default fn, and a field typed by an
+// arrow function — whose `=>` is no `=` — is a method's kin and laid as no
+// field, in a TypeScript class as in a Python model whose default compares.
+#[tokio::test]
+async fn omnia_type_defaults() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        (
+            "orders.Lookup",
+            "export class Lookup {\n  separator: string = \"=\";\n  strict: boolean = \
+             process.env.STRICT === \"1\";\n  onDone: () => void;\n  compare: (a: string, b: \
+             string) => number = (a, b) => a.localeCompare(b);\n  total: number = 20;\n}",
+        ),
+        (
+            "orders.Window",
+            "class Window(BaseModel):\n    label: str = \"a=b\"\n    open: bool = MODE == \
+             \"open\"\n    size: int = 10",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+    for declared in [
+        "pub struct Lookup {\n    /// The `separator` field.\n    #[serde(default = \
+         \"default_separator\")]\n    pub separator: String,\n    /// The `strict` field.\n    pub \
+         strict: Option<bool>,\n    /// The `total` field.\n    #[serde(default = \
+         \"default_total\")]\n    pub total: i64,\n}\n\nfn default_separator() -> String {\n    \
+         \"=\".to_owned()\n}\n\nconst fn default_total() -> i64 {\n    20\n}\n",
+        "pub struct Window {\n    /// The `label` field.\n    #[serde(default = \
+         \"default_label\")]\n    pub label: String,\n    /// The `open` field.\n    pub open: \
+         Option<bool>,\n    /// The `size` field.\n    #[serde(default = \"default_size\")]\n    \
+         pub size: i64,\n}\n\nfn default_label() -> String {\n    \"a=b\".to_owned()\n}\n\nconst \
+         fn default_size() -> i64 {\n    10\n}\n",
+    ] {
+        let declaration = format!("{derives}{declared}");
+        assert!(part.contains(&declaration), "the part lays `{declared}`: {part}");
+    }
+    for dropped in ["pub on_done", "pub compare"] {
+        assert!(!part.contains(dropped), "a function-typed field is no field: {part}");
+    }
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+}
+
+// A Python model is laid the same way: an annotation its Rust type, a
+// `None` default an `Option`, a literal default a `serde(default)` over a
+// `const fn` answering it beside the struct, a pydantic alias the wire's
+// name, and an enumeration's members renamed to their literals.
+#[tokio::test]
+async fn omnia_py_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        (
+            "orders.Order",
+            "class Order(BaseModel):\n    customer_id: str\n    lines: list[Line]\n    note: str | \
+             None = None\n    quantity: int = 1\n    status: Status = Status.Paid\n    def \
+             total(self) -> int: ...",
+        ),
+        (
+            "orders.Line",
+            "class Line(BaseModel):\n    sku: str\n    quantity: int = Field(default=1, \
+             alias=\"qty\")",
+        ),
+        ("orders.Page", "class Page(BaseModel, Generic[T, 'U> {}']):\n    items: list[T]"),
+        (
+            "orders.Status",
+            "class Status(str, Enum):\n    PENDING = \"pending\"\n    PAID = \"paid\"\n    Paid = \
+             \"settled\"",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+    for declared in [
+        "pub struct Order {\n    /// The `customer_id` field.\n    pub customer_id: String,\n    \
+         /// The `lines` field.\n    pub lines: Vec<Line>,\n    /// The `note` field.\n    pub \
+         note: Option<String>,\n    /// The `quantity` field.\n    #[serde(default = \
+         \"default_quantity\")]\n    pub quantity: i64,\n    /// The `status` field.\n    \
+         #[serde(default = \"default_status\")]\n    pub status: Status,\n}\n\nconst fn \
+         default_quantity() -> i64 {\n    1\n}\n\nconst fn default_status() -> Status {\n    \
+         Status::Paid2\n}\n",
+        "pub struct Line {\n    /// The `sku` field.\n    pub sku: String,\n    /// The `qty` \
+         field.\n    #[serde(default = \"default_qty\")]\n    pub qty: i64,\n}\n\nconst fn \
+         default_qty() -> i64 {\n    1\n}\n",
+        "pub struct Page<T> {\n    /// The `items` field.\n    pub items: Vec<T>,\n}\n",
+        "pub enum Status {\n    /// The `pending` variant.\n    #[serde(rename = \"pending\")]\n    \
+         Pending,\n    /// The `paid` variant.\n    #[serde(rename = \"paid\")]\n    Paid,\n    \
+         /// The `settled` variant.\n    #[serde(rename = \"settled\")]\n    Paid2,\n}\n",
+    ] {
+        let declaration = format!("{derives}{declared}");
+        assert!(part.contains(&declaration), "the part lays `{declared}`: {part}");
+    }
+    assert!(!part.contains("pub total"), "a method is no field: {part}");
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+}
+
+// What the reader cannot lay whole stays the empty marker with the brief's
+// entry: an alias inferred from a schema, a union of object types, and a
+// table; a design type keyed by its anchor, where two declarations share a
+// name, is named from the identifier its signature declares and claimed
+// apart from the first.
+#[tokio::test]
+async fn omnia_opaque_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        ("orders.ListQuery", "export type ListQuery = z.infer<typeof listQuerySchema>;"),
+        ("orders.OrderRef", "export type OrderRef = { id: string } | { code: string };"),
+        (
+            "orders.TRANSITIONS",
+            "export const TRANSITIONS: Record<OrderState, OrderState[]> = {\n  placed: \
+             ['paid'],\n  paid: [],\n};",
+        ),
+        ("orders.Order", "interface Order {\n  id: string;\n}"),
+        (
+            "Order (src/orders.ts#L3)",
+            "export interface Order {\n  code: string;\n  child: Order;\n}",
+        ),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+    for declared in [
+        "pub struct ListQuery {}\n",
+        "pub struct OrderRef {}\n",
+        "pub struct Transitions {}\n",
+        "pub struct Order {\n    /// The `id` field.\n    pub id: String,\n}\n",
+        "pub struct Order2 {\n    /// The `code` field.\n    pub code: String,\n    /// The `child` \
+         field.\n    pub child: Order2,\n}\n",
+    ] {
+        let declaration = format!("{derives}{declared}");
+        assert!(part.contains(&declaration), "the part declares `{declared}`: {part}");
+    }
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let brief = &model.seen()[0].messages[0];
+    for cited in [
+        "The design types `Order` (`orders.Order`) and `Order2` (`Order (src/orders.ts#L3)`) in \
+         `crates/orders/src/reading.rs` are scaffolded as their signatures spell",
+        "1. `pub struct ListQuery {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.ListQuery`, whose signature the scaffold could not lay, its key as quoted. \
+         Replace it with the struct the signature in its doc spells, every field documented; \
+         drop `Eq` from its derives where a field is a float.",
+        "2. `pub struct OrderRef {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.OrderRef`, whose signature the scaffold could not lay, its key as quoted.",
+        "3. `pub struct Transitions {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.TRANSITIONS`, whose signature the scaffold could not lay, its key as quoted.",
+    ] {
+        assert!(brief.contains(cited), "the brief cites `{cited}`: {brief}");
+    }
+}
+
+// The design types of a slice owning a reference table: the element type
+// and the constant array of its rows.
+fn tabled_slice() -> Slice {
+    let mut slice = slice();
+    slice.types = [
+        ("orders.DeliveryZone", OMNIA_ZONE_SIGNATURE),
+        ("orders.ZONES", OMNIA_ZONES_TABLE),
+        (
+            "orders.RATES",
+            "export const RATES: readonly Rate[] = [\n  { code: \"std\", cents: 650 },\n];",
+        ),
+        (
+            "orders.NESTED",
+            "export const NESTED: readonly DeliveryZone[] = [\n  { from: \"0\", to: \"1\", zone: { \
+             name: \"x\" } },\n];",
+        ),
+        ("orders.LIMITS", "export const LIMITS: Readonly<Record<string, number>> = { a: 1 };"),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+    slice
+}
+
+// A constant array of object literals typed over a type the slice owns is
+// a reference table: its rows are laid as a JSON data file beside the
+// crate's sources, one object per line under the wire's keys with each
+// string's escapes read, and the module gains a `pub fn` reading the file
+// into the element type under the table's first line; a table whose
+// element the slice does not own, one whose row nests an object, and a
+// read-only map stay the marker; and the brief names the file and the
+// reader as finished.
+#[tokio::test]
+async fn omnia_table_laid() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    for carried in [
+        "use omnia_sdk::{Error, Result};\n",
+        "pub struct DeliveryZone {\n    /// The `from` field.\n    pub from: String,\n    /// The \
+         `to` field.\n    pub to: String,\n    /// The `zone` field.\n    pub zone: String,\n    \
+         /// The `courier` field.\n    pub courier: String,\n    /// The `minDays` field.\n    \
+         #[serde(rename = \"minDays\")]\n    pub min_days: i64,\n    /// The `rural` field.\n    \
+         pub rural: bool,\n}\n",
+        OMNIA_ZONES_READER,
+        "pub struct Rates {}\n",
+        "pub struct Nested {}\n",
+        "pub struct Limits {}\n",
+    ] {
+        assert!(part.contains(carried), "the part carries `{carried}`: {part}");
+    }
+    assert!(!part.contains("northland"), "no row stands in the part: {part}");
+    assert_eq!(text(&project, "crates/orders/data/zones.json"), OMNIA_ZONES_DATA);
+    assert!(project.read("crates/orders/data/rates.json").is_none(), "no file for a marker");
+    assert!(project.read("crates/orders/src/zones_data.rs").is_none(), "no module holds the rows");
+    let entry = text(&project, "crates/orders/src/lib.rs");
+    assert!(
+        entry.contains("pub mod reading;\n") && !entry.contains("zones"),
+        "the entry declares the part alone: {entry}"
+    );
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(OMNIA_ZONES_DATA).expect("the file parses as JSON");
+    assert_eq!(rows.len(), 3, "every row is in the file: {rows:?}");
+
+    let brief = &model.seen()[0].messages[0];
+    for cited in [
+        "- `crates/orders/data/zones.json`: scaffolded, every row of the design type \
+         `orders.ZONES` as the wire spells it, one JSON array compiled in and read into `Vec<_>` \
+         by `zones()` in `crates/orders/src/reading.rs`, which is finished. Read the rows \
+         through it where the behaviour needs them, and never type a row again in code.\n",
+        "- `crates/orders/src/lib.rs`: scaffolded, `pub mod reading;` in its list.",
+        "The design types `DeliveryZone` (`orders.DeliveryZone`) in `crates/orders/src/reading.rs` \
+         are scaffolded as their signatures spell",
+        "1. `pub struct Rates {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.RATES`, whose signature the scaffold could not lay",
+        "2. `pub struct Nested {}` in `crates/orders/src/reading.rs`: the design type \
+         `orders.NESTED`, whose signature the scaffold could not lay",
+    ] {
+        assert!(brief.contains(cited), "the brief cites `{cited}`: {brief}");
+    }
+    assert!(!brief.contains("`zones` (`orders.ZONES`)"), "the table is no struct: {brief}");
+    assert!(
+        brief.contains("From `references/handlers.md`, under \"A reference table\":\n\n")
+            && brief.contains("The file is the rows' one home"),
+        "the passage on a reference table is selected: {brief}"
+    );
+}
+
+// A data file already standing where a table's goes is kept as it stands
+// and named held, and a whole write of the file that drops a row is
+// refused as a write of any scaffolded file is, the file's lines its keeps.
+#[tokio::test]
+async fn omnia_table_held() {
+    let project = omnia_tree().await;
+    project.write("crates/orders/data/zones.json", "[]\n");
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert_eq!(text(&project, "crates/orders/data/zones.json"), "[]\n", "the held file stands");
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains("- `crates/orders/data/zones.json`: held, every row of the design type"),
+        "the brief names the file held: {brief}"
+    );
+
+    // a whole write dropping a row is refused, and one keeping every row passes
+    let project = omnia_tree().await;
+    let cut = "[\n  {\"from\": \"0110\", \"to\": \"0139\"}\n]\n";
+    let report = r#"{"covered": [], "written": ["crates/orders/data/zones.json"]}"#;
+    let model = ScriptedModel::answering([report]).calling(
+        0,
+        [
+            write_files(&[("crates/orders/data/zones.json", cut)]),
+            write_files(&[("crates/orders/data/zones.json", OMNIA_ZONES_DATA)]),
+        ],
+    );
+
+    OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("the kept rows pass");
+    model.assert_exhausted();
+
+    assert_eq!(text(&project, "crates/orders/data/zones.json"), OMNIA_ZONES_DATA);
+    let writes: Vec<_> = model
+        .exchanges()
+        .into_iter()
+        .filter(|exchange| exchange.tool == "write_files")
+        .map(|exchange| exchange.outcome)
+        .collect();
+    let [Err(refused), Ok(_)] = writes.as_slice() else {
+        panic!("the cut is refused and the whole passes: {writes:?}");
+    };
+    assert!(
+        refused.contains(
+            "`crates/orders/data/zones.json` was scaffolded before this turn and this content \
+             drops what the skeleton holds: `{\"from\": \"0110\", \"to\": \"0139\", \"zone\": \
+             \"northland-kerikeri\", \"courier\": \"nzpost\", \"minDays\": 2, \"rural\": false},`"
+        ),
+        "the refusal names the rows dropped: {refused}"
+    );
+}
+
+// A Rust declaration is laid as the TypeScript one is: a doc line kept, a
+// `serde(rename)` the wire's name, a type parameter carried, `Option`,
+// `Vec`, and a `BTreeMap` their own, an integer `i64`, a float dropping
+// `Eq`, a unit enum's variants renamed to their literals; an enum whose
+// variant carries a payload is the marker.
+#[tokio::test]
+async fn omnia_rust_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        (
+            "orders.Order",
+            "/// An order.\n#[derive(Debug, Serialize, Deserialize)]\npub struct Order {\n    /// \
+             Who placed it.\n    #[serde(rename = \"customerId\")]\n    pub customer_id: String,\n    \
+             pub lines: Vec<OrderLine>,\n    pub note: Option<String>,\n    pub meta: \
+             BTreeMap<String, i64>,\n    pub weight_kg: f64,\n}",
+        ),
+        ("orders.OrderLine", "pub struct OrderLine {\n    pub sku: String,\n    pub quantity: u32,\n}"),
+        ("orders.Page", "pub struct Page<T> {\n    pub items: Vec<T>,\n    pub total: usize,\n}"),
+        (
+            "orders.Status",
+            "pub enum Status {\n    /// Awaiting payment.\n    #[serde(rename = \"pending\")]\n    \
+             Pending,\n    Paid,\n}",
+        ),
+        ("orders.Event", "pub enum Event {\n    Placed(Order),\n    Cancelled { reason: String },\n}"),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    assert!(part.contains("\nuse std::collections::BTreeMap;\n"), "the map is imported: {part}");
+    for declared in [
+        "#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]\npub struct Order {\n    /// \
+         Who placed it.\n    #[serde(rename = \"customerId\")]\n    pub customer_id: String,\n    \
+         /// The `lines` field.\n    pub lines: Vec<OrderLine>,\n    /// The `note` field.\n    \
+         pub note: Option<String>,\n    /// The `meta` field.\n    pub meta: BTreeMap<String, \
+         i64>,\n    /// The `weight_kg` field.\n    pub weight_kg: f64,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct OrderLine {\n    \
+         /// The `sku` field.\n    pub sku: String,\n    /// The `quantity` field.\n    pub \
+         quantity: i64,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct Page<T> {\n    \
+         /// The `items` field.\n    pub items: Vec<T>,\n    /// The `total` field.\n    pub \
+         total: i64,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub enum Status {\n    \
+         /// Awaiting payment.\n    #[serde(rename = \"pending\")]\n    Pending,\n    /// The \
+         `Paid` variant.\n    Paid,\n}\n",
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub enum Event {}\n",
+    ] {
+        assert!(part.contains(declared), "the part lays `{declared}`: {part}");
+    }
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    let brief = &model.seen()[0].messages[0];
+    let cited = "`pub enum Event {}` in `crates/orders/src/reading.rs`: the design type `orders.Event`, \
+                 whose signature the scaffold could not lay, its key as quoted.";
+    assert!(brief.contains(cited), "the brief cites `{cited}`: {brief}");
+}
+
+// A signature with Windows line endings lays as one with Unix ones, in
+// either language the readers accept, its lines fenced in the doc without
+// the carriage returns.
+#[tokio::test]
+async fn omnia_crlf_types() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = [
+        ("orders.Order", "export interface Order {\r\n  id: string;\r\n  note?: string;\r\n}"),
+        ("orders.Line", "/// A line.\r\npub struct Line {\r\n    pub sku: String,\r\n}"),
+    ]
+    .into_iter()
+    .map(|(key, signature)| DesignType {
+        key: key.to_owned(),
+        signature: signature.to_owned(),
+    })
+    .collect();
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    assert!(!part.contains('\r'), "no carriage return reaches the part: {part:?}");
+    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+    for declared in [
+        "/// ```text\n/// export interface Order {\n///   id: string;\n///   note?: string;\n/// \
+         }\n/// ```\n",
+        "pub struct Order {\n    /// The `id` field.\n    pub id: String,\n    /// The `note` \
+         field.\n    pub note: Option<String>,\n}\n",
+        "pub struct Line {\n    /// The `sku` field.\n    pub sku: String,\n}\n",
+    ] {
+        let declaration = if declared.starts_with("pub ") {
+            format!("{derives}{declared}")
+        } else {
+            declared.to_owned()
+        };
+        assert!(part.contains(&declaration), "the part lays `{declared}`: {part}");
+    }
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+}
+
+// A `#` comment at a column short of the fields' hides none of them: the
+// body's indent is the fields', and the comment reads as the doc of the
+// field beneath it.
+#[tokio::test]
+async fn omnia_py_comment_doc() {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let mut slice = slice();
+    slice.types = vec![DesignType {
+        key: "orders.Order".to_owned(),
+        signature: "class Order(BaseModel):\n# what the wire carries\n    customer_id: str\n    \
+                    quantity: int = 1"
+            .to_owned(),
+    }];
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let part = text(&project, "crates/orders/src/reading.rs");
+    let declared = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct Order \
+                    {\n    /// what the wire carries.\n    pub customer_id: String,\n    /// The \
+                    `quantity` field.\n    #[serde(default = \"default_quantity\")]\n    pub \
+                    quantity: i64,\n}\n\nconst fn default_quantity() -> i64 {\n    1\n}\n";
+    assert!(part.contains(declared), "the part lays every field: {part}");
+    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+}
+
+// A held entry with no `pub mod` line, as a repair that removed the last
+// part leaves one, takes the part's line before its first `use`, a blank
+// line between, and its handlers entry in the array.
+#[tokio::test]
+async fn omnia_modless_entry() {
+    let project = omnia_tree().await;
+    project.write("crates/orders/Cargo.toml", OMNIA_MANIFEST);
+    let entry = omnia_function_entry().replace("pub mod reading;\n\n", "");
+    project.write("crates/orders/src/lib.rs", &entry);
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &omnia_slice()).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert_eq!(
+        text(&project, "crates/orders/src/lib.rs"),
+        OMNIA_ENTRY,
+        "the part's `pub mod` line is placed before the first `use` and its handlers entry in \
+         the array"
+    );
+    let brief = &model.seen()[0].messages[0];
+    let cited = "- `crates/orders/src/lib.rs`: held, `pub mod reading;` and `reading::handlers()` \
+                 added to its lists.";
+    assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
+}
+
+// A symbolic link on the way to a file the slice's scaffold writes is
+// refused as a `bad_request` before any write, its path and what stands
+// there named, with no turn spent.
+#[tokio::test]
+async fn omnia_symlink_path() {
+    let project = omnia_tree().await;
+    project.write("elsewhere/.keep", "");
+    std::fs::create_dir_all(project.path().join("crates/orders")).expect("the stem's directory");
+    symlink("../../elsewhere", project.path().join("crates/orders/src"))
+        .expect("planting the link");
+    let before = files_under(project.path());
+    let model = ScriptedModel::default();
+
+    let refusal = OMNIA
+        .build_slice(&project, &model, &omnia_slice())
+        .await
+        .expect_err("a link on the way is refused");
+    model.assert_exhausted();
+
+    assert_eq!(
+        refusal.kind(),
+        ErrorKind::BadRequest,
+        "refused with the wrong class: {}",
+        refusal.description()
+    );
+    assert_eq!(
+        refusal.description(),
+        "adapter `adapter`: `crates/orders/src/lib.rs` leads through the symlink \
+         `crates/orders/src`, where the slice's scaffold writes a file",
+        "the refusal names the path and the link"
+    );
+    assert_eq!(files_under(project.path()), before, "nothing is written before the refusal");
+    assert!(model.seen().is_empty(), "no turn is spent");
+}
+
+// The route is the typed one the requirement carries and nothing read from
+// its text: a requirement whose statement and scenario spell no route is a
+// handler over the typed one, its parameters as the route spells them; one
+// whose statement spells a route it does not carry is a function; and one
+// carrying a method the wire has no route function for is a function too.
+#[tokio::test]
+async fn omnia_route_typed() {
+    let project = omnia_tree().await;
+    let mut slice = slice_for("orders-items", &["orders.items", "orders.lines", "orders.sum"]);
+    slice.requirements[0].statement =
+        vec!["Adding an item from the body appends it to the order.".to_owned()];
+    slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/items"));
+    slice.requirements[0].scenarios = vec![Scenario {
+        name: "An item is added".to_owned(),
+        given: vec!["an order 42".to_owned()],
+        when: "an item is added with a sku".to_owned(),
+        then: "the item is appended".to_owned(),
+        and: Vec::new(),
+    }];
+    slice.requirements[1].statement =
+        vec!["PATCH /orders/:orderId/lines/:lineId changes a line's quantity.".to_owned()];
+    slice.requirements[2].statement = vec!["Sums the order.".to_owned()];
+    slice.requirements[2].trigger = Some(routed("HEAD", "/orders/{id}/sum"));
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let module = text(&project, "crates/orders/src/items.rs");
+    for carried in [
+        "pub(crate) const ORDERS_ID_ITEMS: &str = \"/orders/{id}/items\";\n",
+        "    Handlers::new().route(ORDERS_ID_ITEMS, post(items))\n",
+        "/// The input of `POST /orders/{id}/items`.\n#[derive(Debug, Deserialize)]\npub struct \
+         ItemsInput {}\n",
+        "pub(crate) async fn items(\n    Path(id): Path<String>, Json(input): Json<ItemsInput>,\n) \
+         -> Result<Json<ItemsOutput>> {\n    let _ = (&id, &input);\n",
+        "pub fn lines() -> Result<()> {\n    todo!(\"REQ-002 orders.lines: the behaviour\")\n}\n",
+        "pub fn sum() -> Result<()> {\n    todo!(\"REQ-003 orders.sum: the behaviour\")\n}\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    for absent in ["ORDERS_ORDER_ID_LINES_LINE_ID", "ORDERS_ID_SUM", "patch("] {
+        assert!(!module.contains(absent), "`{absent}` is read from no text: {module}");
+    }
+}
+
+// A `POST` whose requirements and scenarios state no body is laid with no
+// input struct and no `Json` extractor, its test sending an empty body with
+// no content type, and the brief saying where a body goes if a scenario's
+// wire carries one; a `POST` beside it whose scenario states a payload keeps
+// its input and its test's JSON body.
+#[tokio::test]
+async fn omnia_bodiless_post() {
+    let project = omnia_tree().await;
+    let mut slice = slice_for("orders-settling", &["orders.pay", "orders.amend"]);
+    slice.requirements[0].statement = vec!["Settles the order by its id.".to_owned()];
+    slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
+    slice.requirements[0].scenarios = vec![Scenario {
+        name: "An order is paid".to_owned(),
+        given: vec!["an order 42".to_owned()],
+        when: "POST /orders/42/pay is called".to_owned(),
+        then: "the order is paid".to_owned(),
+        and: Vec::new(),
+    }];
+    slice.requirements[1].statement = vec!["Amends the order's lines.".to_owned()];
+    slice.requirements[1].trigger = Some(routed("POST", "/orders/{id}/amend"));
+    slice.requirements[1].scenarios = vec![Scenario {
+        name: "An order is amended".to_owned(),
+        given: vec!["an order 42".to_owned()],
+        when: "POST /orders/42/amend is called with the lines as its payload".to_owned(),
+        then: "the lines are replaced".to_owned(),
+        and: Vec::new(),
+    }];
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let module = text(&project, "crates/orders/src/settling.rs");
+    for carried in [
+        "use serde::{Deserialize, Serialize};\n",
+        "pub(crate) async fn pay(Path(id): Path<String>) -> Result<Json<PayOutput>> {\n    let _ = \
+         &id;\n",
+        "/// The input of `POST /orders/{id}/amend`.\n#[derive(Debug, Deserialize)]\npub struct \
+         AmendInput {}\n",
+        "pub(crate) async fn amend(\n    Path(id): Path<String>, Json(input): Json<AmendInput>,\n) \
+         -> Result<Json<AmendOutput>> {\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert!(!module.contains("PayInput"), "no input is laid for the bodiless route: {module}");
+    let tests = text(&project, "crates/orders/tests/settling.rs");
+    for carried in [
+        "use axum::http::header::CONTENT_TYPE;\n",
+        "    let request = Request::post(format!(\"/orders/{id}/pay\")).body(Bytes::new())\
+         .expect(\"request\");\n",
+        "    let request = Request::post(format!(\"/orders/{id}/amend\"))\n        \
+         .header(CONTENT_TYPE, \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
+         .expect(\"request\");\n",
+    ] {
+        assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
+    }
+
+    let brief = &model.seen()[0].messages[0];
+    for carried in [
+        "key `REQ-001 orders.pay: the handler`: fill `PayOutput` with the wire's fields, then \
+         replace this block with the body.",
+        "No input struct was laid, since no requirement or scenario of `POST /orders/{id}/pay` \
+         states a body, and its tests send none: a bodiless `POST` takes no `Json` extractor, \
+         which would refuse the request with `415`; where a scenario's wire does carry a body, \
+         add a `#[derive(Debug, Deserialize)]` input struct and the `Json(input): Json<..>` \
+         extractor, and send it from the test with `CONTENT_TYPE` set.",
+        "key `REQ-002 orders.amend: the handler`: fill `AmendInput` and `AmendOutput` with the \
+         wire's fields",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
+    }
+    assert_eq!(
+        brief.matches("No input struct was laid").count(),
+        1,
+        "the hint is the bodiless handler's alone: {brief}"
+    );
+}
+
+// A route of several parameters extracts them as one `Path` tuple of
+// `String`s in the route's order, the handler borrowing each, the test
+// binding each to its placeholder and formatting the request path from
+// them, and the brief saying how a typed one is extracted.
+#[tokio::test]
+async fn omnia_path_params() {
+    let project = omnia_tree().await;
+    let mut slice = slice_for("orders-lines", &["orders.lines.read"]);
+    slice.requirements[0].trigger = Some(routed("GET", "/orders/{id}/lines/{line_id}"));
+    slice.requirements[0].scenarios = vec![Scenario {
+        name: "A line is read".to_owned(),
+        given: vec!["an order 42 with a line 7".to_owned()],
+        when: "GET /orders/42/lines/7 is called".to_owned(),
+        then: "the line is answered".to_owned(),
+        and: Vec::new(),
+    }];
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let module = text(&project, "crates/orders/src/lines.rs");
+    for carried in [
+        "pub(crate) const ORDERS_ID_LINES_LINE_ID: &str = \"/orders/{id}/lines/{line_id}\";\n",
+        "    Handlers::new().route(ORDERS_ID_LINES_LINE_ID, get(lines_read))\n",
+        "pub(crate) async fn lines_read(\n    Path((id, line_id)): Path<(String, String)>,\n) -> \
+         Result<Json<LinesReadOutput>> {\n    let _ = (&id, &line_id);\n    todo!(\"REQ-001 \
+         orders.lines.read: the handler\")\n}\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    let tests = text(&project, "crates/orders/tests/lines.rs");
+    assert!(
+        tests.contains(
+            "async fn a_line_is_read() {\n    let id = \"<id>\";\n    let line_id = \
+             \"<line_id>\";\n    let runtime = boot(backends().await).await;\n    let request =\n        \
+             Request::get(format!(\"/orders/{id}/lines/{line_id}\")).body(Bytes::new()).expect(\"request\");\n    \
+             let (status, body) = call(&runtime, request).await;\n"
+        ),
+        "the test binds each parameter and formats the path from them: {tests}"
+    );
+    assert_parses(&project, &["crates/orders/src/lines.rs", "crates/orders/tests/lines.rs"]);
+
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains(
+            " Each path parameter is extracted as a `String`; where the design keys it as an \
+             integer, extract it typed, `Path<i64>`, and let axum answer `400` for a malformed \
+             one."
+        ),
+        "the brief says how a typed parameter is extracted: {brief}"
+    );
+}
+
+// A `start` requirement carrying a route is laid under the crate of the
+// stem its route's resource names, since a stated route is its own stem's:
+// the crate scaffolded as for any stem (`crates/common-stem/` where the
+// resource is `common`, leaving `crates/common/` untouched), the part named
+// for the slice, the handler over the route, the brief saying where it
+// landed; a `start` requirement carrying none stays set aside under the
+// `start` note.
+#[tokio::test]
+async fn omnia_routed_start() {
+    let project = omnia_tree().await;
+    let mut slice = slice_for(
+        "start",
+        &["start.health-live", "start.common-info", "start.refuse-without-secret"],
+    );
+    slice.requirements[0].statement = vec!["Answers that the process is live.".to_owned()];
+    slice.requirements[0].trigger = Some(routed("GET", "/health/live"));
+    slice.requirements[1].statement = vec!["Answers the build's common metadata.".to_owned()];
+    slice.requirements[1].trigger = Some(routed("GET", "/common/info"));
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
+    assert_eq!(
+        text(&project, "crates/health/Cargo.toml"),
+        OMNIA_MANIFEST.replace("orders", "health"),
+        "the route's stem has its crate"
+    );
+    assert_eq!(
+        text(&project, "crates/common-stem/Cargo.toml"),
+        OMNIA_MANIFEST
+            .replace("name = \"orders\"", "name = \"common-stem\"")
+            .replace("orders-guest", "common-stem-guest")
+            .replace("The `orders` stem", "The `common` stem"),
+        "a `common` resource lands in `crates/common-stem/`"
+    );
+    assert_eq!(
+        text(&project, "crates/common/Cargo.toml"),
+        omnia_seed("crates/common/Cargo.toml"),
+        "the shared `common` manifest stands"
+    );
+    assert_eq!(
+        text(&project, "crates/common/src/lib.rs"),
+        omnia_seed("crates/common/src/lib.rs"),
+        "the shared `common` entry stands"
+    );
+    let module = text(&project, "crates/health/src/start.rs");
+    for carried in [
+        "pub(crate) const HEALTH_LIVE: &str = \"/health/live\";\n",
+        "    Handlers::new().route(HEALTH_LIVE, get(health_live))\n",
+        "// REQ-001 start.health-live: Answers that the process is live.\npub(crate) async fn \
+         health_live() -> Result<Json<HealthLiveOutput>> {\n    todo!(\"REQ-001 \
+         start.health-live: the handler\")\n}\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert!(
+        !module.contains("refuse_without_secret"),
+        "the unrouted `start` requirement is scaffolded nowhere: {module}"
+    );
+    assert!(
+        text(&project, "crates/common-stem/src/start.rs")
+            .contains("pub(crate) const COMMON_INFO: &str = \"/common/info\";\n"),
+        "the `common-stem` part carries the route"
+    );
+    let root = text(&project, "src/lib.rs");
+    for merged in ["health::handlers()", "common_stem::handlers()"] {
+        assert!(root.contains(merged), "the root's array lists `{merged}`: {root}");
+    }
+    let manifest = text(&project, "Cargo.toml");
+    for listed in [
+        "health = { path = \"crates/health\" }\n",
+        "common-stem = { path = \"crates/common-stem\" }\n",
+    ] {
+        assert!(manifest.contains(listed), "the root manifest lists `{listed}`: {manifest}");
+    }
+    let brief = &model.seen()[0].messages[0];
+    for carried in [
+        "Stem `health`, part `start`:",
+        "Stem `common`, part `start`:",
+        "The `start` stem (REQ-003): the seed and the host are `start`, so nothing was scaffolded \
+         for it",
+        "REQ-001 (`GET /health/live`), stated under `start`, is laid under `crates/health/`, the \
+         stem its route's resource names, since a stated route is its own stem's and never \
+         `start`'s.",
+        "REQ-002 (`GET /common/info`), stated under `start`, is laid under \
+         `crates/common-stem/`, the stem its route's resource names, since a stated route is its \
+         own stem's and never `start`'s.",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
+    }
+}
+
+// A requirement carrying a topic is a consumer: the part's `handlers()`
+// registers the handler under the table's constant through `.topic(..)`,
+// the handler over the delivery's input with its marker, the constant added
+// at the end of the topic table with its doc, the stem's manifest naming
+// `common` among its dependencies, the entry's array holding the part, and
+// the brief naming each; two requirements of one topic share the consumer,
+// and a message name outside the topic charset scaffolds a function
+// instead.
+#[tokio::test]
+async fn omnia_topic() {
+    let project = omnia_tree().await;
+    let table = omnia_seed("crates/common/src/topic.rs");
+    let mut slice = slice_for(
+        "orders-cancelling",
+        &["orders.cancel", "orders.cancel.refuse-paid", "orders.count"],
+    );
+    for requirement in &mut slice.requirements[..2] {
+        requirement.trigger = Some(Trigger::Message("orders.cancel-requested".to_owned()));
+    }
+    slice.requirements[2].trigger =
+        Some(Trigger::Message("orders\";#[test]fn/**/injected(){}//".to_owned()));
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let module = text(&project, "crates/orders/src/cancelling.rs");
+    for carried in [
+        "//! The `cancelling` part of the `orders` stem.\n\nuse common::topic;\nuse \
+         omnia_sdk::{Handlers, Result};\nuse serde::Deserialize;\n\npub(crate) fn handlers() -> \
+         Handlers {\n    Handlers::new().topic(topic::ORDERS_CANCEL_REQUESTED, on_cancel)\n}\n",
+        "/// A delivery of `orders.cancel-requested`.\n#[derive(Debug, Deserialize)]\npub struct \
+         OnCancelInput {}\n\n// REQ-001 orders.cancel: The behaviour `orders.cancel` states.\n// \
+         REQ-002 orders.cancel.refuse-paid: The behaviour `orders.cancel.refuse-paid` \
+         states.\npub(crate) async fn on_cancel(input: OnCancelInput) -> Result<()> {\n    let _ = \
+         &input;\n    todo!(\"REQ-001 orders.cancel, REQ-002 orders.cancel.refuse-paid: the \
+         consumer\")\n}\n",
+        "pub fn count() -> Result<()> {\n    todo!(\"REQ-003 orders.count: the behaviour\")\n}\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert!(!module.contains(".route("), "no route is served: {module}");
+    assert_parses(
+        &project,
+        &[
+            "crates/orders/src/lib.rs",
+            "crates/orders/src/cancelling.rs",
+            "crates/common/src/topic.rs",
+        ],
+    );
+    assert_eq!(
+        text(&project, "crates/orders/src/lib.rs"),
+        OMNIA_ENTRY.replace("reading", "cancelling"),
+        "the entry lists the part"
+    );
+    assert_eq!(
+        text(&project, "crates/orders/Cargo.toml"),
+        OMNIA_MANIFEST.replace(
+            "axum.workspace = true\n",
+            &format!("axum.workspace = true\n{OMNIA_TOPIC_DEPENDENCY}")
+        ),
+        "the manifest names the topic table's crate among the fixed lines"
+    );
+    assert_eq!(
+        text(&project, "crates/common/src/topic.rs"),
+        format!(
+            "{table}\n/// The `orders.cancel-requested` topic.\npub const ORDERS_CANCEL_REQUESTED: \
+             &str = \"orders.cancel-requested\";\n"
+        ),
+        "the table gains the topic's constant at its end"
+    );
+    let brief = &model.seen()[0].messages[0];
+    for carried in [
+        "- `crates/orders/Cargo.toml`: scaffolded, `common.workspace = true` among its \
+         `[dependencies]` for the topic table's constants. One `<crate>.workspace = true` line \
+         at the end of `[dependencies]` for each crate your code uses beyond the five it holds;",
+        "- `crates/orders/src/lib.rs`: scaffolded, `pub mod cancelling;` and \
+         `cancelling::handlers()` in its lists.",
+        "- `crates/common/src/topic.rs`: the constant `ORDERS_CANCEL_REQUESTED` for the topic \
+         `orders.cancel-requested` added at the end of the table: `pub const \
+         ORDERS_CANCEL_REQUESTED: &str = \"orders.cancel-requested\";`.",
+        "1. The consumer `on_cancel` of the topic `orders.cancel-requested` in \
+         `crates/orders/src/cancelling.rs`, key `REQ-001 orders.cancel, REQ-002 \
+         orders.cancel.refuse-paid: the consumer`, registered in the part's `handlers()` under \
+         `topic::ORDERS_CANCEL_REQUESTED`: fill `OnCancelInput` with the delivery's fields, then \
+         replace this block with the body. Where the payload is not JSON, register it through \
+         `.topic_with(topic::ORDERS_CANCEL_REQUESTED, on_cancel, decode)` instead, over a `fn \
+         decode(delivery: &Delivery) -> omnia_sdk::Result<OnCancelInput>` of the \
+         part.\n\n```rust\n    let _ = &input;\n    todo!(\"REQ-001 orders.cancel, \
+         REQ-002 orders.cancel.refuse-paid: the consumer\")\n```\n",
+        "From `references/omnia-api.md`, under \"Messaging — `Handlers::topic`\":",
+        "From `references/translation.md`, under \"The table\":\n\n| The specification or design \
+         says | The guest construct | The slice writes | `covered` |\n| --- | --- | --- | --- |\n| \
+         a message is consumed",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
+    }
+    assert!(
+        !brief.contains("Routing — `Handlers::route`"),
+        "no routing passage for a slice serving no route: {brief}"
+    );
+}
+
+// A topic the table already declares, under whatever name an earlier slice
+// gave it, is consumed under that constant and declared again nowhere; a
+// held entry takes the part's `handlers()` entry at the end of its array,
+// and a held manifest the `common` line at the end of its dependencies.
+#[tokio::test]
+async fn omnia_held_topic() {
+    let project = omnia_tree().await;
+    let first = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    OMNIA.build_slice(&project, &first, &omnia_slice()).await.expect("the first slice's turn");
+    first.assert_exhausted();
+    let table = format!("{}{OMNIA_TABLE_LINE}", omnia_seed("crates/common/src/topic.rs"));
+    project.write("crates/common/src/topic.rs", table.as_bytes());
+    let mut slice = slice_for("orders-placing", &["orders.on-placed"]);
+    slice.requirements[0].trigger = Some(Trigger::Message("order-placed".to_owned()));
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+
+    OMNIA.build_slice(&project, &model, &slice).await.expect("the second slice's turn");
+    model.assert_exhausted();
+
+    assert_eq!(text(&project, "crates/common/src/topic.rs"), table, "the table stands");
+    let module = text(&project, "crates/orders/src/placing.rs");
+    assert!(
+        module.contains("    Handlers::new().topic(topic::ORDER_PLACED, on_on_placed)\n"),
+        "the consumer is registered under the held constant: {module}"
+    );
+    assert_eq!(
+        text(&project, "crates/orders/src/lib.rs"),
+        OMNIA_ENTRY
+            .replace("pub mod reading;\n", "pub mod placing;\npub mod reading;\n")
+            .replace("reading::handlers()", "reading::handlers(), placing::handlers()"),
+        "the held entry takes the part's entry at the end of its array"
+    );
+    assert_eq!(
+        text(&project, "crates/orders/Cargo.toml"),
+        format!("{OMNIA_MANIFEST}{OMNIA_TOPIC_DEPENDENCY}"),
+        "the held manifest takes the topic table's crate at the end of its dependencies"
+    );
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains(
+            "- `crates/common/src/topic.rs`: the constant `ORDER_PLACED` for the topic \
+             `order-placed` already declared: `pub const ORDER_PLACED: &str = \"order-placed\";`."
+        ),
+        "the brief names the held constant: {brief}"
+    );
 }
