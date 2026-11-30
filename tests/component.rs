@@ -138,6 +138,22 @@ fn omnia_union_rules_follow_template() {
     }
 }
 
+fn assert_omnia_brief(brief: &str) {
+    for needle in [
+        "What the adapter scaffolded for this slice before this turn:",
+        "cargo check --target wasm32-wasip3",
+        "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
+         `crates/orders/tests/support/mod.rs`: scaffolded, the stem's component harness \
+         (`boot(backends)`); leave them as they stand.",
+        "the arrangement over `backends()`",
+        "pub struct Context {",
+        "pub mod config {",
+        "pub const STATE_BUCKET: &str = \"default\";",
+    ] {
+        assert!(brief.contains(needle), "the brief and passages carry `{needle}`: {brief}");
+    }
+}
+
 fn assert_omnia_stem(project: &Scratch) {
     for path in [
         "crates/orders/Cargo.toml",
@@ -411,17 +427,7 @@ async fn emery_omnia() {
     led(&seen[1], emery_omnia::PROSE, "verify.md");
     assert!(seen.iter().all(|request| request.workspace.is_some()), "the mount is lent to both");
     granted::<emery_omnia::Adapter>(&seen);
-    assert!(
-        seen[0].messages[0]
-            .contains("What the adapter scaffolded for this slice before this turn:"),
-        "the brief carries the scaffold section: {}",
-        seen[0].messages[0]
-    );
-    assert!(
-        seen[0].messages[0].contains("cargo check --target wasm32-wasip3"),
-        "the check loop targets `wasm32-wasip3`: {}",
-        seen[0].messages[0]
-    );
+    assert_omnia_brief(&seen[0].messages[0]);
     assert_omnia_stem(&project);
     let text = |path: &str| {
         String::from_utf8(project.read(path).unwrap_or_else(|| panic!("the tree holds `{path}`")))

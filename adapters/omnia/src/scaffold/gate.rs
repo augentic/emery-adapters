@@ -155,10 +155,12 @@ impl Found {
                 let Ok(file) = syntax::parse(&text) else { continue };
                 let declared = syntax::Declared::of(&file);
                 for exported in syntax::exported_fns(&file) {
-                    if !syntax::signature(&text, &exported).contains("HeaderMap") {
+                    let sig = syntax::signature(&text, &exported);
+                    if !sig.contains("HeaderMap") {
                         continue;
                     }
                     let shape = exported.name == Gate::FN
+                        && !sig.contains("Context")
                         && declared.types.iter().any(|name| name == Gate::ERROR);
                     return Ok(Some(Self {
                         dir: dir.clone(),
