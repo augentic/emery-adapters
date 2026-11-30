@@ -179,6 +179,26 @@ pub async fn build<M: Strict>(adapter: &str, project: &Scratch, args: &[&str], m
     drive(test_programs::BUILDER_BUILD, adapter, project, true, args, model).await
 }
 
+/// Runs the target driver with captured streams and returns the [`Run`].
+///
+/// `project` is mounted writable as `.`. Neither the exit status nor the
+/// model script is asserted, so the caller inspects refusals or shares one
+/// [`ScriptedModel`] across invocations.
+///
+/// # Panics
+///
+/// Panics when deployment fails or the guest traps.
+pub async fn build_captured<M: ModelClient + Clone + 'static>(
+    adapter: &str, project: &Scratch, args: &[&str], model: M,
+) -> Run {
+    let backends = Backends::defaults().await.model(model);
+    deployment(test_programs::BUILDER_BUILD, adapter, project, true, args)
+        .captured()
+        .run_host::<WasiModel, _>(backends)
+        .await
+        .expect("the caller runs")
+}
+
 async fn drive<M: Strict>(
     driver: &str, adapter: &str, project: &Scratch, writable: bool, args: &[&str], model: M,
 ) -> M {
