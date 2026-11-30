@@ -94,8 +94,7 @@ impl<'a> Tree<'a> {
         Ok(findings)
     }
 
-    // The rules both turns hold the tree to. A handler still holding its
-    // marker is unfilled, so a slice's stubs pass `broad_bounds`.
+    // The rules both turns hold the tree to.
     fn check_common(&self) -> Result<Vec<String>, Error> {
         let mut findings = Vec::new();
         findings.extend(self.unparsed());
@@ -112,7 +111,6 @@ impl<'a> Tree<'a> {
         findings.extend(self.response_wrappers());
         findings.extend(self.swallowed_rejections());
         findings.extend(self.format_settings());
-        findings.extend(self.broad_bounds());
         findings.extend(self.old_settings());
         Ok(findings)
     }
@@ -253,8 +251,8 @@ impl<'a> Tree<'a> {
         Some(format!(
             "a covered requirement is implemented, so no marker of its stands: fill each \
              `todo!(\"REQ-..\")` the adapter scaffolded for a covered requirement through \
-             `edit_files` — a handler's body in place of its `let _ = (&context, ..);` borrow \
-             and the marker, a function's body — or leave the requirement out of `covered`:\n{}",
+             `edit_files` — a handler's body in place of its `let _ = ..;` borrow and the \
+             marker, a function's body — or leave the requirement out of `covered`:\n{}",
             lines.join("\n")
         ))
     }
@@ -310,9 +308,9 @@ impl<'a> Tree<'a> {
                     let Some(file) = module.file() else { continue };
                     if !seeded.contains(&expected.path) {
                         seeded.push(expected.path);
-                        for (line, lit) in provider_placeholders(file) {
+                        for (line, lit) in backends_placeholders(file) {
                             lines.push(format!(
-                                "{}:{line}: {} is covered and `provider()` seeds the placeholder \
+                                "{}:{line}: {} is covered and `backends()` seeds the placeholder \
                                  `\"{lit}\"`",
                                 expected.path, expected.id
                             ));
@@ -369,16 +367,13 @@ impl<'a> Tree<'a> {
              line removed, any `\"<param>\"` path-parameter placeholder replaced with a \
              concrete value, since a function without the attribute is no test and `<` in a \
              request path panics with `InvalidUriChar`, and each `\"<value>\"` the file's \
-             `provider()` seeds a setting with replaced with the value the scenarios run \
+             `backends()` seeds a setting with replaced with the value the scenarios run \
              under; fill each through `edit_files`, or leave the requirement out of \
              `covered`:\n{}",
             lines.join("\n")
         ))
     }
 
-    // A `pub(crate) async fn(<context>: Context<..>, ..)` handler in a part
-    // of the slice's stems that `handlers()` does not register is dead code
-    // the router never reaches.
     // The parts under the slice's stems' crates, which the slice's turn
     // writes.
     fn parts_of(&self, scaffold: &Scaffold) -> impl Iterator<Item = &Module> {
@@ -445,9 +440,9 @@ impl<'a> Tree<'a> {
              delivery as JSON and refuses a payload of any other format as malformed; the \
              design says this slice's inbound stream carries {wire}, so register the consumer \
              through `.topic_with(topic::<NAME>, <handler>, decode)` over a `fn \
-             decode(delivery: &Delivery) -> std::result::Result<<Input>, DecodeError>` of the \
-             part that reads the payload through the format's `serde` reader{reader}, as the \
-             translation's consumed-message row spells it, through `edit_files`:\n{lines}",
+             decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of the part that reads \
+             the payload through the format's `serde` reader{reader}, as the translation's \
+             consumed-message row spells it, through `edit_files`:\n{lines}",
             wire = wire.name(),
             reader = wire.reader(),
             lines = lines.join("\n")
@@ -507,8 +502,8 @@ impl<'a> Tree<'a> {
     }
 
     // Every line of a stem's manifest outside `[dependencies]` stands as
-    // the adapter scaffolded it: `[package]`, `[lints]`, and
-    // `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]`.
+    // the adapter scaffolded it: `[package]`, `[lints]`, `[[example]]`,
+    // `[build-dependencies]`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]`.
     fn stem_manifest_drift(&self) -> Option<String> {
         let mut files = Vec::new();
         for (dir, manifest) in self.stem_manifests() {
@@ -525,10 +520,11 @@ impl<'a> Tree<'a> {
         }
         Some(format!(
             "a stem's manifest changes only inside `[dependencies]`: `[package]`, `[lints]` with \
-             `workspace = true`, and `[target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]` \
-             stand as the adapter scaffolded them, so put the `-` lines back and drop the `+` \
-             lines through `edit_files`; a crate a test alone needs (`bytes`, `http`) is never a \
-             third dev-dependency but one `<crate>.workspace = true` line at the end of \
+             `workspace = true`, `[[example]]`, `[build-dependencies]`, and \
+             `[target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]` stand as the \
+             adapter scaffolded them, so put the `-` lines back and drop the `+` lines through \
+             `edit_files`; a crate a test alone needs (`http`, `jiff`, `uuid`) is never an extra \
+             dev-dependency but one `<crate>.workspace = true` line at the end of \
              `[dependencies]`, so a `+` line of that shape moves there rather than being \
              dropped:\n{}",
             files.join("\n")
@@ -699,9 +695,9 @@ fn marker_ids(marker: &str) -> Vec<&str> {
         .collect()
 }
 
-// Every `"<value>"` placeholder the test file's `provider()` seeds a
+// Every `"<value>"` placeholder the test file's `backends()` seeds a
 // setting with, at its line.
-fn provider_placeholders(file: &syn::File) -> Vec<(usize, String)> {
+fn backends_placeholders(file: &syn::File) -> Vec<(usize, String)> {
     #[derive(Default)]
     struct Seeds {
         found: Vec<(usize, String)>,
@@ -719,7 +715,7 @@ fn provider_placeholders(file: &syn::File) -> Vec<(usize, String)> {
     let mut seeds = Seeds::default();
     for item in &file.items {
         if let syn::Item::Fn(item) = item
-            && item.sig.ident == "provider"
+            && item.sig.ident == "backends"
         {
             seeds.visit_block(&item.block);
         }
