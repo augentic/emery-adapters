@@ -28,7 +28,7 @@ All adapters in this workspace share a single semantic version defined in `[work
 
 ## What an adapter is
 
-Every adapter is a Rust crate under `adapters/<kind>` that compiles to a standalone `wasm32-wasip2` WebAssembly System Interface (WASI) component implementing the `emery:adapter` WebAssembly Interface Types (WIT) contract. Adapters are stateless and never manage revision storage or Git history directly.
+Every adapter is a Rust crate under `adapters/<kind>` that compiles to a standalone `wasm32-wasip3` WebAssembly System Interface (WASI) component implementing the `emery:adapter` WebAssembly Interface Types (WIT) contract. Adapters are stateless and never manage revision storage or Git history directly.
 
 ### Source adapters
 
@@ -48,23 +48,23 @@ A target adapter implements the `target-adapter` world (`metadata` and `run` ove
 | Crate | Target output | Layout and verification |
 | --- | --- | --- |
 | `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per slice under `src/<stem>/` with `node:test` suites under `test/`. Verifies waves with `npm install`, `npx tsc --noEmit`, and `npm test`. |
-| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies waves with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip2`. |
+| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies waves with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
 
 ## Rust test loop
 
 The automated test suites run offline and require no model API keys. All integration tests live in the root `emery-adapters` package:
 
-- `tests/source.rs` and `tests/target.rs` test each adapter's native Rust implementation against a scripted model double.
-- `tests/component.rs` runs every compiled `.wasm` component inside the Omnia Wasmtime runtime (`crates/test-programs` compiles the components automatically on the first test run).
+- `tests/source.rs` and `tests/target.rs` drive each precompiled `.wasm` adapter component through the `source_extract` and `builder_build` guest drivers over `omnia_test::host` and `ScriptedModel` (`crates/test-programs` precompiles the components automatically on the first test run).
+- `tests/component.rs` runs every compiled `.wasm` component end-to-end once under `omnia_test::host`.
 - `tests/probe.rs` tests the WIT boundary and SDK error handling using fixture probe components.
-- `tests/prose.rs` validates every adapter's embedded Markdown prompt corpus, relative links, and JSON worked examples.
+- `tests/prose.rs` natively validates every adapter's embedded Markdown prompt corpus, relative links, and JSON worked examples.
 
 ```bash
-make ci                                               # full CI gate: fmt-check, lint (host + wasm32), test, test-docs, docs, vet, deny
+make ci                                               # full CI gate: fmt-check, lint (host + wasm32-wasip3), test, test-docs, docs, vet, deny
 cargo nextest run -p emery-adapters                   # all root suites: source, target, component, probe, and prose
-cargo nextest run -p emery-adapters --test source     # native source adapter tests
-cargo nextest run -p emery-adapters --test target     # native target adapter tests
-cargo nextest run -p emery-adapters --test component  # compiled Wasm component tests under the runtime
+cargo nextest run -p emery-adapters --test source     # source adapter scenarios over omnia_test::host
+cargo nextest run -p emery-adapters --test target     # target adapter scenarios over omnia_test::host
+cargo nextest run -p emery-adapters --test component  # end-to-end component smoke tests
 ```
 
 ## Live examples
@@ -73,11 +73,11 @@ Each directory under `examples/` contains an `emery.toml` configuration and samp
 
 ```bash
 # 1. Build all Wasm adapter components in release mode
-cargo build --workspace --target wasm32-wasip2 --release
+cargo build --workspace --target wasm32-wasip3 --release
 
 # 2. Copy the built component into the local adapter cache
 mkdir -p ~/.emery/adapters
-cp target/wasm32-wasip2/release/emery_documentation.wasm ~/.emery/adapters/emery_documentation@0.12.0.wasm
+cp target/wasm32-wasip3/release/emery_documentation.wasm ~/.emery/adapters/emery_documentation@0.12.0.wasm
 
 # 3. Extract and stage a specification, then inspect it
 emery specify --config examples/documentation/emery.toml
@@ -98,12 +98,12 @@ cargo run -p evals -- --build --target omnia express-orders  # specify, apply, a
 ## Adapter development loop
 
 1. Edit the adapter's prompts under `adapters/<kind>/prose/` or its Rust survey/scaffold logic under `adapters/<kind>/src/`.
-2. Run `cargo nextest run -p emery-adapters` to verify prompt links, worked examples, and native/component behavior.
+2. Run `cargo nextest run -p emery-adapters` to verify prompt links, worked examples, and component behavior.
 3. Rebuild the Wasm component and copy it to `~/.emery/adapters` to test live:
 
 ```bash
-cargo build -p emery-<kind> --target wasm32-wasip2 --release
-cp target/wasm32-wasip2/release/emery_<kind>.wasm ~/.emery/adapters/emery_<kind>@0.12.0.wasm
+cargo build -p emery-<kind> --target wasm32-wasip3 --release
+cp target/wasm32-wasip3/release/emery_<kind>.wasm ~/.emery/adapters/emery_<kind>@0.12.0.wasm
 emery specify --config examples/<kind>/emery.toml
 ```
 
@@ -113,8 +113,8 @@ emery specify --config examples/<kind>/emery.toml
 | --- | --- |
 | `make` reports `mise` is not on `PATH` | Install [mise](https://mise.jdx.dev/getting-started.html). The root `Makefile` delegates tasks to `mise.toml` and does not install `mise` automatically. |
 | `make fmt` fails | Install the nightly Rust formatter: `rustup toolchain install nightly --component rustfmt`. |
-| The first `make test` takes a long time | `crates/test-programs/build.rs` compiles all Wasm components for `wasm32-wasip2` on first run; subsequent runs are incremental. |
-| Cargo patch resolution errors | Committed `[patch.crates-io]` entries fetch `augentic/emery` from Git. Uncomment the local `path = "../emery/..."` lines only when co-developing with a sibling `../emery` checkout. |
+| The first `make test` takes a long time | `crates/test-programs/build.rs` precompiles all Wasm components for `wasm32-wasip3` on first run; subsequent runs are incremental. |
+| Cargo patch resolution errors | Committed `[patch.crates-io]` entries fetch `augentic/emery` from Git. Use temporary local `path = "../emery/..."` overrides only when co-developing with a sibling `../emery` checkout, and never commit them. |
 
 Report bugs or questions in [GitHub Issues](https://github.com/augentic/emery-adapters/issues).
 

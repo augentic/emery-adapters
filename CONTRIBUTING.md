@@ -29,21 +29,21 @@ This guide covers contributor setup, repository layout, prompt authoring rules, 
 Unless you are fixing a small, well-defined bug, please open a GitHub issue to discuss larger changes before starting work. Every commit must include a [Developer's Certificate of Origin](#developers-certificate-of-origin) sign-off (`git commit -s`).
 
 1. **Clone the repository:** Clone `augentic/emery-adapters`. The engine dependencies (`emery-sdk` and `emery-prose`) resolve via `[patch.crates-io]` in the root `Cargo.toml` (see [Engine pin and sibling co-development](#engine-pin-and-sibling-co-development)). You only need a sibling `../emery` checkout when co-developing against uncommitted engine changes or when running live examples and evaluations.
-2. **Install toolchains and `mise`:** `rustup` automatically selects the pinned stable toolchain and `wasm32-wasip2` target from `rust-toolchain.toml`. Also install a nightly rustfmt toolchain (`rustup toolchain install nightly --component rustfmt`) and [mise](https://mise.jdx.dev). The root `Makefile` delegates all tasks to [`mise.toml`](mise.toml), which installs Cargo tools (`cargo-nextest`, `cargo-hack`, `cargo-deny`, `cargo-vet`) on first use. Publishing also requires `wkg`.
+2. **Install toolchains and `mise`:** `rustup` automatically selects the pinned stable toolchain and `wasm32-wasip3` target from `rust-toolchain.toml`. Also install a nightly rustfmt toolchain (`rustup toolchain install nightly --component rustfmt`) and [mise](https://mise.jdx.dev). The root `Makefile` delegates all tasks to [`mise.toml`](mise.toml), which installs Cargo tools (`cargo-nextest`, `cargo-hack`, `cargo-deny`, `cargo-vet`) on first use. Publishing also requires `wkg`.
 3. **Run the CI suite:** Run `make ci` from the repository root before opening a pull request. Use `make check` for local advisories (`audit`, `fmt` in-place, `lint`, `outdated`, and `deps`).
 
 To browse the adapter SDK API locally, build the Rust documentation:
 
 ```bash
 cargo doc -p emery-sdk --open
-cargo doc -p emery-sdk --target wasm32-wasip2 --open   # includes wasm32 guest export macros and bindings
+cargo doc -p emery-sdk --target wasm32-wasip3 --open   # includes wasm32 guest export macros and bindings
 ```
 
 ### Troubleshooting first runs
 
 - **`make fmt` fails:** The formatting task runs `cargo +nightly fmt`. Install nightly rustfmt with `rustup toolchain install nightly --component rustfmt`.
-- **The first `make test` is slow:** `crates/test-programs/build.rs` compiles every adapter component and guest test program for `wasm32-wasip2` into `OUT_DIR` before running the native test suites. Subsequent runs are incremental.
-- **Patch resolution errors after editing `Cargo.toml`:** The committed `[patch.crates-io]` entries fetch `augentic/emery` from Git, while the commented `path = "../emery/..."` lines require a sibling `../emery` checkout. Never commit active `path` patches, because CI runs without a sibling checkout.
+- **The first `make test` is slow:** `crates/test-programs/build.rs` precompiles every adapter component and guest test program for `wasm32-wasip3` into `OUT_DIR` before running the host test suites. Subsequent runs are incremental.
+- **Patch resolution errors after editing `Cargo.toml`:** The committed `[patch.crates-io]` entries fetch `augentic/emery` from Git; local `path = "../emery/..."` overrides require a sibling `../emery` checkout. Never commit local `path` overrides, because CI runs without a sibling checkout.
 
 ---
 
@@ -63,18 +63,18 @@ Located under `adapters/{documentation,intent,typescript,python}` (crate name `e
 
 Located under `adapters/{node,omnia}` (crate name `emery-<kind>`):
 
-- `src/lib.rs`: Declares merge rules (`RULES`), worker sandbox grants (`Grant`), `pub struct Adapter` implementing `emery_sdk::target::TargetAdapter` (`metadata` and `run` over `Task::Init`, `Task::Build`, and `Task::Verify`), `pub static PROSE`, and `emery_sdk::export_target!(Adapter)` on `wasm32`.
-- Scaffolding and syntax checks (`omnia`): `adapters/omnia` scaffolds the workspace template from [`omnia-template`](https://github.com/augentic/omnia-exemplar) during `Task::Init`, generates per-slice Rust skeletons (`src/scaffold.rs`) before `Task::Build`, and validates the resulting syntax tree with `syn` (`src/tree.rs`) on every build and verify turn.
+- `src/lib.rs`: Declares `pub struct Adapter` implementing `emery_sdk::target::TargetAdapter` (`metadata` returning owned `MergeRule`, `Grant`, and `budget` metadata, and `run` over `Task::Init`, `Task::Build`, and `Task::Verify`), `pub static PROSE`, and `emery_sdk::export_target!(Adapter)` on `wasm32`.
+- Scaffolding and syntax checks (`omnia`): `adapters/omnia` scaffolds the workspace template from [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) during `Task::Init`, generates per-slice Rust skeletons (`src/scaffold.rs`) before `Task::Build`, and validates the resulting syntax tree with `syn` (`src/tree.rs`) on every build and verify turn.
 - `prose/`: Embedded Markdown prompts (`build.md`, `verify.md`, and `references/`).
 
 ### Test harness, examples, and evals
 
-- `crates/test-programs/`: Builds all Wasm components and fixture probes (`programs/probe/*`, `programs/source/extract.rs`, `programs/builder/build.rs`) for component boundary tests.
+- `crates/test-programs/`: Precompiles all `wasm32-wasip3` adapter components, guest drivers, and fixture probes (`programs/probe/*`, `programs/source/extract.rs`, `programs/builder/build.rs`) for component tests.
 - `tests/`: Root integration test suites:
-  - `source.rs` and `target.rs` test each adapter's native Rust implementation over scripted model doubles.
-  - `component.rs` runs every compiled `.wasm` component once inside the Omnia runtime.
-  - `probe.rs` tests WIT boundary lifting, lowering, and SDK gates.
-  - `prose.rs` validates every adapter's `PROSE` table, links, line caps, and JSON worked examples.
+  - `source.rs` and `target.rs` drive each precompiled adapter component through `source_extract` and `builder_build` over `omnia_test::host` and `ScriptedModel`.
+  - `component.rs` runs every compiled `.wasm` component end-to-end once under `omnia_test::host`.
+  - `probe.rs` tests WIT boundary lifting, lowering, and SDK gates over fixture probe components.
+  - `prose.rs` natively validates every adapter's `PROSE` table, links, line caps, and JSON worked examples.
 - `examples/`: Live `emery.toml` configurations and fixtures for manual end-to-end testing ([examples/README.md](examples/README.md)).
 - `evals/`: Graded live evaluation harness and benchmark cases ([evals/README.md](evals/README.md)).
 
@@ -111,33 +111,33 @@ Compatibility with [`augentic/emery`](https://github.com/augentic/emery) is gove
 1. **WIT contract (`emery:adapter`):** Defined in `augentic/emery`'s `wit/emery.wit` and embedded in `emery-adapter` (re-exported by `emery-sdk`).
 2. **Engine crate revision:** The root `Cargo.toml` pins `emery-sdk` and `emery-prose` to a specific `augentic/emery` revision (along with `Cargo.lock`). To advance the pin, update the revision or tag in `Cargo.toml`, run `cargo update -p emery-prose -p emery-sdk`, and update `supply-chain/` via `make vet-regen`.
 
-When co-developing against uncommitted changes in a sibling `../emery` checkout, uncomment the `path = "../emery/..."` lines in `[patch.crates-io]` in the root `Cargo.toml`. Always re-comment the `path` overrides before committing.
+When co-developing against uncommitted changes in a sibling `../emery` checkout, temporarily replace the Git entries in `[patch.crates-io]` in the root `Cargo.toml` with `path = "../emery/crates/prose"` and `path = "../emery/crates/sdk"`. Restore the Git entries before committing.
 
 ---
 
 ## Local development loops
 
 ```bash
-# Run the full CI gate (fmt-check, host + wasm32 clippy, nextest, doctests, docs, cargo-vet, cargo-deny)
+# Run the full CI gate (fmt-check, host + wasm32-wasip3 clippy, nextest, doctests, docs, cargo-vet, cargo-deny)
 make ci
 
 # Run local advisory checks (cargo-audit, rustfmt in-place, clippy, outdated, unused deps)
 make check
 
 # Lint the wasm32 guest code alone (matches the first step of make lint-wasm)
-cargo clippy -p emery-documentation -p emery-intent -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip2 -- -D warnings
+cargo clippy -p emery-documentation -p emery-intent -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
 
-# Build a single Wasm adapter component (outputs target/wasm32-wasip2/release/emery_<kind>.wasm)
-cargo build -p emery-<kind> --target wasm32-wasip2 --release
+# Build a single Wasm adapter component (outputs target/wasm32-wasip3/release/emery_<kind>.wasm)
+cargo build -p emery-<kind> --target wasm32-wasip3 --release
 
 # Build all Wasm adapter components
-cargo build --workspace --target wasm32-wasip2 --release
+cargo build --workspace --target wasm32-wasip3 --release
 ```
 
 Why `make lint` runs two passes:
 
 - **`lint-host`:** Runs `cargo clippy --workspace --all-targets --all-features` and `cargo hack --each-feature` on the host target.
-- **`lint-wasm`:** Because the Wasm guest entry points (`export_source!`, `export_target!`, and `crates/test-programs/programs/`) are gated on `#[cfg(target_arch = "wasm32")]`, `lint-wasm` compiles all packages in `WASM32_PACKAGES` (`mise.toml`) for `wasm32-wasip2` and enforces the guest deny-list in [`clippy.toml`](clippy.toml).
+- **`lint-wasm`:** Because the Wasm guest entry points (`export_source!`, `export_target!`, and `crates/test-programs/programs/`) are gated on `#[cfg(target_arch = "wasm32")]`, `lint-wasm` compiles all packages in `WASM32_PACKAGES` (`mise.toml`) for `wasm32-wasip3` and enforces the guest deny-list in [`clippy.toml`](clippy.toml).
 
 ---
 
@@ -167,7 +167,7 @@ To publish or retry a single adapter manually from a local machine:
 
 ```bash
 gh auth token | docker login ghcr.io -u <github-user> --password-stdin
-cargo build --workspace --target wasm32-wasip2 --release
+cargo build --workspace --target wasm32-wasip3 --release
 make publish <name>
 ```
 
@@ -237,8 +237,8 @@ Target all pull requests at the `main` branch:
 
 Every pull request requires at least one maintainer review and passing CI. Include tests at the public boundary for any behavioral change:
 
-- Native adapter decisions belong in `tests/source.rs` or `tests/target.rs`.
-- Wasm component runtime checks belong in `tests/component.rs` or `tests/probe.rs`.
+- Adapter behavior scenarios belong in `tests/source.rs` or `tests/target.rs` (driving the precompiled components over `omnia_test::host`).
+- End-to-end component smoke checks and WIT boundary checks belong in `tests/component.rs` or `tests/probe.rs`, and prompt corpus checks in `tests/prose.rs`.
 - Never assert exact wording from embedded prompts in Rust tests, never widen item visibility (`pub`) solely for tests, and never commit compiled `.wasm` files.
 
 ---

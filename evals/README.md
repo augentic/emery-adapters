@@ -38,6 +38,7 @@
 - [Reading a scorecard](#reading-a-scorecard)
   - [Specification metrics](#specification-metrics)
   - [Build metrics (`--build`)](#build-metrics---build)
+  - [Plan shape and schedule sections](#plan-shape-and-schedule-sections)
   - [Diagnostic notes and stability](#diagnostic-notes-and-stability)
 - [The record](#the-record)
 
@@ -133,7 +134,7 @@ Passing `--build [--target <node|omnia>] [--budget <N>] [case|adapter..]` extend
 
 1. **Isolated target repository per run:** Before each run `N`, the runner writes a `[target]` table in `emery.toml` referencing `eval:<target>@<version>` with `name = "run-N"` and no `repository` URL.
 2. **Sealing (`emery apply`):** `emery apply --config emery.toml` initializes a fresh Git repository at `.emery/vcs/repos/run-N`, commits `spec/{spec,design,plan}.json` as the root `Revision <id>` commit, and creates branch `emery/<revision>`. Logs are saved to `run-N.apply.stdout` and `run-N.apply.stderr`.
-3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the `omnia-template` guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/<revision>`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/<revision>`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
 
 ### Toolchain requirements and worker grants
 
@@ -189,10 +190,11 @@ When you run `--build --target omnia` on a case with a reference, the runner add
 Compares the generated workspace against the hand-written reference across six counts (reporting both totals and any names unique to one side):
 
 1. Member crates under `crates/`
-2. Rust source files and non-blank lines of code
-3. External crate dependencies across `[dependencies]` and `[workspace.dependencies]`
-4. Configuration setting constants (`const NAME: &str = "NAME";`)
-5. Messaging topic suffixes in `crates/common/src/topic.rs`
+2. Rust source files
+3. Non-blank lines of Rust code
+4. External crate dependencies across `[dependencies]` and `[workspace.dependencies]`
+5. Configuration setting keys (`#[derive(Settings)]` struct fields and `const NAME: &str = "NAME";` constants)
+6. Messaging topic constants in `crates/common/src/topic.rs`
 
 ### Black-box fixture oracle
 
@@ -254,7 +256,7 @@ How `--resume --at` isolates a single wave:
 
 - All slices merged in waves `1` through `<wave> - 1` (plus any no-op `start` slices in earlier waves, which the runner seals as empty commits) are treated by the engine as already `resumed`.
 - The model under test starts at `<wave>`, building on top of the exact Git tree produced by the source card's earlier waves.
-- `--at` must be `>= 2` (resuming at wave `1` is identical to `--rebuild`). If the local `omnia-template` pins have drifted from the seed repository in `<card>`, pass `--drifted` to allow the resume.
+- `--at` must be `>= 2` (resuming at wave `1` is identical to `--rebuild`). If the local [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) pins have drifted from the seed repository in `<card>`, pass `--drifted` to allow the resume.
 
 ---
 
@@ -341,7 +343,7 @@ pkill -f 'ollama serve'
 
 ## Experiment arms
 
-Never implement an experimental prompt or survey change behind a Cargo feature flag (`make test` runs `--all-features`, which would cause native tests and Wasm component builds to diverge). Instead, build experimental arms from a detached Git worktree into `target/eval/arms/<arm>/`:
+Never implement an experimental prompt or survey change behind a Cargo feature flag (`make test` runs `--all-features`, while `crates/test-programs` precompiles Wasm components with default features). Instead, build experimental arms from a detached Git worktree into `target/eval/arms/<arm>/`:
 
 ```bash
 mkdir -p target/eval/arms/{control,subjects}
