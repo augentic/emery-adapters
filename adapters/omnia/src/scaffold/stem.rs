@@ -645,13 +645,12 @@ impl Default for Namespaces {
     fn default() -> Self {
         Self {
             values: Names::taken(&[
-                "handlers", "get", "post", "put", "patch", "delete", "backends", "boot",
-                "provider", "router", "call", "send", "deliver", "load", "support",
+                "handlers", "get", "post", "put", "patch", "delete", "backends", "boot", "call",
+                "send", "deliver", "load", "support",
             ]),
             types: Names::taken(&[
                 "Backends",
                 "Bytes",
-                "Capabilities",
                 "Context",
                 "Delivery",
                 "Deployment",
@@ -663,7 +662,7 @@ impl Default for Namespaces {
                 "Json",
                 "Metadata",
                 "Path",
-                "Provider",
+                "Provides",
                 "Query",
                 "Request",
                 "Response",
@@ -674,11 +673,10 @@ impl Default for Namespaces {
                 "Settings",
                 "StatusCode",
                 "Value",
+                "WasiHttp",
             ]),
             constants: Names::default(),
-            tests: Names::taken(&[
-                "backends", "boot", "provider", "router", "call", "send", "deliver", "support",
-            ]),
+            tests: Names::taken(&["backends", "boot", "call", "send", "deliver", "support"]),
         }
     }
 }
@@ -895,11 +893,10 @@ pub struct Handler {
 }
 
 impl Handler {
-    // The names the body borrows as laid, the context first, then each
-    // path parameter and the input, so the lints stay quiet.
+    // The names the body borrows as laid, each path parameter and the
+    // input, so the lints stay quiet.
     pub fn borrowed(&self) -> Vec<String> {
-        let mut names = vec!["context".to_owned()];
-        names.extend(self.params.iter().map(|param| param.field.clone()));
+        let mut names: Vec<String> = self.params.iter().map(|param| param.field.clone()).collect();
         names.extend(self.input.as_ref().map(|_| "input".to_owned()));
         names
     }
@@ -923,7 +920,7 @@ pub struct Consumer {
 
 impl Consumer {
     pub fn stub(&self) -> String {
-        render::stub(&["context".to_owned(), "input".to_owned()], &self.marker)
+        render::stub(&["input".to_owned()], &self.marker)
     }
 }
 
@@ -1007,7 +1004,7 @@ pub struct Test {
 }
 
 // What a scenario's test acts through: the route or the topic its
-// requirement carries, or the provider alone for a function.
+// requirement carries, or the backends alone for a function.
 #[derive(Clone)]
 pub enum Act {
     Route(Route),

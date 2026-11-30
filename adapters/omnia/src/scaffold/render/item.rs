@@ -232,8 +232,8 @@ impl Const {
 }
 
 // A function: the `//` lines above it, its docs and attributes, its
-// signature, the bounds of its `where` clause, and its body as lines
-// relative to the block, indented once when rendered.
+// signature, and its body as lines relative to the block, indented once
+// when rendered.
 #[derive(Default)]
 pub struct Fn {
     comments: Vec<String>,
@@ -246,7 +246,6 @@ pub struct Fn {
     generics: String,
     params: Vec<String>,
     ret: String,
-    bounds: Vec<String>,
     body: Vec<String>,
 }
 
@@ -304,13 +303,6 @@ impl Fn {
         self
     }
 
-    // The bounds of a `where` clause, `P: Capabilities`, one per line
-    // under `where`, the brace alone on the line after them.
-    pub fn bounds<B: Into<String>>(mut self, bounds: impl IntoIterator<Item = B>) -> Self {
-        self.bounds = bounds.into_iter().map(Into::into).collect();
-        self
-    }
-
     // The body as lines relative to the block: a statement unindented, a
     // line nested in one indented past it.
     pub fn body<L: Into<String>>(mut self, lines: impl IntoIterator<Item = L>) -> Self {
@@ -334,9 +326,7 @@ impl Fn {
     // compressed beneath the opener and the return on the closer's line
     // where there are parameters, and otherwise the brace alone on the next
     // line where the signature fits before it, three columns past the width
-    // at most, and the return on the next line past that. A `where` clause
-    // takes the brace off the signature's last line: it follows the bounds,
-    // alone on its line.
+    // at most, and the return on the next line past that.
     fn head(&self, out: &mut String) {
         let lead = format!(
             "{}{}{}fn {}",
@@ -347,38 +337,28 @@ impl Fn {
         );
         let opener = format!("{lead}{}(", self.generics);
         let arrow = if self.ret.is_empty() { String::new() } else { format!(" -> {}", self.ret) };
-        let brace = if self.bounds.is_empty() { " {" } else { "" };
-        let joined = format!("{opener}{}){arrow}{brace}", self.params.join(", "));
+        let joined = format!("{opener}{}){arrow} {{", self.params.join(", "));
         let generics = self.generics.strip_prefix('<').and_then(|rest| rest.strip_suffix('>'));
         if width(&joined) <= MAX_WIDTH {
             let _ = writeln!(out, "{joined}");
         } else if let Some(generics) = generics.filter(|_| width(&opener) + 3 > MAX_WIDTH) {
             let _ = writeln!(out, "{lead}<\n{}{generics},", pad(TAB));
             if self.params.is_empty() {
-                let _ = writeln!(out, ">(){arrow}{brace}");
+                let _ = writeln!(out, ">(){arrow} {{");
             } else {
                 let _ = writeln!(out, ">(");
                 compressed(&self.params, TAB, out);
-                let _ = writeln!(out, "){arrow}{brace}");
+                let _ = writeln!(out, "){arrow} {{");
             }
         } else if !self.params.is_empty() {
             let _ = writeln!(out, "{opener}");
             compressed(&self.params, TAB, out);
-            let _ = writeln!(out, "){arrow}{brace}");
-        } else if brace.is_empty() || width(&joined) <= MAX_WIDTH + 3 || arrow.is_empty() {
+            let _ = writeln!(out, "){arrow} {{");
+        } else if width(&joined) <= MAX_WIDTH + 3 || arrow.is_empty() {
             let _ = writeln!(out, "{opener}){arrow}");
-            if !brace.is_empty() {
-                out.push_str("{\n");
-            }
+            out.push_str("{\n");
         } else {
             let _ = writeln!(out, "{opener})\n-> {} {{", self.ret);
-        }
-        if !self.bounds.is_empty() {
-            out.push_str("where\n");
-            for bound in &self.bounds {
-                let _ = writeln!(out, "{}{bound},", pad(TAB));
-            }
-            out.push_str("{\n");
         }
     }
 }
@@ -639,8 +619,8 @@ impl Impl {
 pub enum Item {
     // The `//!` lines a file opens with.
     ModuleDoc(Doc),
-    // One `pub mod <name>;` line per name.
-    Mods(Vec<String>),
+    // One `<vis>mod <name>;` line per name.
+    Mods(Vis, Vec<String>),
     Uses(Uses),
     Consts(Consts),
     Fn(Fn),
@@ -653,9 +633,9 @@ impl Item {
     fn render(&self, out: &mut String) {
         match self {
             Self::ModuleDoc(doc) => doc.render("//!", out),
-            Self::Mods(names) => {
+            Self::Mods(vis, names) => {
                 for name in names {
-                    let _ = writeln!(out, "pub mod {name};");
+                    let _ = writeln!(out, "{}mod {name};", vis.prefix());
                 }
             }
             Self::Uses(uses) => uses.render(out),
