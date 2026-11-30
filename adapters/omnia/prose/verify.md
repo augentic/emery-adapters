@@ -21,7 +21,7 @@ The tree is an omnia guest in the [layout](references/layout.md):
 
 - the root package `guest`: `src/lib.rs`, whose `router()` composes every stem's `handlers()` in one `Handlers::from([..])` array and exports it to the host, and the two rungs under `tests/`;
 - `crates/common`: the topic table;
-- one crate per stem beside it, its entry composing its parts' `handlers()` the same way, each with its own manifest and tests;
+- one crate per stem beside it, its entry composing its parts' `handlers()` the same way, each with its own manifest, its component harness (`build.rs`, `guest.rs`, `tests/support/mod.rs`), and its tests;
 - the root `Cargo.toml`, pinning every shared crate and listing each stem's path.
 
 Five checks are yours to run. The layout's own rules the adapter holds for you when you answer, as [the rules held](#the-rules-held) says.
@@ -33,7 +33,7 @@ Mark the time first: `touch "$TMPDIR/before"`. Then run each check in `$WORKSPAC
 
 1. **It lints.** `cargo clippy --workspace --all-targets -- -D warnings` exits 0.
    Every crate and its tests, under the workspace's lints, the host boundary among them.
-   A `disallowed` method, type, or macro names the capability to reach instead. The repair is that capability, never an `allow` or an `expect`.
+   A `disallowed` method, type, or macro names the interface to reach instead. The repair is that interface, never an `allow` or an `expect`.
    The merge may have kept one slice's `Cargo.lock` over another's. The first cargo run resolves the workspace again and rewrites it.
    What fails here, and its repair:
    - an entry of the root's array naming a stem the root `Cargo.toml`'s `[dependencies]` lacks: add the stem's `<stem> = { path = "crates/<stem>" }` line at the end of the list;
@@ -41,11 +41,11 @@ Mark the time first: `touch "$TMPDIR/before"`. Then run each check in `$WORKSPAC
    - an entry of a stem's array naming a part with no `handlers()`: remove the entry;
    - a module using a crate its stem's manifest does not name: add the line at the end of the stem's `[dependencies]`;
    - a part no entry lists, or a handler no `handlers()` registers, is dead code: add the missing entry or `.route(..)`.
-2. **The tests pass.** `cargo test --workspace` exits 0, every test of every crate, and the two rungs with them.
+2. **The tests pass.** `cargo test --workspace` exits 0, every stem's component suite and the two root rungs with them.
    A panic in `tests/routes.rs` naming an overlapping route is two slices routing one path with one method.
    A panic in `tests/messaging.rs` naming a duplicate topic is two slices consuming one topic.
    The owner is whichever slice's requirement states it.
-3. **The guest builds.** `cargo build --target wasm32-wasip2` exits 0 and `target/wasm32-wasip2/debug/guest.wasm` exists.
+3. **The guest builds.** `cargo build --target wasm32-wasip3` exits 0 and `target/wasm32-wasip3/debug/guest.wasm` exists.
    The whole program compiles for the component, every crate the array names included.
 4. **It is formatted.** `cargo +nightly fmt --all -- --check` exits 0, where `rustup run nightly rustfmt --version` succeeds.
    Where it does not succeed, skip this check and name no failure for it.
@@ -92,7 +92,7 @@ The rules are:
   One standing there is a part folded into the entry where its file was, as a `mv` through the shell leaves the tree.
   The repair adds the missing line among the entry's `pub mod` lines through `edit_files`.
   A folded item goes back into its part, `crates/<stem>/src/<part>.rs`, declared by its line and named in the entry's array, through `write_files` and `edit_files`; no file is moved through the shell.
-- **Every topic is named.** Every constant of `crates/common/src/topic.rs` is named by a module, as `topic::<NAME>` in a `.topic(..)` registration or a `context.publish().send(..)` call.
+- **Every topic is named.** Every constant of `crates/common/src/topic.rs` is named by a module, as `topic::<NAME>` in a `.topic(..)` registration or a `messaging::default().await?.send(..)` call.
   One nothing names is a topic nothing publishes or consumes.
   The repair names it from the part whose requirement publishes or consumes the topic, or removes the constant with its doc comment through `edit_files`.
 - **No `crates/start/` crate is written.** The seed and the host are `start`, as the [guardrails](references/guardrails.md) spell out under what `start` becomes.
@@ -102,20 +102,20 @@ The rules are:
   The repair is not a rename. The module is removed through `delete`, with its `pub mod` line and its test.
   The requirements it stood for are left to the report. What it did, the host does or nothing does.
   Where a removal leaves a crate with no module, the crate stays with its empty array.
-- **No miss is answered as nothing.** A read of the store under a constant key, `context.state().get(KEY)` or `get_json(KEY)`, must not answer its miss as an empty collection or a default.
+- **No miss is answered as nothing.** A read of a store under a constant key — `bucket.read(KEY)`, `bucket.get_json(KEY)`, `bucket.get_json_entry(KEY)`, `collection.read(KEY)`, `collection.get_json(KEY)`, or `container.read(KEY)` — must not answer its miss as an empty collection or a default.
   A function that returns an empty collection on `Ok(None)`, by a `return` or as its tail, or defaults the miss, has lost the table.
   A default on the hit's own arm decodes what the store held and is none. A read under a key built from the input is a lookup and passes.
   The repair writes the fetch into the reading function through `edit_files`.
-  On `Ok(None)` it fetches the table from its upstream as the design spells the call, stores it under the same key with a TTL, and answers what it fetched.
+  On `Ok(None)` it fetches the table from its upstream as the design spells the call, stores it under the same key with a `Duration` TTL, and answers what it fetched.
 - **No struct wraps an HTTP response in a single `data` field.** Under `crates/*/src`, a `Deserialize` struct whose body holds a single `data` field wraps the response in the source's client property.
   The wire never carries that. The repair removes the wrapper struct through `edit_files`.
   Read the response through `fetch_json` directly into `Vec<T>` for a JSON array, or into a struct with the body's fields at its root.
-- **Every stem manifest stands outside `[dependencies]`.** Every `crates/*/Cargo.toml` keeps `[package]`, `[lints]` with `workspace = true`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]` as the adapter scaffolded them, changing only inside `[dependencies]`.
-  The repair puts the `-` lines back and drops the `+` lines through `edit_files`, then runs the first check again.
-- **Every dependency is used.** Every crate a stem's `[dependencies]` names beyond the layout's four fixed lines is spelled by a module or a test of the stem.
+- **Every stem manifest stands outside `[dependencies]`.** Every `crates/*/Cargo.toml` keeps `[package]`, `[lints]` with `workspace = true`, `[[example]]`, `[build-dependencies]`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]` as the adapter scaffolded them, changing only inside `[dependencies]`.
+  The repair puts the `-` lines back and drops the `+` lines through `edit_files` — moving any crate a test alone needs (`http`, `jiff`, `uuid`) to the end of `[dependencies]` — then runs the first check again.
+- **Every dependency is used.** Every crate a stem's `[dependencies]` names beyond the layout's four fixed lines is spelled by a module or a scenario test of the stem (`tests/support/mod.rs` excluded).
   One no file spells is compiled for nothing, and a slice that named it meant to use it.
   The repair removes the line through `edit_files`, or writes the use the slice's requirement states, and runs the first two checks again.
-- **Every stem that publishes is reached.** A part spelling `Publish` in a stem whose entry registers no part's `handlers()`, and whose crate no other stem's module names, is never run.
+- **Every stem that publishes is reached.** A part spelling `messaging::default` or `messaging::connect` in a stem whose entry registers no part's `handlers()`, and whose crate no other stem's module names, is never run.
   The host runs a stem through its `handlers()` alone.
   The repair is the trigger the design's `## APIs and integrations` spells for the stem's inbound stream, through `edit_files`, then the first two checks again:
   - the constant at the end of the topic table, its value the topic as the design states it;
@@ -127,12 +127,9 @@ The rules are:
   `Ok(())` stays only where a valid message is filtered out by a rule. A test that expected the swallow is repaired to expect the error.
 - **No setting names a format.** A settings field, or a `const NAME: &str = "NAME"`, whose name spells `format` reads a parser's syntax from the deployment.
   The repair holds the syntax in a constant of the module, `"%d/%m/%Y"` for a criterion's `DD/MM/YYYY`, through `edit_files`, and the module parses with it.
-- **Every filled handler is bounded on what it reaches.** A handler whose body is filled and whose `P` is still bounded `Capabilities` hides which capabilities it uses.
-  The finding lists the traits the body reaches through the context's accessors, `StateStore` for `context.state()`, `Config` for `context.config()`.
-  The repair replaces `P: Capabilities` with those traits, `where P: StateStore + Config`, adding the bounds of any helper the body hands `context.provider()` to, through `edit_files`.
-- **Every required setting is a field of the part's `Settings` struct.** A `pub(crate) const KEY: &str = "KEY"` read through `Config::get(.., KEY).await?` or `context.config().get(KEY).await?`, or a key spelled at such a read, is the old shape.
-  The repair declares a `#[derive(Settings)]` struct for the part, `#[setting(prefix = "<PART>_")]` over a shared prefix or `#[setting(key = "..")]` per field, typed as its value parses, loads it with `<Part>Settings::load(context.config()).await?`, and replaces each read, through `edit_files`.
-  A read whose failure the body handles itself, `.await.ok()` or `.await.is_ok_and(..)`, is an optional setting and no finding.
+- **Every required setting is a field of the part's `Settings` struct.** A `pub(crate) const KEY: &str = "KEY"` or a literal key read as required through `config::require(KEY).await?` — or through `config::get(KEY)` or `config::parse(KEY)` whose `None` the body turns into an error or a panic — is the old shape.
+  The repair declares a `#[derive(Settings)]` struct for the part, `#[setting(prefix = "<PART>_")]` over a shared prefix or `#[setting(key = "..")]` per field, typed as its value parses, loads it with `<Part>Settings::load().await?`, and replaces each read, through `edit_files`.
+  An optional read — `config::get("KEY").await?`, `config::parse::<T>("KEY").await?`, or `.await.ok()` — is no finding.
 
 ## Repairs
 

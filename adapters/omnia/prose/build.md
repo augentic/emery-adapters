@@ -48,7 +48,7 @@ Each stem is a crate under `crates/` whose entry composes its parts' `handlers()
 
 The adapter laid your slice's place in it before this turn, from the requirements and types the slice carries:
 
-- The stem's crate, `crates/<stem>/`, with its manifest and entry where the tree lacked them.
+- The stem's crate, `crates/<stem>/`, with its manifest, its component harness (`build.rs`, `guest.rs`, `tests/support/mod.rs`), and its entry where the tree lacked them.
 - Your part, `crates/<stem>/src/<part>.rs`:
   - a path constant and a `.route(..)` in its `handlers()` per route your requirements carry;
   - a handler per route, over the route's extractors and an output struct, an input struct where the method carries a body and the route's requirements or scenarios state one;
@@ -57,13 +57,13 @@ The adapter laid your slice's place in it before this turn, from the requirement
   - a `pub fn` per requirement carrying neither;
   - each design type you own, laid from its signature, or an empty `{}` where the signature is not readable;
   - a design type that is a table of rows over a type you own, as the data file `crates/<stem>/data/<name>.json` holding every row and a `pub fn <name>() -> Result<Vec<<Element>>>` in your part compiling it in and reading it, as [a reference table](references/handlers.md) spells; both are finished;
-  - where the design's rules gate the routes under a prefix and a route of yours falls under it, the gate as [a gate](references/handlers.md) spells it: `pub async fn authenticate(..)` with its `GateError` and `GateSettings` in the first stem under the prefix, or imported from the stem that holds it, and every handler under the prefix taking `headers: HeaderMap` and calling it first.
+  - where the design's rules gate the routes under a prefix and a route of yours falls under it, the gate as [a gate](references/handlers.md) spells it: `pub async fn authenticate(headers: &HeaderMap) -> std::result::Result<(), GateError>` with its `GateError` and `GateSettings` in the first stem under the prefix, or imported from the stem that holds it, and every handler under the prefix taking `headers: HeaderMap` and calling it first.
 - A handler answers `Result<Json<Output>>`, or `Result<(StatusCode, Json<Output>)>` where a scenario spells a status other than `200`.
   Answer the status the outcome earns: `StatusCode::CREATED` for a creation, `StatusCode::SERVICE_UNAVAILABLE` where a probe found its store down.
-  An error status, a `404`, is the error the handler returns.
+  An error status, a `404` or a `409`, is the error the handler returns.
   A gated handler answers `std::result::Result<_, GateError>`, so the gate's refusal and the host's errors both reach the wire through `?`.
-- Your tests, `crates/<stem>/tests/<part>.rs`: the prelude every test shares and one ignored test per acceptance scenario.
-  Each test already sends the request or the delivery its requirement carries.
+- Your tests, `crates/<stem>/tests/<part>.rs`: `mod support;`, the prelude every test shares, and one ignored test per acceptance scenario.
+  Each test already boots the stem's component over `backends()` and sends the request or the delivery its requirement carries.
 - Your lines in every list: the stem's at the root, `<stem>::handlers()` in `src/lib.rs` and `<stem> = { path = "crates/<stem>" }` in `Cargo.toml`, and the part's in the entry.
 
 Each place your code goes is a marker: `todo!("REQ-.. <subject>: ..")` in a body, or `{}` on a type.
@@ -112,13 +112,12 @@ Fill the handler as the [handlers](references/handlers.md) reference spells it.
 
 - Fill `<Name>Input`, where the route's requirements state a body, with the body's fields; a path parameter is already a `Path` extractor on the handler. A `POST` whose requirements state no body was laid with no input struct and its tests send none: leave it bodiless, since a `Json` extractor refuses a bodiless request with `415`, unless a scenario's wire carries a body, and then add the struct, the extractor, and the body to its tests together.
 - Fill `<Name>Output` with the response's fields.
-- Replace the block the brief quotes, the `let _ = (&context, ..);` line and the `todo!`, with the body.
+- Replace the block the brief quotes — the `let _ = ..;` borrow line (where the handler takes parameters) and the `todo!` — with the body.
 - A handler's `Ok(Json(output))` is answered `200` as JSON. Where the return type is the `(StatusCode, Json<Output>)` pair, answer the status the outcome earns.
-- Reach the host through the context's accessors: `context.state()`, `context.config()`, `context.http()`, `context.publish()`, `context.tables()`.
-  Narrow `P: Capabilities` to the traits the body reaches, `where P: StateStore + Config`. A wider bound on a filled handler is a finding on your report.
-- A setting is a field of your part's `<Part>Settings` struct. Load it with `<Part>Settings::load(context.config()).await?` where the body needs it.
+- Reach the host through `omnia_sdk`'s interface modules directly: `keyvalue::default()`, `config`, `sql::default()`, `http::get` / `http::post` / `http::fetch_json`, `messaging::default()`, `docstore::open`, `blobstore::open`, `identity::open`, `websocket::default()`.
+- A setting is a field of your part's `<Part>Settings` struct. Load it with `<Part>Settings::load().await?` where the body needs it.
   Narrow each field from `String` to the type its value parses as.
-- A topic you publish is a constant of `common::topic`: `context.publish().send(topic::NAME, &Message::json(&value)?).await?`.
+- A topic you publish is a constant of `common::topic`: `messaging::default().await?.send(topic::NAME, Message::json(&value)?).await?`.
 - Every failure is a classified `omnia_sdk::Error`, propagated with `?`: a fetch that errors, a status that is not success, a body that does not parse.
   Never catch one and answer `Ok(())` or an empty collection.
 - One handler serves every requirement its marker names. Two requirements at one method and path are one route.
@@ -131,7 +130,7 @@ Fill the handler as the [handlers](references/handlers.md) reference spells it.
     {
       "path": "crates/orders/src/reading.rs",
       "find": "REQ-030 orders.get-id.return-order: the handler",
-      "replace": "    let order = context\n        .state()\n        .get_json(&order_key(&id))\n        .await?\n        .ok_or_else(|| not_found!(\"order `{id}`\"))?;\n    Ok(Json(order))"
+      "replace": "    let order = keyvalue::default()\n        .await?\n        .get_json(&order_key(&id))\n        .await?\n        .ok_or_else(|| not_found!(\"order `{id}`\"))?;\n    Ok(Json(order))"
     }
   ]
 }
@@ -140,13 +139,13 @@ Fill the handler as the [handlers](references/handlers.md) reference spells it.
 ### A consumer
 
 A requirement carrying a message, its `Message:` line, is a consumer the adapter scaffolded.
-It is `<Name>Input` over the delivery and a `pub(crate) async fn(context, input) -> Result<()>`.
+It is `<Name>Input` over the delivery and a `pub(crate) async fn(input) -> Result<()>`.
 It is registered in your part's `handlers()` under the table's constant for the topic, `.topic(topic::<NAME>, <handler>)`.
 The adapter declared the constant at the end of `crates/common/src/topic.rs` where no slice had, and added `common.workspace = true` to the stem's manifest.
 
 - Fill the input with the delivery's fields.
 - Write the body as a handler's. A rejected delivery is `Err(bad_request!(..))`, never `Ok(())`.
-- Where the payload is not JSON, register it through `.topic_with(topic::<NAME>, <handler>, decode)` over a `fn decode(delivery: &Delivery) -> std::result::Result<<Input>, DecodeError>` of the part.
+- Where the payload is not JSON, register it through `.topic_with(topic::<NAME>, <handler>, decode)` over a `fn decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of the part.
 - The registration itself is never a requirement. The host registers and acknowledges.
 
 ```json
@@ -155,7 +154,7 @@ The adapter declared the constant at the end of `crates/common/src/topic.rs` whe
     {
       "path": "crates/orders/src/fulfilment.rs",
       "find": "REQ-032 orders.on-placed.count-lines: the consumer",
-      "replace": "    let delta = i64::from(input.lines);\n    context.state().increment(LINES_PLACED, delta).await?;\n    Ok(())"
+      "replace": "    let delta = i64::from(input.lines);\n    keyvalue::default().await?.add(LINES_PLACED, delta, None).await?;\n    Ok(())"
     }
   ]
 }
@@ -167,7 +166,7 @@ A requirement carrying neither a route nor a message is a `pub fn` with a marker
 
 - Give it the signature the behaviour needs. Change its parameters and its return type as the behaviour demands.
   The block the brief quotes is the function from its signature to its closing brace; its comment and doc lines above stand.
-- Return `omnia_sdk::Result<T>`. Build an error with `bad_request!`, `not_found!`, `bad_gateway!`, or `server_error!`.
+- Return `omnia_sdk::Result<T>`. Build an error with `bad_request!`, `not_found!`, `conflict!`, `bad_gateway!`, or `server_error!`.
 - Never a custom error enum. Never an `Option<T>` that swallows the reason.
 - Add no route to give it a surface.
 
@@ -187,12 +186,12 @@ Where such a requirement consumes a topic that no `Message:` line carries, the f
 The design's `## APIs and integrations` lists an inbound stream whose bullet cites it or another requirement of your stem.
 Or the stream's deliveries are what its scenario's `when` describes.
 
-- Make it a `pub(crate) async fn(context: Context<P>, input: <Input>) -> Result<()>`.
+- Make it a `pub(crate) async fn(input: <Input>) -> Result<()>`.
 - Register it in your part's `handlers()` chain: `.topic(topic::<NAME>, <handler>)`, which decodes each delivery as JSON.
-- Where the stream's bullet, or the design elsewhere, says the payload is XML, CSV, or bytes, register `.topic_with(topic::<NAME>, <handler>, decode)` instead, over a `fn decode(delivery: &Delivery) -> std::result::Result<<Input>, DecodeError>` of the part that reads the payload through the format's `serde` reader — `quick_xml::de::from_reader(delivery.payload.as_slice())` for XML, with `quick-xml.workspace = true` in your stem's `[dependencies]` — as the [translation](references/translation.md)'s consumed-message row spells it. A `.topic(..)` over such a stream refuses every delivery as malformed JSON.
+- Where the stream's bullet, or the design elsewhere, says the payload is XML, CSV, or bytes, register `.topic_with(topic::<NAME>, <handler>, decode)` instead, over a `fn decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of the part that reads the payload through the format's `serde` reader — `quick_xml::de::from_reader(&delivery.payload[..])` for XML, with `quick-xml.workspace = true` in your stem's `[dependencies]` — as the [translation](references/translation.md)'s consumed-message row spells it. A `.topic(..)` over such a stream refuses every delivery as malformed JSON.
 - Add the constant at the end of `crates/common/src/topic.rs` where no slice has declared it, and `common.workspace = true` at the end of your stem's `[dependencies]` where it lacks the line.
 
-A topic you publish to and no requirement of yours consumes is its constant in the topic table alone, named from your handler through `context.publish()`.
+A topic you publish to and no requirement of yours consumes is its constant in the topic table alone, named from your handler through `messaging::default().await?.send(..)`.
 The slice that ends a pipeline registers the consumer where no part of the stem has. That is the slice that publishes, or that `depends-on` the stem's other slices.
 Its handler calls the earlier parts' functions in the pipeline's order.
 A part that publishes in a stem no route or topic reaches, and no other stem calls, is a finding on your report. Nothing ever runs it.
@@ -201,14 +200,14 @@ A part that publishes in a stem no route or topic reaches, and no other stem cal
 
 Each scenario is a `#[tokio::test]` named by it, under `#[ignore = "<id> <scenario>: unfilled"]`.
 The adapter laid its act from the requirement's route or message:
-a request through `call(&provider, request)`, a delivery through `deliver(&router(&provider), topic::<NAME>, payload)`, or `provider()` alone.
+a request through `call(&runtime, request)` over `boot(backends().await).await`, a delivery through `deliver(&runtime, topic::<NAME>, payload)`, or `backends().await` alone.
 Replace the block the brief quotes with the filled test, as [testing](references/testing.md) spells it.
 
 - The `#[ignore = ..]` line goes.
-- The arrangement is over the doubles of `omnia_test::guest`. A service the tree does not run is a double handed to the provider, never a live connection.
+- The arrangement is over `omnia_test::host::Backends` and its doubles, booted through `support::boot(backends).await` and closed with `runtime.shutdown()`. A service the tree does not run is a double on `Backends`, never a live connection.
 - The act stays as laid, with the parameter, the body, or the payload the scenario states in place of the placeholders.
 - The assertions are the scenario's: the status, the body, and what the doubles hold after.
-- Where your part has settings, the prelude's `provider()` seeds each key with a `"<value>"` placeholder. Replace each with the value the scenarios run under.
+- Where your part has settings, the prelude's `backends()` seeds each key with a `"<value>"` placeholder. Replace each with the value the scenarios run under.
 - A scenario the specification gives you is a test. Invent none. Delete none.
 - A scenario you cannot yet satisfy keeps its ignored test as scaffolded. Its requirement stays out of `covered`.
 
@@ -245,7 +244,7 @@ The merge keeps every form it is given, and the verify then has two.
     {
       "path": "crates/orders/Cargo.toml",
       "find": "serde_json.workspace = true\n",
-      "replace": "serde_json.workspace = true\nchrono.workspace = true\n"
+      "replace": "serde_json.workspace = true\njiff.workspace = true\n"
     },
     {
       "path": "crates/common/src/topic.rs",
@@ -263,6 +262,7 @@ The merge keeps every form it is given, and the verify then has two.
 - No `crates/start/`. Never add `start` to `Cargo.toml`. The seed and the host are the program's start.
 - No `mount`, no router of your own beyond your part's `handlers()`, no change to `src/lib.rs` outside its array, and no edit to another stem's crate.
   The host runs a stem through its `handlers()` alone.
+- No edit to your stem's `build.rs`, `guest.rs`, or `tests/support/mod.rs`. The adapter scaffolded them to compile and boot your stem's component for its tests.
 - No seed file. Every file outside `crates/<stem>/` beside `Cargo.lock`, the root `Cargo.toml`'s list, and `src/lib.rs`'s array is the exemplar's guest template, scaffolded when the repository was initialised.
   Read one where you need its text. Write or report none.
 - No change to the root `Cargo.toml` outside its stem list. A pin, a lint, or a feature changed there is a finding with the lines named.
@@ -294,22 +294,22 @@ Where your slice carries requirements under `start` beside its own stem's, read 
 - Where your slice depends on another stem, depend on its crate as `<other> = { path = "../<other>" }` in your stem's `[dependencies]` if the tree holds it.
   Else implement against the design's types in your own module.
 - A requirement, a scenario, or a design type that names the source's platform is read for the behaviour behind it: a broker and its consumer, a vault, an agent, a timer, a server.
-  It lands as the [translation](references/translation.md) says: the capability that plays the role, the mechanism's own parts written nowhere.
+  It lands as the [translation](references/translation.md) says: the host interface that plays the role, the mechanism's own parts written nowhere.
 - A requirement whose whole statement is the mechanism is left out of `covered`, its marker standing. Do not stub it.
-- What a guest cannot do, what the host does for it, and the capability it reaches instead are in the [guardrails](references/guardrails.md).
+- What a guest cannot do, what the host does for it, and the host interface it reaches instead are in the [guardrails](references/guardrails.md).
 
 ## The check
 
 The brief spells one command, with your stem filled in:
-`cargo clippy -p <stem> --all-targets -- -D warnings && cargo test -p <stem> && cargo check --target wasm32-wasip2 && cargo +nightly fmt --all -- --check`.
+`cargo clippy -p <stem> --all-targets -- -D warnings && cargo test -p <stem> && cargo check --target wasm32-wasip3 && cargo +nightly fmt --all -- --check`.
 Once your edits are in, run it in `$WORKSPACE` as the brief spells it. It stops at the first step that fails. What it prints is the one thing to repair.
 
 - `clippy` is your crate and its tests under the workspace's lints: `pedantic` and `nursery`, every `pub` item documented, no `unsafe`, and the host boundary.
-  The [guardrails](references/guardrails.md) spell the boundary. A `disallowed` method, type, or macro names the capability to reach instead. The repair is that capability.
+  The [guardrails](references/guardrails.md) spell the boundary. A `disallowed` method, type, or macro names the interface to reach instead. The repair is that interface.
   No `allow` or `expect` lifts a lint. A handler `handlers()` does not register, or a part the entry does not list, is dead code here.
 - The first run resolves the workspace and writes `Cargo.lock`, which stays, and `target/`, which `.gitignore` keeps out.
 - A failure in a crate not yours is a type the design names and your module misuses, or a crate that is not there yet. Work around it in yours.
-- `test` is your crate's tests. They fail only for what your module does not yet do. A test still ignored is one you have not filled.
+- `test` is your crate's tests: cargo compiles `guest.rs` to `wasm32-wasip3` and drives your stem's component over the host backends. They fail only for what your module does not yet do. A test still ignored is one you have not filled.
 - `check` is every crate for the guest. A crate that reaches past the component fails here, and the module that named it is the one to change.
 - `fmt` names a file to reformat through `edit_files`, as it reports. The formatter may lay an array over several lines, which is still one entry per line.
 - Where `fmt` alone fails because no nightly toolchain is installed, the steps before it passed and the check is done.
@@ -330,7 +330,7 @@ The report is held to the tree before it is accepted. Each rule the tree breaks 
 The rules are the layout's. The [handlers](references/handlers.md), [testing](references/testing.md), and [translation](references/translation.md) references spell the shapes that keep them.
 
 - A marker of a covered requirement stands, or a scenario of one is still ignored, still a `todo!`, or missing. Fill it, or leave the id out of `covered`.
-- A test of a covered requirement leaves a `"<param>"` placeholder in its act, or the prelude's `provider()` seeds a setting with `"<value>"`. Fill each with the value the scenario runs under.
+- A test of a covered requirement leaves a `"<param>"` placeholder in its act, or the prelude's `backends()` seeds a setting with `"<value>"`. Fill each with the value the scenario runs under.
 - A `pub(crate) async fn` handler in your part is registered by no call of `handlers()`. Register it in the chain.
 - A file stands beside your stems' crates and `Cargo.lock` that the tree did not hold before your turn. Remove it through `delete`.
 - A crate is written for a stem your requirements do not lead with, or for a stem split at a hyphen.
@@ -340,15 +340,15 @@ The rules are the layout's. The [handlers](references/handlers.md), [testing](re
 - A stem's `handlers()` that the root's array does not list. A module under your stem's `src/` that no `pub mod` line of its `lib.rs` declares, or a handler, a type, or a constant standing in the entry itself.
 - A store read under a constant key that answers its miss as an empty collection or a default. A `Deserialize` struct wrapping a response in one `data` field.
 - A refusal answered `Ok(())` from inside a catch. A setting whose name spells a format.
-- A filled handler still bounded `P: Capabilities`; the finding lists the traits its body reaches. A required setting read through `Config::get` under a `pub(crate) const` key or a key spelled at the read, in place of a field of the part's `Settings` struct.
+- A required setting read through `config::require`, `config::get`, or `config::parse` under a `pub(crate) const` key or a key spelled at the read, in place of a field of the part's `Settings` struct.
 
 Repair a finding through `edit_files` where it is a change within a file, `delete` where a file goes. Then answer again. The report is yours once the tree stands.
 
 ## Worked example
 
 A slice `orders-reading` (`SLICE-006`) implementing `REQ-030` and `REQ-031`, the first part of the `orders` stem, which another slice also builds this wave.
-The adapter scaffolded the stem's manifest and entry, the part with a handler per route and an ignored test per scenario, and the stem's lines in the root lists.
-The turn filled the handlers and the tests. It added a `chrono` line to the stem's manifest for the order's timestamp.
+The adapter scaffolded the stem's manifest, component harness, and entry, the part with a handler per route and an ignored test per scenario, and the stem's lines in the root lists.
+The turn filled the handlers and the tests. It added a `jiff` line to the stem's manifest for the order's timestamp.
 It declared the constant of the topic it publishes to in the topic table.
 `REQ-031` depends on a `customers` module another slice is building this wave, so its test cannot pass yet.
 Its marker and its ignored test stand as scaffolded, and it is left uncovered:
