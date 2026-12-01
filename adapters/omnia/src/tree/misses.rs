@@ -219,7 +219,7 @@ impl Module {
         let mut starts: Vec<usize> = file
             .items
             .iter()
-            .filter_map(|item| syntax::item_head(item).map(|(line, _)| line))
+            .filter_map(|item| syntax::item_head(item).map(|head| head.line))
             .collect();
         starts.sort_unstable();
         let mut refusals = Refusals::default();
@@ -686,8 +686,8 @@ impl<'ast> Visit<'ast> for Misses<'_> {
         {
             let arrow = syntax::line(node.fat_arrow_token.spans[0]);
             let line = syntax::head_line(&node.body).unwrap_or(arrow);
-            let spelled = if line == arrow { self.module.line(line) } else { spelling };
-            self.answered(line, &spelled);
+            let spelled = if line == arrow { self.module.line(line) } else { &spelling };
+            self.answered(line, spelled);
             return;
         }
         visit::visit_arm(self, node);

@@ -9,7 +9,7 @@ use omnia_template::Manifest;
 use super::{Module, Tree};
 use crate::layout::{self, StemCrate, Toml};
 use crate::scaffold::registration;
-use crate::syntax;
+use crate::syntax::{self, ItemHead};
 
 impl Tree<'_> {
     // The template keeps a path entry by its shape alone, so one left behind
@@ -142,11 +142,11 @@ impl Tree<'_> {
             if entry.exposes("handlers").is_none() {
                 continue;
             }
-            for (number, head) in entry.own_items() {
+            for item in entry.own_items() {
                 lines.push(format!(
-                    "{}:{number}: `{head}` stands in the entry, which composes its parts and holds \
+                    "{}:{}: `{}` stands in the entry, which composes its parts and holds \
                      nothing of its own",
-                    entry.path
+                    entry.path, item.line, item.head
                 ));
             }
         }
@@ -279,7 +279,7 @@ impl Module {
 
     // Every item of an entry beyond its lists: a `mod` declaration, a `use`,
     // and the fold `handlers` are the layout's, and anything else a part's.
-    fn own_items(&self) -> Vec<(usize, String)> {
+    fn own_items(&self) -> Vec<ItemHead> {
         let Some(file) = self.file() else { return Vec::new() };
         file.items
             .iter()

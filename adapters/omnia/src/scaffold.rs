@@ -496,7 +496,7 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
                     path: format!("{crate_ident}::{module}::{}", exported.name),
                     file: relative.clone(),
                     line: exported.from,
-                    signature: syntax::signature(&text, &exported),
+                    signature: exported.signature(&text),
                     doc: exported.doc,
                 });
                 if exports.len() == MAX_EXPORTS {
@@ -516,8 +516,7 @@ fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<S
         let sources = root.join("crates").join(layout::crate_dir(stem)).join("src");
         for source in layout::sources(&sources)? {
             let text = layout::read(&source)?;
-            if syntax::parse(&text).is_ok_and(|file| !syntax::topic_registrations(&file).is_empty())
-            {
+            if syntax::parse(&text).is_ok_and(|file| syntax::registers_topic(&file)) {
                 consumed.insert(stem.to_owned());
                 break;
             }
