@@ -1,36 +1,34 @@
 use super::{
-    OMNIA_FUNCTION_MODULE, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_TEST_FILLED,
+    EMPTY_REPORT, OMNIA_FUNCTION_MODULE, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_TEST_FILLED,
     OMNIA_TEST_MARKER, assert_parses, line_of, omnia_function_entry, omnia_slice, omnia_tree,
+    scaffold_slice, scenario,
 };
 use crate::{
     Edit, File, OMNIA, Scenario, ScriptedModel, correction, edit_files, routed, slice, slice_for,
     text, write_files,
 };
 
-// A handler whose scenarios state a status other than `200` answers the
-// `(StatusCode, Json<Output>)` pair, so the status is the handler's own
-// expression, and the brief's hint says which to answer; a design naming a
-// database and a cache selects the store host interfaces, their doubles
-// whole, and the testing table's rows for them.
+// A scenario stating a status other than `200` gives its handler a `(StatusCode, Json<Output>)`
+// return, and store/cache words in the design select `keyvalue` and `sql` passages.
 #[tokio::test]
 async fn status() {
     let project = omnia_tree().await;
     let mut slice = omnia_slice();
     slice.requirements[0].scenarios.push(Scenario {
-        name: "An unknown order is refused".to_owned(),
-        given: vec!["no order 7".to_owned()],
-        when: "GET /orders/7 is called".to_owned(),
-        then: "the status is 404".to_owned(),
         and: vec!["the body names `not_found`".to_owned()],
+        ..scenario(
+            "An unknown order is refused",
+            &["no order 7"],
+            "GET /orders/7 is called",
+            "the status is 404",
+        )
     });
     slice.design = "# Design\n\n## Type: Order\n\nAn id and its items.\n\n## APIs and \
                     integrations\n\nStore (PostgreSQL): orders are read from the database. \
                     Cache (Redis): an order is cached under a TTL.\n"
         .to_owned();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let reading = text(&project, "crates/orders/src/reading.rs");
     for carried in [
@@ -43,7 +41,6 @@ async fn status() {
     assert!(!reading.contains("Result<Json<ReadOutput>>"), "the pair takes the place of the JSON");
     assert_parses(&project, &["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]);
 
-    let brief = &model.seen()[0].messages[0];
     for carried in [
         "Its `Ok` is a `(StatusCode, Json<ReadOutput>)` pair, since a scenario states a status: \
          answer the status the outcome earns, `StatusCode::CREATED` for a creation, \
@@ -65,68 +62,60 @@ async fn status() {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
 
-    {
-        let project = omnia_tree().await;
-        let mut slice = slice_for("orders-writing", &["orders.create", "orders.read"]);
-        slice.requirements[0].trigger = Some(routed("POST", "/orders"));
-        slice.requirements[0].scenarios = vec![Scenario {
-            name: "An order is created".to_owned(),
-            given: vec!["no order".to_owned()],
-            when: "POST /orders is called with the order in the body".to_owned(),
-            then: "the order is created".to_owned(),
-            and: vec!["the status is 201".to_owned()],
-        }];
-        slice.requirements[1].trigger = Some(routed("GET", "/orders/{id}"));
-        slice.requirements[1].scenarios = vec![Scenario {
-            name: "An order is read".to_owned(),
-            given: vec!["an order 42 of 640 lines".to_owned()],
-            when: "GET /orders/42 is called".to_owned(),
-            then: "the status is 200".to_owned(),
-            and: vec!["the body holds 640 lines".to_owned()],
-        }];
-        let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    // a `200` scenario keeps `Json<Output>` beside a sibling stating `201`
+    let project = omnia_tree().await;
+    let mut slice = slice_for("orders-writing", &["orders.create", "orders.read"]);
+    slice.requirements[0].trigger = Some(routed("POST", "/orders"));
+    slice.requirements[0].scenarios = vec![Scenario {
+        and: vec!["the status is 201".to_owned()],
+        ..scenario(
+            "An order is created",
+            &["no order"],
+            "POST /orders is called with the order in the body",
+            "the order is created",
+        )
+    }];
+    slice.requirements[1].trigger = Some(routed("GET", "/orders/{id}"));
+    slice.requirements[1].scenarios = vec![Scenario {
+        and: vec!["the body holds 640 lines".to_owned()],
+        ..scenario(
+            "An order is read",
+            &["an order 42 of 640 lines"],
+            "GET /orders/42 is called",
+            "the status is 200",
+        )
+    }];
 
-        OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-        model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
-        let module = text(&project, "crates/orders/src/writing.rs");
-        for carried in [
-            "use axum::http::StatusCode;\n",
-            "    Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))\n",
-            "pub(crate) async fn create(\n    Json(input): Json<CreateInput>,\n) -> \
-             Result<(StatusCode, Json<CreateOutput>)> {\n",
-            "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>> {\n",
-        ] {
-            assert!(module.contains(carried), "the part carries `{carried}`: {module}");
-        }
-        assert_eq!(module.matches("StatusCode").count(), 2, "one import, one pair: {module}");
-        assert_parses(
-            &project,
-            &["crates/orders/src/writing.rs", "crates/orders/tests/writing.rs"],
-        );
+    let module = text(&project, "crates/orders/src/writing.rs");
+    for carried in [
+        "use axum::http::StatusCode;\n",
+        "    Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))\n",
+        "pub(crate) async fn create(\n    Json(input): Json<CreateInput>,\n) -> \
+         Result<(StatusCode, Json<CreateOutput>)> {\n",
+        "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>> {\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert_eq!(module.matches("StatusCode").count(), 2, "one import, one pair: {module}");
+    assert_parses(&project, &["crates/orders/src/writing.rs", "crates/orders/tests/writing.rs"]);
 
-        let brief = &model.seen()[0].messages[0];
-        for carried in [
-            "Its `Ok` is a `(StatusCode, Json<CreateOutput>)` pair, since a scenario states a status: \
-             answer the status the outcome earns, `StatusCode::CREATED` for a creation,",
-            "Its `Ok` is answered `200` as JSON; for another status, change the return type to \
-             `Result<(StatusCode, Json<ReadOutput>)>` and answer the pair, as the handlers \
-             reference shows.",
-            "From `references/handlers.md`, under \"A status of its own\":\n\n",
-        ] {
-            assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
-        }
+    for carried in [
+        "Its `Ok` is a `(StatusCode, Json<CreateOutput>)` pair, since a scenario states a status: \
+         answer the status the outcome earns, `StatusCode::CREATED` for a creation,",
+        "Its `Ok` is answered `200` as JSON; for another status, change the return type to \
+         `Result<(StatusCode, Json<ReadOutput>)>` and answer the pair, as the handlers \
+         reference shows.",
+        "From `references/handlers.md`, under \"A status of its own\":\n\n",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }
 }
 
-// A slice whose text spells `SCREAMING_SNAKE` keys lays the part's settings
-// struct: one private `String` field per key under the prefix every key
-// shares, the key spelled on a field the derive would not read it off, the
-// derive imported, the tests' `backends()` seeding each key with a
-// placeholder, the brief saying how to load and narrow them, and the
-// settings passage quoted; a status name and the part's path constant are
-// no key. A turn covering the requirement with the seeds unfilled is
-// refused with each seed's line named, fills them, and is accepted.
+// `SCREAMING_SNAKE` keys in the slice lay `<Part>Settings` and `"<value>"` seeds in `backends()`,
+// excluding status names and the part's path constant, and covering the requirement with `"<value>"`
+// left in `backends()` is refused.
 #[tokio::test]
 async fn settings_laid() {
     let project = omnia_tree().await;
@@ -187,16 +176,16 @@ async fn settings_laid() {
 
     let correction = correction(&model);
     let seeds_at = line_of(&tests, "Backends::defaults().await.config(");
+    let finding = format!(
+        "crates/orders/tests/reading.rs:{seeds_at}: REQ-001 is covered and `backends()` \
+         seeds the placeholder `\"<value>\"`"
+    );
     for line in [
         "each `\"<value>\"` the file's `backends()` seeds a setting with replaced with the \
-         value the scenarios run under"
-            .to_owned(),
-        format!(
-            "crates/orders/tests/reading.rs:{seeds_at}: REQ-001 is covered and `backends()` \
-             seeds the placeholder `\"<value>\"`"
-        ),
+         value the scenarios run under",
+        &finding,
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert!(!correction.contains("unfilled"), "the filled test is no finding: {correction}");
 
@@ -215,11 +204,8 @@ async fn settings_laid() {
     }
 }
 
-// A `GET` handler of a slice whose words call for the probe idiom is laid
-// as any handler, answering `Json<Output>` since its scenarios state no
-// status, and the brief quotes the probe's section, whose handler shows the
-// pair a probe answers; the stem's manifest holds the four fixed lines and
-// no crate for the rows the quoted tests arrange, since `Row` is the SDK's.
+// Probe words select the probe idiom without changing a `200`-default handler's return type or
+// adding crates beyond the four fixed manifest lines.
 #[tokio::test]
 async fn probe() {
     let project = omnia_tree().await;
@@ -231,7 +217,7 @@ async fn probe() {
     slice.requirements[0].scenarios[0].when = "GET /health/ready is called".to_owned();
     slice.requirements[0].scenarios[0].then = "the store's readiness is answered".to_owned();
     slice.name = "health".to_owned();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]).calling(
+    let model = ScriptedModel::answering([EMPTY_REPORT]).calling(
         0,
         [write_files([File::new("crates/health/src/health.rs", "//! Written over.\n")])],
     );
@@ -285,43 +271,31 @@ async fn probe() {
         "the guard keeps the id and every item the scaffold named: {refusal}"
     );
 
-    {
-        let project = omnia_tree().await;
-        let held = OMNIA_MANIFEST.replace("orders", "health");
-        project.write("crates/health/Cargo.toml", &held);
-        let mut slice = omnia_slice();
-        slice.requirements[0].subject = "health.ready".to_owned();
-        slice.requirements[0].statement =
-            vec!["Answers whether the store answers a probe within its deadline.".to_owned()];
-        slice.requirements[0].trigger = Some(routed("GET", "/health/ready"));
-        slice.name = "health".to_owned();
-        let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#])
-            .calling(0, [write_files([File::new("crates/health/Cargo.toml", &held)])]);
+    // a held manifest stands and passes a whole write of its bytes
+    let project = omnia_tree().await;
+    let held = OMNIA_MANIFEST.replace("orders", "health");
+    project.write("crates/health/Cargo.toml", &held);
+    let model = ScriptedModel::answering([EMPTY_REPORT])
+        .calling(0, [write_files([File::new("crates/health/Cargo.toml", &held)])]);
 
-        OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-        model.assert_exhausted();
+    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    model.assert_exhausted();
 
-        assert_eq!(text(&project, "crates/health/Cargo.toml"), held, "the held manifest stands");
-        let brief = &model.seen()[0].messages[0];
-        let cited = "- `crates/health/Cargo.toml`: held. One `<crate>.workspace = true` line at the \
-                     end of `[dependencies]` for each crate your code uses beyond the four it holds;";
-        assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
-        let write = model
-            .exchanges()
-            .into_iter()
-            .find(|exchange| exchange.tool == "write_files")
-            .expect("the write reached its tool");
-        write.outcome.expect("a write of the manifest as held passes");
-    }
+    assert_eq!(text(&project, "crates/health/Cargo.toml"), held, "the held manifest stands");
+    let brief = &model.seen()[0].messages[0];
+    let cited = "- `crates/health/Cargo.toml`: held. One `<crate>.workspace = true` line at the \
+                 end of `[dependencies]` for each crate your code uses beyond the four it holds;";
+    assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
+    let write = model
+        .exchanges()
+        .into_iter()
+        .find(|exchange| exchange.tool == "write_files")
+        .expect("the write reached its tool");
+    write.outcome.expect("a write of the manifest as held passes");
 }
 
-// The roles follow the slice, not the design whole: its own text selects a
-// role, a design paragraph citing one of its ids, inside a `through` range,
-// or citing none does too, while a paragraph citing other slices' ids alone
-// selects nothing, and the inbound surface's `HTTP`, `REST`, and `API` and
-// the store's `DATABASE_URL` and `order fetch` select no upstream; a SQL
-// store among the roles quotes the SQL query shape after the doubles and
-// names no crate in the manifest, since `Row` is the SDK's.
+// Roles are scoped to the slice's own text and design paragraphs citing its ids (including
+// `through` ranges) or citing none, and inbound `HTTP`/`REST`/`API` words select no upstream role.
 #[tokio::test]
 async fn scoped_roles() {
     let project = omnia_tree().await;
@@ -329,26 +303,27 @@ async fn scoped_roles() {
     slice.requirements[0].id = "REQ-002".to_owned();
     slice.requirements[0].statement =
         vec!["Answers the order by its id to a caller presenting a bearer token.".to_owned()];
-    slice.design = "# Design\n\n## APIs and integrations\n\nInbound HTTP surfaces, a REST API \
-                    over JSON: `GET /api/orders/{id}` answers the order (REQ-002).\n\nCache \
-                    (Redis via `ioredis:Redis`): order-by-id reads are cache-aside under \
-                    `orders-api:order:{id}` with a TTL of 60 seconds (REQ-001 through \
-                    REQ-003).\n\nBroker (Kafka via `kafkajs`): `order.placed` is published on \
-                    placement and consumed by the fulfilment worker (REQ-007 through \
-                    REQ-009).\n\nStore (PostgreSQL via `pg:Pool`): connection string from \
-                    `DATABASE_URL`; order fetch `SELECT * FROM orders WHERE id = $1`.\n"
-        .to_owned();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    slice.design = r"# Design
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+## APIs and integrations
+
+Inbound HTTP surfaces, a REST API over JSON: `GET /api/orders/{id}` answers the order (REQ-002).
+
+Cache (Redis via `ioredis:Redis`): order-by-id reads are cache-aside under `orders-api:order:{id}` with a TTL of 60 seconds (REQ-001 through REQ-003).
+
+Broker (Kafka via `kafkajs`): `order.placed` is published on placement and consumed by the fulfilment worker (REQ-007 through REQ-009).
+
+Store (PostgreSQL via `pg:Pool`): connection string from `DATABASE_URL`; order fetch `SELECT * FROM orders WHERE id = $1`.
+"
+    .to_owned();
+
+    let brief = scaffold_slice(&project, &slice).await;
 
     assert_eq!(
         text(&project, "crates/orders/Cargo.toml"),
         OMNIA_MANIFEST,
         "the SQL store names no crate beyond the four fixed lines"
     );
-    let brief = &model.seen()[0].messages[0];
     let (_, scaffolded) = brief
         .split_once("What the adapter scaffolded for this slice before this turn:\n\n")
         .expect("the brief carries the scaffold section after the design");
@@ -400,12 +375,8 @@ async fn scoped_roles() {
     }
 }
 
-// The handlers reference's idioms follow the slice's own words: a
-// requirement that probes a store carries the probe's section and not the
-// cache's, and one that reads through a cache the cache's and not the
-// probe's. The passages stand after the scaffold section and its guard
-// sentence, and are no text of the slice: a design type a passage alone
-// names is left out of the design's cut.
+// Idiom passages follow the slice's own words, stand after the scaffold section, and do not count
+// as slice text when cutting unreferenced design types.
 #[tokio::test]
 async fn idioms() {
     for (subject, statement, carried, absent, fenced) in [
@@ -445,12 +416,9 @@ async fn idioms() {
         slice.design.push_str(
             "\nType: cache.memory\n```\ninterface Memory {\n  entries: number;\n}\n```\n",
         );
-        let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-        OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-        model.assert_exhausted();
+        let brief = scaffold_slice(&project, &slice).await;
 
-        let brief = &model.seen()[0].messages[0];
         let section = format!("From `references/handlers.md`, under \"{carried}\":\n\n");
         assert!(
             brief.contains(&section),
@@ -491,10 +459,8 @@ async fn idioms() {
     }
 }
 
-// Two requirements stating one route share one handler, its marker naming
-// both, and two under different routes of one path share the path's
-// constant; a scenario's test and a handler's name that would collide take
-// the requirement's number as a suffix.
+// Requirements sharing a route share one handler, routes sharing a path share one constant, and
+// colliding scenario test names take the requirement's number as a suffix.
 #[tokio::test]
 async fn shared_route() {
     let project = omnia_tree().await;
@@ -509,18 +475,11 @@ async fn shared_route() {
     ]) {
         requirement.statement = vec![statement.to_owned()];
         requirement.trigger = Some(routed(method, "/orders/{id}"));
-        requirement.scenarios = vec![Scenario {
-            name: "The order is answered".to_owned(),
-            given: Vec::new(),
-            when: "the route is called".to_owned(),
-            then: "it answers".to_owned(),
-            and: Vec::new(),
-        }];
+        requirement.scenarios =
+            vec![scenario("The order is answered", &[], "the route is called", "it answers")];
     }
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    scaffold_slice(&project, &slice).await;
 
     let module = text(&project, "crates/orders/src/reading.rs");
     for carried in [
@@ -551,24 +510,18 @@ async fn shared_route() {
     }
 }
 
-// A requirement under the `start` stem scaffolds nothing, since the seed and
-// the host are `start`: the brief names its id under the `start` note, and
-// the slice's other stem is scaffolded as any is.
 #[tokio::test]
 async fn start_stem() {
     let project = omnia_tree().await;
     let slice = slice_for("start", &["start.refuse-without-secret", "orders.read"]);
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
     assert!(
         project.read("crates/orders/src/start.rs").is_some(),
         "the other stem's part is named for the slice"
     );
-    let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains(
             "The `start` stem (REQ-001): the seed and the host are `start`, so nothing was \
@@ -580,16 +533,10 @@ async fn start_stem() {
     assert!(!brief.contains("Stem `start`"), "no `start` stem is briefed: {brief}");
 }
 
-// A requirement carrying no route and no topic is scaffolded as a `pub fn`
-// with a marker, the part declaring no `handlers()`, the entry's array
-// empty, and no test file where no scenario states one.
 #[tokio::test]
 async fn plain_fn() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-
-    OMNIA.build_slice(&project, &model, &slice()).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice()).await;
 
     assert_eq!(text(&project, "crates/orders/src/reading.rs"), OMNIA_FUNCTION_MODULE);
     assert_eq!(
@@ -599,7 +546,6 @@ async fn plain_fn() {
     );
     assert_parses(&project, &["crates/orders/src/lib.rs", "crates/orders/src/reading.rs"]);
     assert!(project.read("crates/orders/tests/reading.rs").is_none(), "no test file is scaffolded");
-    let brief = &model.seen()[0].messages[0];
     for carried in [
         "- `crates/orders/src/lib.rs`: scaffolded, `pub mod reading;` in its list.",
         "- No scenario states a test, so no test file was scaffolded.",
@@ -619,19 +565,15 @@ async fn plain_fn() {
     }
 }
 
-// A requirement the engine lowers with no statement, one its sources
-// conflict over, reads `[conflict]` on its requirement line, pointing at the
-// specification's notes, so no line ends at the colon; its marker and the
-// brief name it as any other.
+// A requirement lowered with no statement (conflicting sources) emits a `[conflict]` note so its
+// comment line never ends bare at the colon.
 #[tokio::test]
 async fn conflict() {
     let project = omnia_tree().await;
     let mut slice = slice();
     slice.requirements[0].statement = Vec::new();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let reading = text(&project, "crates/orders/src/reading.rs");
     assert!(
@@ -648,7 +590,6 @@ async fn conflict() {
         "the marker stands as for any requirement: {reading}"
     );
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
-    let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains(
             "1. The function `get_id_return_order` in `crates/orders/src/reading.rs`, key `REQ-001 \

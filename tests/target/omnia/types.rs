@@ -1,22 +1,57 @@
-use super::{
-    OMNIA_ZONE_SIGNATURE, OMNIA_ZONES_DATA, OMNIA_ZONES_READER, OMNIA_ZONES_TABLE, assert_parses,
-    omnia_tree,
-};
-use crate::{DesignType, File, OMNIA, ScriptedModel, Slice, slice, text, write_files};
+use super::{assert_parses, design_type, omnia_tree, scaffold_slice};
+use crate::{File, OMNIA, ScriptedModel, Slice, slice, text, write_files};
 
-// A design type whose signature declares an enumeration in any of the
-// source languages is scaffolded as a `pub enum` over its variants, each
-// renamed to the literal the wire carries where the signature spells one
-// and a numeric enumeration's doc saying what the wire carries, so a turn
-// never writes a struct standing for one; a union of object types, which no
-// enum lays, is the empty marker the brief cites, and every laid type is
-// named finished.
+const DERIVES: &str = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
+
+const ZONE_SIGNATURE: &str = r"export interface DeliveryZone {
+  from: string;
+  to: string;
+  zone: string;
+  courier: string;
+  minDays: number;
+  rural: boolean;
+}";
+
+const ZONES_TABLE: &str = r#"export const ZONES: readonly DeliveryZone[] = [
+  { from: "0110", to: "0139", zone: "northland-kerikeri", courier: "nzpost", minDays: 2, rural: false },
+  { from: "0140", to: "0149", zone: "northland-warkworth", courier: "nzpost", minDays: 3, rural: true },
+  { from: '0150', to: '0199', zone: 'o\'hara', courier: "nzpost", minDays: 3, rural: true },
+];"#;
+
+const ZONES_DATA: &str = r#"[
+  {"from": "0110", "to": "0139", "zone": "northland-kerikeri", "courier": "nzpost", "minDays": 2, "rural": false},
+  {"from": "0140", "to": "0149", "zone": "northland-warkworth", "courier": "nzpost", "minDays": 3, "rural": true},
+  {"from": "0150", "to": "0199", "zone": "o'hara", "courier": "nzpost", "minDays": 3, "rural": true}
+]
+"#;
+
+const ZONES_READER: &str = r#"/// The design type `orders.ZONES`, its rows the file `data/zones.json`.
+///
+/// ```text
+/// export const ZONES: readonly DeliveryZone[] = [
+/// ```
+///
+/// # Errors
+///
+/// A row of the file that `DeliveryZone` does not read.
+pub fn zones() -> Result<Vec<DeliveryZone>> {
+    serde_json::from_str(include_str!("../data/zones.json"))
+        .map_err(|error| Error::server_error("data", error.to_string()))
+}
+"#;
+
+fn typed_slice(types: &[(&str, &str)]) -> Slice {
+    let mut slice = slice();
+    slice.types = types.iter().map(|&(key, signature)| design_type(key, signature)).collect();
+    slice
+}
+
+// Source enumerations across Rust, TypeScript, and Python lay as `pub enum` with wire renames and
+// numeric-enum wire docs, while an object union stays the empty struct marker.
 #[tokio::test]
 async fn enums() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         ("orders.OrderStatus", "pub enum OrderStatus {\n    Placed,\n    Paid,\n}"),
         ("orders.CustomerTier", "export type CustomerTier = 'standard' | 'gold';"),
         ("orders.Channel", "class Channel(str, Enum):\n    WEB = \"web\"\n    SHOP = \"shop\""),
@@ -27,19 +62,10 @@ async fn enums() {
         ),
         ("orders.OrderRef", "export type OrderRef = { id: string } | { code: string };"),
         ("orders.Order", "interface Order {\n  id: string;\n}"),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    let brief = scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
-    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
     for declared in [
         "pub enum OrderStatus {\n    /// The `Placed` variant.\n    Placed,\n    /// The `Paid` \
          variant.\n    Paid,\n}",
@@ -56,7 +82,7 @@ async fn enums() {
         "pub struct OrderRef {}",
         "pub struct Order {\n    /// The `id` field.\n    pub id: String,\n}",
     ] {
-        let declaration = format!("{derives}{declared}\n");
+        let declaration = format!("{DERIVES}{declared}\n");
         assert!(part.contains(&declaration), "the part declares `{declared}`: {part}");
     }
     assert!(
@@ -66,10 +92,9 @@ async fn enums() {
         ),
         "the numeric enumeration's doc says what the wire carries: {part}"
     );
-    assert_eq!(part.matches(&format!("{derives}pub enum ")).count(), 5, "{part}");
-    assert_eq!(part.matches(&format!("{derives}pub struct ")).count(), 2, "{part}");
+    assert_eq!(part.matches(&format!("{DERIVES}pub enum ")).count(), 5, "{part}");
+    assert_eq!(part.matches(&format!("{DERIVES}pub struct ")).count(), 2, "{part}");
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
-    let brief = &model.seen()[0].messages[0];
     for cited in [
         "The design types `OrderStatus` (`orders.OrderStatus`), `CustomerTier` \
          (`orders.CustomerTier`), `Channel` (`orders.Channel`), `Priority` (`orders.Priority`), \
@@ -86,24 +111,12 @@ async fn enums() {
     assert!(!brief.contains("`pub enum OrderStatus {}`"), "a laid type is no marker: {brief}");
 }
 
-// A TypeScript interface is laid field by field: the wire's name kept
-// through `serde(rename)` over its snake-case spelling, an optional field
-// an `Option`, a `number` an integer where its name counts and a float
-// otherwise, which drops `Eq` from the derives, an array of an owned type a
-// `Vec` of its claimed name, a `Record` a `BTreeMap` with the import it
-// needs, a field typed by a design type another slice declares a
-// `serde_json::Value` under a doc naming it, and a generic interface a
-// generic struct; the brief names the laid types finished and the carried
-// field as one to leave.
+// TypeScript interfaces and classes map wire renames, optionals, `COUNTED` integers vs floats,
+// `Record` maps, cross-slice `serde_json::Value` fields, and type parameters.
 #[tokio::test]
 async fn ts_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.design = "# Design\n\nType: orders.Order\n```\n```\n\nType: orders.Address\n```\n```\n\n\
-                    Type: orders.OrderLine\n```\n```\n\nType: orders.Page\n```\n```\n"
-        .to_owned();
-    slice.types = [
+    let mut slice = typed_slice(&[
         (
             "orders.Order",
             "export interface Order {\n  customerId: string;\n  lines: OrderLine[];\n  shipTo: \
@@ -116,16 +129,11 @@ async fn ts_types() {
              public sku: string;\n  quantity: number;\n}",
         ),
         ("orders.Page", "export interface Page<T> {\n  items: T[];\n  total: number;\n}"),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    slice.design = "# Design\n\nType: orders.Order\n```\n```\n\nType: orders.Address\n```\n```\n\n\
+                    Type: orders.OrderLine\n```\n```\n\nType: orders.Page\n```\n```\n"
+        .to_owned();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     assert!(
@@ -158,7 +166,6 @@ async fn ts_types() {
         assert!(part.contains(declared), "the part lays `{declared}`: {part}");
     }
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
-    let brief = &model.seen()[0].messages[0];
     let cited = "The design types `Order` (`orders.Order`), `OrderLine` (`orders.OrderLine`), and `Page` \
          (`orders.Page`) in `crates/orders/src/reading.rs` are scaffolded as their signatures \
          spell, each field and variant documented and the wire's names kept through \
@@ -181,33 +188,47 @@ async fn ts_types() {
     );
 }
 
-// A `number` field is laid as the design spells it before its name decides
-// it: a schema column `INTEGER` makes it an `i64` whatever its last word,
-// `NUMERIC` an `f64` though the word counts, another signature's typed
-// declaration of the field decides it, and a sentence calling the field an
-// integer does too; a name the design spells both ways falls back to its
-// last word.
+// SQL column types, typed signatures, and prose `integer` mentions decide `i64` vs `f64` before
+// `COUNTED`, while a field spelled both ways falls back to its last word.
 #[tokio::test]
 async fn number_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.design = "# Design\n\n## Data\n\nThe `weight` is read in grams, as an integer; the \
-                    `tax` is an integer too.\n\nType: orders.Order\n```\n```\n\nType: \
-                    orders.Row\n```rust\npub struct Row {\n    pub rate: f64,\n    pub \
-                    discount: i64,\n}\n```\n\n## Schema\n\n```sql\nCREATE TABLE orders (\n  id \
-                    BIGSERIAL PRIMARY KEY,\n  weight INTEGER NOT NULL,\n  total NUMERIC(10,2) \
-                    NOT NULL,\n  discount DECIMAL(5,2)\n);\n```\n"
-        .to_owned();
-    slice.types = vec![DesignType {
-        key: "orders.Order".to_owned(),
-        signature: "export interface Order {\n  weight: number;\n  total: number;\n  rate: \
-                    number;\n  discount: number;\n  tax: number;\n  depth: number;\n}"
-            .to_owned(),
-    }];
+    let mut slice = typed_slice(&[(
+        "orders.Order",
+        "export interface Order {\n  weight: number;\n  total: number;\n  rate: number;\n  \
+         discount: number;\n  tax: number;\n  depth: number;\n}",
+    )]);
+    slice.design = r"# Design
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+## Data
+
+The `weight` is read in grams, as an integer; the `tax` is an integer too.
+
+Type: orders.Order
+```
+```
+
+Type: orders.Row
+```rust
+pub struct Row {
+    pub rate: f64,
+    pub discount: i64,
+}
+```
+
+## Schema
+
+```sql
+CREATE TABLE orders (
+  id BIGSERIAL PRIMARY KEY,
+  weight INTEGER NOT NULL,
+  total NUMERIC(10,2) NOT NULL,
+  discount DECIMAL(5,2)
+);
+```
+"
+    .to_owned();
+    scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     assert!(
@@ -223,17 +244,12 @@ async fn number_types() {
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
 }
 
-// A default is read whole past the first `=`: a string default spelling
-// `=` is the `serde(default)` fn's answer, a comparison is no literal and
-// leaves the field optional with no default fn, and a field typed by an
-// arrow function — whose `=>` is no `=` — is a method's kin and laid as no
-// field, in a TypeScript class as in a Python model whose default compares.
+// Defaults are parsed past the first `=`: literal defaults emit `serde(default)` fns, non-literal
+// comparisons become `Option<T>`, and function-typed fields are omitted.
 #[tokio::test]
 async fn type_defaults() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         (
             "orders.Lookup",
             "export class Lookup {\n  separator: string = \"=\";\n  strict: boolean = \
@@ -245,19 +261,10 @@ async fn type_defaults() {
             "class Window(BaseModel):\n    label: str = \"a=b\"\n    open: bool = MODE == \
              \"open\"\n    size: int = 10",
         ),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
-    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
     for declared in [
         "pub struct Lookup {\n    /// The `separator` field.\n    #[serde(default = \
          \"default_separator\")]\n    pub separator: String,\n    /// The `strict` field.\n    pub \
@@ -270,7 +277,7 @@ async fn type_defaults() {
          pub size: i64,\n}\n\nfn default_label() -> String {\n    \"a=b\".to_owned()\n}\n\nconst \
          fn default_size() -> i64 {\n    10\n}\n",
     ] {
-        let declaration = format!("{derives}{declared}");
+        let declaration = format!("{DERIVES}{declared}");
         assert!(part.contains(&declaration), "the part lays `{declared}`: {part}");
     }
     for dropped in ["pub on_done", "pub compare"] {
@@ -279,16 +286,12 @@ async fn type_defaults() {
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
 }
 
-// A Python model is laid the same way: an annotation its Rust type, a
-// `None` default an `Option`, a literal default a `serde(default)` over a
-// `const fn` answering it beside the struct, a pydantic alias the wire's
-// name, and an enumeration's members renamed to their literals.
+// Python models lay annotations, `None` optionals, `const fn` defaults, Pydantic field aliases,
+// and collided enum variant names while omitting methods.
 #[tokio::test]
 async fn py_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         (
             "orders.Order",
             "class Order(BaseModel):\n    customer_id: str\n    lines: list[Line]\n    note: str | \
@@ -306,19 +309,10 @@ async fn py_types() {
             "class Status(str, Enum):\n    PENDING = \"pending\"\n    PAID = \"paid\"\n    Paid = \
              \"settled\"",
         ),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
-    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
     for declared in [
         "pub struct Order {\n    /// The `customer_id` field.\n    pub customer_id: String,\n    \
          /// The `lines` field.\n    pub lines: Vec<Line>,\n    /// The `note` field.\n    pub \
@@ -335,24 +329,19 @@ async fn py_types() {
          Pending,\n    /// The `paid` variant.\n    #[serde(rename = \"paid\")]\n    Paid,\n    \
          /// The `settled` variant.\n    #[serde(rename = \"settled\")]\n    Paid2,\n}\n",
     ] {
-        let declaration = format!("{derives}{declared}");
+        let declaration = format!("{DERIVES}{declared}");
         assert!(part.contains(&declaration), "the part lays `{declared}`: {part}");
     }
     assert!(!part.contains("pub total"), "a method is no field: {part}");
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
 }
 
-// What the reader cannot lay whole stays the empty marker with the brief's
-// entry: an alias inferred from a schema, a union of object types, and a
-// table; a design type keyed by its anchor, where two declarations share a
-// name, is named from the identifier its signature declares and claimed
-// apart from the first.
+// Unrecognized signatures stay empty struct markers, while an anchor-disambiguated key claims a
+// numbered identifier (`Order2`) distinct from the first.
 #[tokio::test]
 async fn opaque_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         ("orders.ListQuery", "export type ListQuery = z.infer<typeof listQuerySchema>;"),
         ("orders.OrderRef", "export type OrderRef = { id: string } | { code: string };"),
         (
@@ -365,19 +354,10 @@ async fn opaque_types() {
             "Order (src/orders.ts#L3)",
             "export interface Order {\n  code: string;\n  child: Order;\n}",
         ),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    let brief = scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
-    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
     for declared in [
         "pub struct ListQuery {}\n",
         "pub struct OrderRef {}\n",
@@ -386,11 +366,10 @@ async fn opaque_types() {
         "pub struct Order2 {\n    /// The `code` field.\n    pub code: String,\n    /// The `child` \
          field.\n    pub child: Order2,\n}\n",
     ] {
-        let declaration = format!("{derives}{declared}");
+        let declaration = format!("{DERIVES}{declared}");
         assert!(part.contains(&declaration), "the part declares `{declared}`: {part}");
     }
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
-    let brief = &model.seen()[0].messages[0];
     for cited in [
         "The design types `Order` (`orders.Order`) and `Order2` (`Order (src/orders.ts#L3)`) in \
          `crates/orders/src/reading.rs` are scaffolded as their signatures spell",
@@ -407,13 +386,10 @@ async fn opaque_types() {
     }
 }
 
-// The design types of a slice owning a reference table: the element type
-// and the constant array of its rows.
 fn tabled_slice() -> Slice {
-    let mut slice = slice();
-    slice.types = [
-        ("orders.DeliveryZone", OMNIA_ZONE_SIGNATURE),
-        ("orders.ZONES", OMNIA_ZONES_TABLE),
+    typed_slice(&[
+        ("orders.DeliveryZone", ZONE_SIGNATURE),
+        ("orders.ZONES", ZONES_TABLE),
         (
             "orders.RATES",
             "export const RATES: readonly Rate[] = [\n  { code: \"std\", cents: 650 },\n];",
@@ -424,31 +400,15 @@ fn tabled_slice() -> Slice {
              name: \"x\" } },\n];",
         ),
         ("orders.LIMITS", "export const LIMITS: Readonly<Record<string, number>> = { a: 1 };"),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-    slice
+    ])
 }
 
-// A constant array of object literals typed over a type the slice owns is
-// a reference table: its rows are laid as a JSON data file beside the
-// crate's sources, one object per line under the wire's keys with each
-// string's escapes read, and the module gains a `pub fn` reading the file
-// into the element type under the table's first line; a table whose
-// element the slice does not own, one whose row nests an object, and a
-// read-only map stay the marker; and the brief names the file and the
-// reader as finished.
+// A constant array of flat object literals over a struct the slice lays writes `data/<snake>.json`
+// and a `zones()` reader, while unowned elements, nested objects, and maps stay markers.
 #[tokio::test]
 async fn table_laid() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-
-    OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &tabled_slice()).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     for carried in [
@@ -458,7 +418,7 @@ async fn table_laid() {
          /// The `courier` field.\n    pub courier: String,\n    /// The `minDays` field.\n    \
          #[serde(rename = \"minDays\")]\n    pub min_days: i64,\n    /// The `rural` field.\n    \
          pub rural: bool,\n}\n",
-        OMNIA_ZONES_READER,
+        ZONES_READER,
         "pub struct Rates {}\n",
         "pub struct Nested {}\n",
         "pub struct Limits {}\n",
@@ -466,7 +426,7 @@ async fn table_laid() {
         assert!(part.contains(carried), "the part carries `{carried}`: {part}");
     }
     assert!(!part.contains("northland"), "no row stands in the part: {part}");
-    assert_eq!(text(&project, "crates/orders/data/zones.json"), OMNIA_ZONES_DATA);
+    assert_eq!(text(&project, "crates/orders/data/zones.json"), ZONES_DATA);
     assert!(project.read("crates/orders/data/rates.json").is_none(), "no file for a marker");
     assert!(project.read("crates/orders/src/zones_data.rs").is_none(), "no module holds the rows");
     let entry = text(&project, "crates/orders/src/lib.rs");
@@ -476,10 +436,9 @@ async fn table_laid() {
     );
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
     let rows: Vec<serde_json::Value> =
-        serde_json::from_str(OMNIA_ZONES_DATA).expect("the file parses as JSON");
+        serde_json::from_str(ZONES_DATA).expect("the file parses as JSON");
     assert_eq!(rows.len(), 3, "every row is in the file: {rows:?}");
 
-    let brief = &model.seen()[0].messages[0];
     for cited in [
         "- `crates/orders/data/zones.json`: scaffolded, every row of the design type \
          `orders.ZONES` as the wire spells it, one JSON array compiled in and read into `Vec<_>` \
@@ -503,20 +462,15 @@ async fn table_laid() {
     );
 }
 
-// A data file already standing where a table's goes is kept as it stands
-// and named held, and a whole write of the file that drops a row is
-// refused as a write of any scaffolded file is, the file's lines its keeps.
+// A held data file is preserved untouched, and a scaffolded data file keeps every row line against
+// whole-file writes.
 #[tokio::test]
 async fn table_held() {
     let project = omnia_tree().await;
     project.write("crates/orders/data/zones.json", "[]\n");
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-
-    OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &tabled_slice()).await;
 
     assert_eq!(text(&project, "crates/orders/data/zones.json"), "[]\n", "the held file stands");
-    let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains("- `crates/orders/data/zones.json`: held, every row of the design type"),
         "the brief names the file held: {brief}"
@@ -530,14 +484,14 @@ async fn table_held() {
         0,
         [
             write_files([File::new("crates/orders/data/zones.json", cut)]),
-            write_files([File::new("crates/orders/data/zones.json", OMNIA_ZONES_DATA)]),
+            write_files([File::new("crates/orders/data/zones.json", ZONES_DATA)]),
         ],
     );
 
     OMNIA.build_slice(&project, &model, &tabled_slice()).await.expect("the kept rows pass");
     model.assert_exhausted();
 
-    assert_eq!(text(&project, "crates/orders/data/zones.json"), OMNIA_ZONES_DATA);
+    assert_eq!(text(&project, "crates/orders/data/zones.json"), ZONES_DATA);
     let writes: Vec<_> = model
         .exchanges()
         .into_iter()
@@ -557,17 +511,12 @@ async fn table_held() {
     );
 }
 
-// A Rust declaration is laid as the TypeScript one is: a doc line kept, a
-// `serde(rename)` the wire's name, a type parameter carried, `Option`,
-// `Vec`, and a `BTreeMap` their own, an integer `i64`, a float dropping
-// `Eq`, a unit enum's variants renamed to their literals; an enum whose
-// variant carries a payload is the marker.
+// Rust signatures carry doc comments, `serde(rename)`, generics, `Option`/`Vec`/`BTreeMap`, `i64`
+// widening, float `Eq` removal, and unit enums, while payload enums stay markers.
 #[tokio::test]
 async fn rust_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         (
             "orders.Order",
             "/// An order.\n#[derive(Debug, Serialize, Deserialize)]\npub struct Order {\n    /// \
@@ -575,24 +524,22 @@ async fn rust_types() {
              pub lines: Vec<OrderLine>,\n    pub note: Option<String>,\n    pub meta: \
              BTreeMap<String, i64>,\n    pub weight_kg: f64,\n}",
         ),
-        ("orders.OrderLine", "pub struct OrderLine {\n    pub sku: String,\n    pub quantity: u32,\n}"),
+        (
+            "orders.OrderLine",
+            "pub struct OrderLine {\n    pub sku: String,\n    pub quantity: u32,\n}",
+        ),
         ("orders.Page", "pub struct Page<T> {\n    pub items: Vec<T>,\n    pub total: usize,\n}"),
         (
             "orders.Status",
             "pub enum Status {\n    /// Awaiting payment.\n    #[serde(rename = \"pending\")]\n    \
              Pending,\n    Paid,\n}",
         ),
-        ("orders.Event", "pub enum Event {\n    Placed(Order),\n    Cancelled { reason: String },\n}"),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+        (
+            "orders.Event",
+            "pub enum Event {\n    Placed(Order),\n    Cancelled { reason: String },\n}",
+        ),
+    ]);
+    let brief = scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     assert!(part.contains("\nuse std::collections::BTreeMap;\n"), "the map is imported: {part}");
@@ -616,37 +563,23 @@ async fn rust_types() {
         assert!(part.contains(declared), "the part lays `{declared}`: {part}");
     }
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
-    let brief = &model.seen()[0].messages[0];
     let cited = "`pub enum Event {}` in `crates/orders/src/reading.rs`: the design type `orders.Event`, \
                  whose signature the scaffold could not lay, its key as quoted.";
     assert!(brief.contains(cited), "the brief cites `{cited}`: {brief}");
 }
 
-// A signature with Windows line endings lays as one with Unix ones, in
-// either language the readers accept, its lines fenced in the doc without
-// the carriage returns.
+// CRLF signatures normalize to LF in both the laid declaration and its fenced doc block.
 #[tokio::test]
 async fn crlf_types() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = [
+    let slice = typed_slice(&[
         ("orders.Order", "export interface Order {\r\n  id: string;\r\n  note?: string;\r\n}"),
         ("orders.Line", "/// A line.\r\npub struct Line {\r\n    pub sku: String,\r\n}"),
-    ]
-    .into_iter()
-    .map(|(key, signature)| DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    })
-    .collect();
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    ]);
+    scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     assert!(!part.contains('\r'), "no carriage return reaches the part: {part:?}");
-    let derives = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n";
     for declared in [
         "/// ```text\n/// export interface Order {\n///   id: string;\n///   note?: string;\n/// \
          }\n/// ```\n",
@@ -655,7 +588,7 @@ async fn crlf_types() {
         "pub struct Line {\n    /// The `sku` field.\n    pub sku: String,\n}\n",
     ] {
         let declaration = if declared.starts_with("pub ") {
-            format!("{derives}{declared}")
+            format!("{DERIVES}{declared}")
         } else {
             declared.to_owned()
         };
@@ -664,23 +597,17 @@ async fn crlf_types() {
     assert_parses(&project, &["crates/orders/src/reading.rs"]);
 }
 
-// A `#` comment at a column short of the fields' hides none of them: the
-// body's indent is the fields', and the comment reads as the doc of the
-// field beneath it.
+// A `#` comment outdented left of the class body attaches as the doc of the field beneath it
+// without lowering the body's indent.
 #[tokio::test]
 async fn py_comment_doc() {
     let project = omnia_tree().await;
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    let mut slice = slice();
-    slice.types = vec![DesignType {
-        key: "orders.Order".to_owned(),
-        signature: "class Order(BaseModel):\n# what the wire carries\n    customer_id: str\n    \
-                    quantity: int = 1"
-            .to_owned(),
-    }];
-
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let slice = typed_slice(&[(
+        "orders.Order",
+        "class Order(BaseModel):\n# what the wire carries\n    customer_id: str\n    quantity: \
+         int = 1",
+    )]);
+    scaffold_slice(&project, &slice).await;
 
     let part = text(&project, "crates/orders/src/reading.rs");
     let declared = "#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\npub struct Order \

@@ -1,24 +1,19 @@
 use super::{
     OMNIA_ENTRY, OMNIA_MANIFEST, assert_parses, omnia_function_entry, omnia_seed, omnia_slice,
-    omnia_tree,
+    omnia_tree, scaffold_slice, scenario,
 };
-use crate::{
-    ErrorKind, OMNIA, Scenario, ScriptedModel, files_under, routed, slice_for, symlink, text,
-};
+use crate::{ErrorKind, OMNIA, ScriptedModel, files_under, routed, slice_for, symlink, text};
 
-// A held entry with no `pub mod` line, as a repair that removed the last
-// part leaves one, takes the part's line before its first `use`, a blank
-// line between, and its handlers entry in the array.
+// A repair that removed the last part leaves a held entry with no `pub mod` line; the next slice
+// inserts its `pub mod` before the first `use`.
 #[tokio::test]
 async fn modless_entry() {
     let project = omnia_tree().await;
     project.write("crates/orders/Cargo.toml", OMNIA_MANIFEST);
     let entry = omnia_function_entry().replace("pub mod reading;\n\n", "");
     project.write("crates/orders/src/lib.rs", &entry);
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &omnia_slice()).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &omnia_slice()).await;
 
     assert_eq!(
         text(&project, "crates/orders/src/lib.rs"),
@@ -26,15 +21,11 @@ async fn modless_entry() {
         "the part's `pub mod` line is placed before the first `use` and its handlers entry in \
          the array"
     );
-    let brief = &model.seen()[0].messages[0];
     let cited = "- `crates/orders/src/lib.rs`: held, `pub mod reading;` and `reading::handlers()` \
                  added to its lists.";
     assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
 }
 
-// A symbolic link on the way to a file the slice's scaffold writes is
-// refused as a `bad_request` before any write, its path and what stands
-// there named, with no turn spent.
 #[tokio::test]
 async fn symlink_path() {
     let project = omnia_tree().await;
@@ -67,11 +58,8 @@ async fn symlink_path() {
     assert!(model.seen().is_empty(), "no turn is spent");
 }
 
-// The route is the typed one the requirement carries and nothing read from
-// its text: a requirement whose statement and scenario spell no route is a
-// handler over the typed one, its parameters as the route spells them; one
-// whose statement spells a route it does not carry is a function; and one
-// carrying a method the wire has no route function for is a function too.
+// Routes come from the requirement's typed trigger alone, never from routes spelled in prose, and
+// methods axum has no router fn for (`HEAD`) fall back to functions.
 #[tokio::test]
 async fn route_typed() {
     let project = omnia_tree().await;
@@ -79,21 +67,18 @@ async fn route_typed() {
     slice.requirements[0].statement =
         vec!["Adding an item from the body appends it to the order.".to_owned()];
     slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/items"));
-    slice.requirements[0].scenarios = vec![Scenario {
-        name: "An item is added".to_owned(),
-        given: vec!["an order 42".to_owned()],
-        when: "an item is added with a sku".to_owned(),
-        then: "the item is appended".to_owned(),
-        and: Vec::new(),
-    }];
+    slice.requirements[0].scenarios = vec![scenario(
+        "An item is added",
+        &["an order 42"],
+        "an item is added with a sku",
+        "the item is appended",
+    )];
     slice.requirements[1].statement =
         vec!["PATCH /orders/:orderId/lines/:lineId changes a line's quantity.".to_owned()];
     slice.requirements[2].statement = vec!["Sums the order.".to_owned()];
     slice.requirements[2].trigger = Some(routed("HEAD", "/orders/{id}/sum"));
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    scaffold_slice(&project, &slice).await;
 
     let module = text(&project, "crates/orders/src/items.rs");
     for carried in [
@@ -113,37 +98,30 @@ async fn route_typed() {
     }
 }
 
-// A `POST` whose requirements and scenarios state no body is laid with no
-// input struct and no `Json` extractor, its test sending an empty body with
-// no content type, and the brief saying where a body goes if a scenario's
-// wire carries one; a `POST` beside it whose scenario states a payload keeps
-// its input and its test's JSON body.
+// A `POST` whose requirements and scenarios state no body omits `Json` so axum does not reject
+// empty requests with `415`, while a sibling stating a payload keeps its input struct.
 #[tokio::test]
 async fn bodiless_post() {
     let project = omnia_tree().await;
     let mut slice = slice_for("orders-settling", &["orders.pay", "orders.amend"]);
     slice.requirements[0].statement = vec!["Settles the order by its id.".to_owned()];
     slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
-    slice.requirements[0].scenarios = vec![Scenario {
-        name: "An order is paid".to_owned(),
-        given: vec!["an order 42".to_owned()],
-        when: "POST /orders/42/pay is called".to_owned(),
-        then: "the order is paid".to_owned(),
-        and: Vec::new(),
-    }];
+    slice.requirements[0].scenarios = vec![scenario(
+        "An order is paid",
+        &["an order 42"],
+        "POST /orders/42/pay is called",
+        "the order is paid",
+    )];
     slice.requirements[1].statement = vec!["Amends the order's lines.".to_owned()];
     slice.requirements[1].trigger = Some(routed("POST", "/orders/{id}/amend"));
-    slice.requirements[1].scenarios = vec![Scenario {
-        name: "An order is amended".to_owned(),
-        given: vec!["an order 42".to_owned()],
-        when: "POST /orders/42/amend is called with the lines as its payload".to_owned(),
-        then: "the lines are replaced".to_owned(),
-        and: Vec::new(),
-    }];
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    slice.requirements[1].scenarios = vec![scenario(
+        "An order is amended",
+        &["an order 42"],
+        "POST /orders/42/amend is called with the lines as its payload",
+        "the lines are replaced",
+    )];
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let module = text(&project, "crates/orders/src/settling.rs");
     for carried in [
@@ -170,7 +148,6 @@ async fn bodiless_post() {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
 
-    let brief = &model.seen()[0].messages[0];
     for carried in [
         "key `REQ-001 orders.pay: the handler`: fill `PayOutput` with the wire's fields, then \
          replace this block with the body.",
@@ -191,26 +168,19 @@ async fn bodiless_post() {
     );
 }
 
-// A route of several parameters extracts them as one `Path` tuple of
-// `String`s in the route's order, the handler borrowing each, the test
-// binding each to its placeholder and formatting the request path from
-// them, and the brief saying how a typed one is extracted.
 #[tokio::test]
 async fn path_params() {
     let project = omnia_tree().await;
     let mut slice = slice_for("orders-lines", &["orders.lines.read"]);
     slice.requirements[0].trigger = Some(routed("GET", "/orders/{id}/lines/{line_id}"));
-    slice.requirements[0].scenarios = vec![Scenario {
-        name: "A line is read".to_owned(),
-        given: vec!["an order 42 with a line 7".to_owned()],
-        when: "GET /orders/42/lines/7 is called".to_owned(),
-        then: "the line is answered".to_owned(),
-        and: Vec::new(),
-    }];
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    slice.requirements[0].scenarios = vec![scenario(
+        "A line is read",
+        &["an order 42 with a line 7"],
+        "GET /orders/42/lines/7 is called",
+        "the line is answered",
+    )];
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let module = text(&project, "crates/orders/src/lines.rs");
     for carried in [
@@ -234,7 +204,6 @@ async fn path_params() {
     );
     assert_parses(&project, &["crates/orders/src/lines.rs", "crates/orders/tests/lines.rs"]);
 
-    let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains(
             " Each path parameter is extracted as a `String`; where the design keys it as an \
@@ -245,13 +214,8 @@ async fn path_params() {
     );
 }
 
-// A `start` requirement carrying a route is laid under the crate of the
-// stem its route's resource names, since a stated route is its own stem's:
-// the crate scaffolded as for any stem (`crates/common-stem/` where the
-// resource is `common`, leaving `crates/common/` untouched), the part named
-// for the slice, the handler over the route, the brief saying where it
-// landed; a `start` requirement carrying none stays set aside under the
-// `start` note.
+// A `start` requirement with a route lands under the crate its route's resource names, using
+// `crates/common-stem/` when the resource is `common` so the seeded `crates/common/` stands.
 #[tokio::test]
 async fn routed_start() {
     let project = omnia_tree().await;
@@ -263,10 +227,8 @@ async fn routed_start() {
     slice.requirements[0].trigger = Some(routed("GET", "/health/live"));
     slice.requirements[1].statement = vec!["Answers the build's common metadata.".to_owned()];
     slice.requirements[1].trigger = Some(routed("GET", "/common/info"));
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
     assert_eq!(
@@ -322,7 +284,6 @@ async fn routed_start() {
     ] {
         assert!(manifest.contains(listed), "the root manifest lists `{listed}`: {manifest}");
     }
-    let brief = &model.seen()[0].messages[0];
     for carried in [
         "Stem `health`, part `start`:",
         "Stem `common`, part `start`:",

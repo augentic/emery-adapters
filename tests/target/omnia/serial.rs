@@ -1,16 +1,11 @@
 use super::{
     OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER,
-    assert_parses, omnia_slice, omnia_tree,
+    assert_parses, omnia_slice, omnia_tree, scaffold_slice, scenario,
 };
-use crate::{
-    Edit, OMNIA, Scenario, ScriptedModel, edit_files, files_under, routed, slice_for, text,
-};
-// A later serial slice of a part (`index > 1`) extends the held module and
-// test file in place: its new path constants, handlers, functions, and
-// ignored scenario tests are appended byte for byte after what the first
-// slice's turn left, its new route is chained onto `handlers()`, the guard
-// holds the appended items and markers, and the brief names the module and
-// test file as `held, extended`.
+use crate::{Edit, OMNIA, ScriptedModel, edit_files, files_under, routed, slice_for, text};
+
+// A later serial slice (`index > 1`) extends the held module and test file in place rather than
+// writing a numbered sibling.
 #[tokio::test]
 async fn serial_extend() {
     let project = omnia_tree().await;
@@ -37,28 +32,40 @@ async fn serial_extend() {
     second.requirements[0].id = "REQ-002".to_owned();
     second.requirements[0].statement = vec!["Lists every order.".to_owned()];
     second.requirements[0].trigger = Some(routed("GET", "/orders"));
-    second.requirements[0].scenarios = vec![Scenario {
-        name: "Every order is listed".to_owned(),
-        given: vec!["an order 42".to_owned()],
-        when: "GET /orders is called".to_owned(),
-        then: "the orders are answered".to_owned(),
-        and: Vec::new(),
-    }];
+    second.requirements[0].scenarios = vec![scenario(
+        "Every order is listed",
+        &["an order 42"],
+        "GET /orders is called",
+        "the orders are answered",
+    )];
     second.requirements[1].id = "REQ-003".to_owned();
     second.requirements[1].statement = vec!["Counts the orders.".to_owned()];
-    let second_model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &second_model, &second).await.expect("second slice scaffolds");
-    second_model.assert_exhausted();
+    let brief = scaffold_slice(&project, &second).await;
 
     assert_eq!(files_under(project.path()), before, "no numbered module or extra file is written");
+    let appended_module = r#"pub(crate) const ORDERS: &str = "/orders";
+
+/// The output of `GET /orders`.
+#[derive(Debug, Serialize)]
+pub struct ListOutput {}
+
+// REQ-002 orders.list: Lists every order.
+pub(crate) async fn list() -> Result<Json<ListOutput>> {
+    todo!("REQ-002 orders.list: the handler")
+}
+
+// REQ-003 orders.count: Counts the orders.
+/// The behaviour `orders.count` states.
+///
+/// # Errors
+///
+/// As the requirement states.
+pub fn count() -> Result<()> {
+    todo!("REQ-003 orders.count: the behaviour")
+}
+"#;
     let expected_module = format!(
-        "{}\n\npub(crate) const ORDERS: &str = \"/orders\";\n\n/// The output of `GET \
-         /orders`.\n#[derive(Debug, Serialize)]\npub struct ListOutput {{}}\n\n// REQ-002 \
-         orders.list: Lists every order.\npub(crate) async fn list() -> Result<Json<ListOutput>> \
-         {{\n    todo!(\"REQ-002 orders.list: the handler\")\n}}\n\n// REQ-003 orders.count: \
-         Counts the orders.\n/// The behaviour `orders.count` states.\n///\n/// # Errors\n///\n/// \
-         As the requirement states.\npub fn count() -> Result<()> {{\n    todo!(\"REQ-003 \
-         orders.count: the behaviour\")\n}}\n",
+        "{}\n\n{appended_module}",
         held_module
             .replace(
                 "Handlers::new().route(ORDERS_ID, get(read))",
@@ -72,23 +79,28 @@ async fn serial_extend() {
         "the held module is extended byte for byte with the second slice's route, handler, and \
          function"
     );
-    let expected_tests = format!(
-        "{}\n\n// REQ-002 orders.list: Every order is listed\n//   Given an order 42\n//   When GET \
-         /orders is called\n//   Then the orders are answered\n#[tokio::test]\n#[ignore = \
-         \"REQ-002 Every order is listed: unfilled\"]\nasync fn every_order_is_listed() {{\n    \
-         let runtime = boot(backends().await).await;\n    let request = \
-         Request::get(\"/orders\").body(Bytes::new()).expect(\"request\");\n    let (status, \
-         body) = call(&runtime, request).await;\n    runtime.shutdown();\n    let _ = (&status, \
-         &body);\n    todo!(\"REQ-002 Every order is listed: arrange, act, assert\")\n}}\n",
-        held_tests.trim_end()
-    );
+    let appended_test = r#"// REQ-002 orders.list: Every order is listed
+//   Given an order 42
+//   When GET /orders is called
+//   Then the orders are answered
+#[tokio::test]
+#[ignore = "REQ-002 Every order is listed: unfilled"]
+async fn every_order_is_listed() {
+    let runtime = boot(backends().await).await;
+    let request = Request::get("/orders").body(Bytes::new()).expect("request");
+    let (status, body) = call(&runtime, request).await;
+    runtime.shutdown();
+    let _ = (&status, &body);
+    todo!("REQ-002 Every order is listed: arrange, act, assert")
+}
+"#;
+    let expected_tests = format!("{}\n\n{appended_test}", held_tests.trim_end());
     assert_eq!(
         text(&project, "crates/orders/tests/reading.rs"),
         expected_tests,
         "the held test file is extended byte for byte with the second slice's ignored test"
     );
     assert_parses(&project, &["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]);
-    let brief = &second_model.seen()[0].messages[0];
     for carried in [
         "- `crates/orders/src/reading.rs`: held, extended. Extended with this slice's markers, \
          listed below; fill them through `edit_files` and keep what the earlier slice wrote.",
@@ -106,12 +118,8 @@ async fn serial_extend() {
     }
 }
 
-// When a later serial slice of a part adds a route or a topic to a held
-// module, each new registration is chained onto the held `handlers()`
-// function (or scaffolded fresh when the first slice had only functions),
-// and when a held `handlers()` chain was rewritten into a shape `syn`
-// cannot anchor, the brief names the unanchored registration for the turn
-// to wire.
+// A held module without `handlers()` gains one on the first routed slice, and a held `handlers()`
+// rewritten into a shape `syn` cannot anchor is named in the brief for the turn to wire.
 #[tokio::test]
 async fn serial_routes() {
     let project = omnia_tree().await;
@@ -137,12 +145,7 @@ async fn serial_routes() {
     second.count = 3;
     second.requirements[0].id = "REQ-002".to_owned();
     second.types = Vec::new();
-    let second_model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA
-        .build_slice(&project, &second_model, &second)
-        .await
-        .expect("second slice adds handlers()");
-    second_model.assert_exhausted();
+    scaffold_slice(&project, &second).await;
 
     let module = text(&project, "crates/orders/src/reading.rs");
     assert!(
@@ -201,10 +204,8 @@ async fn serial_routes() {
     assert!(brief.contains(unanchored), "the brief names the unanchored registration: {brief}");
 }
 
-// A part's owned design types travel with its first slice alone: the first
-// slice lays `Order` into the module and points the design's `Type:` block at
-// the scaffold section, while the second slice (`types` empty) leaves `Order`
-// standing in the held module without re-laying it.
+// A part's owned design types travel with its first slice alone, so a later slice keeps the laid
+// struct and leaves the `Type:` block in its design cut as a referenced type.
 #[tokio::test]
 async fn serial_types() {
     let project = omnia_tree().await;
@@ -213,11 +214,7 @@ async fn serial_types() {
     first.design =
         "# Design\n\nType: orders.Order\n```ts\ninterface Order {\n  id: string;\n}\n```\n"
             .to_owned();
-    let first_model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &first_model, &first).await.expect("first slice lays types");
-    first_model.assert_exhausted();
-
-    let first_brief = &first_model.seen()[0].messages[0];
+    let first_brief = scaffold_slice(&project, &first).await;
     assert!(
         first_brief.contains(
             "Type: orders.Order — laid in the tree by the adapter before this turn, as the \
@@ -236,12 +233,7 @@ async fn serial_types() {
     second.requirements[0].trigger = Some(routed("POST", "/orders/{id}/archive"));
     second.types = Vec::new();
     second.design = first.design.clone();
-    let second_model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA
-        .build_slice(&project, &second_model, &second)
-        .await
-        .expect("second slice carries no owned types");
-    second_model.assert_exhausted();
+    let second_brief = scaffold_slice(&project, &second).await;
 
     let module = text(&project, "crates/orders/src/reading.rs");
     assert_eq!(
@@ -249,7 +241,6 @@ async fn serial_types() {
         1,
         "`Order` is laid once by the first slice and kept on the second: {module}"
     );
-    let second_brief = &second_model.seen()[0].messages[0];
     assert!(
         !second_brief.contains("The design types `Order`"),
         "the second slice lays no design types of its own: {second_brief}"
