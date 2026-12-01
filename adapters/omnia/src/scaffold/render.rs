@@ -17,10 +17,7 @@ use super::settings::Settings;
 use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test, Type};
 use super::trigger;
 use super::types::{Body, DefaultFn, LaidField, LaidVariant};
-use crate::layout::{
-    HANDLER_LIST_ANCHOR, STEM_DEPENDENCIES, stem_build_script, stem_guest, stem_manifest_header,
-    stem_test_support,
-};
+use crate::layout::{STEM_DEPENDENCIES, StemCrate};
 use crate::syntax;
 
 const DERIVES: &str = "Debug, Clone, PartialEq, Eq, Serialize, Deserialize";
@@ -100,11 +97,11 @@ impl Stem {
     pub fn render(&self, kind: Kind) -> String {
         match kind {
             Kind::Manifest => self.render_manifest(),
-            Kind::Build => stem_build_script(&self.dir),
-            Kind::Guest => stem_guest(&self.dir),
+            Kind::Build => StemCrate::from_dir(&self.dir).build_script(),
+            Kind::Guest => StemCrate::from_dir(&self.dir).guest(),
             Kind::Entry => self.render_entry(),
             Kind::Module => self.render_module(),
-            Kind::Support => stem_test_support(&self.dir),
+            Kind::Support => StemCrate::from_dir(&self.dir).test_support(),
             Kind::Tests => self.render_tests(),
         }
     }
@@ -117,7 +114,11 @@ impl Stem {
             STEM_DEPENDENCIES.iter().map(|name| dependency_line(name)).collect();
         dependencies.extend(self.dependencies());
         dependencies.sort_by(|a, b| dependency_name(a).cmp(dependency_name(b)));
-        format!("{}\n{}\n", stem_manifest_header(&self.dir), dependencies.join("\n"))
+        format!(
+            "{}\n{}\n",
+            StemCrate::from_dir(&self.dir).manifest_header(),
+            dependencies.join("\n")
+        )
     }
 
     // The stem's entry, as the layout reference spells it, with the part in
@@ -145,7 +146,7 @@ impl Stem {
             return text;
         }
         let line = format!("{}::handlers()", self.part);
-        insert(&text, &line, &Place::After(HANDLER_LIST_ANCHOR)).unwrap_or(text)
+        insert(&text, &line, Place::HandlerList).unwrap_or(text)
     }
 
     fn render_module(&self) -> String {

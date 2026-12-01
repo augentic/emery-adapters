@@ -7,7 +7,7 @@ use emery_sdk::Error;
 use omnia_template::Manifest;
 
 use super::{Module, Tree};
-use crate::layout::{self, Toml};
+use crate::layout::{self, StemCrate, Toml};
 use crate::scaffold::registration;
 use crate::syntax;
 
@@ -89,7 +89,7 @@ impl Tree<'_> {
         let mut lines = Vec::new();
         for module in &self.modules {
             let Some(stem) = module.entry_stem() else { continue };
-            let ident = layout::package(stem).replace('-', "_");
+            let ident = StemCrate::from_dir(stem).ident;
             if let Some(number) = module.exposes("handlers")
                 && !self.list_names(layout::ENTRY, &[&ident, "handlers"])
             {
@@ -208,7 +208,7 @@ impl Tree<'_> {
                 self.modules.iter().partition(|module| module.path.starts_with(&prefix));
             let registers =
                 own.iter().any(|module| module.entry_stem() == Some(stem) && module.registers());
-            let ident = layout::package(stem).replace('-', "_");
+            let ident = StemCrate::from_dir(stem).ident;
             let reached = others
                 .iter()
                 .any(|module| !module.is_common() && module.mentions.path_leads(&ident));

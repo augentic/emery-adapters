@@ -16,7 +16,7 @@ use omnia_template::Manifest;
 use syn::visit::{self, Visit};
 use syn::{Expr, ExprLit, ItemFn, Lit, Local, Macro};
 
-use crate::layout::{self, Toml, TopicTable};
+use crate::layout::{self, StemCrate, Toml, TopicTable};
 use crate::scaffold::{Gate, Scaffold, registration};
 use crate::syntax::{self, Mentions, Unparsed};
 
@@ -158,12 +158,11 @@ impl<'a> Tree<'a> {
                     )
                 },
                 |stem| {
-                    let stem_dir = layout::crate_dir(stem);
-                    let pkg = layout::package(stem);
+                    let target = StemCrate::from_stem(stem);
                     format!(
                         "`crates/{dir}/` is written for `{dir}`, the head of the stem `{stem}`, \
-                         whose crate is `crates/{stem_dir}/` (package `{pkg}`, path `{}`)",
-                        pkg.replace('-', "_")
+                         whose crate is `crates/{}/` (package `{}`, path `{}`)",
+                        target.dir, target.package, target.ident
                     )
                 },
             ));
@@ -264,15 +263,15 @@ impl<'a> Tree<'a> {
     // never sees it.
     fn unfilled_gate(&self, scaffold: &Scaffold) -> Option<String> {
         let gatekeeper = scaffold.gatekeeper()?;
-        let filled = gatekeeper.callers.iter().any(|(path, name)| {
-            self.module(path)
-                .and_then(|module| module.fn_item(name))
+        let filled = gatekeeper.callers.iter().any(|caller| {
+            self.module(caller.path)
+                .and_then(|module| module.fn_item(caller.handler))
                 .is_some_and(|item| !syntax::holds_marker(&item.block))
         });
         if !filled {
             return None;
         }
-        let gate = self.module(&gatekeeper.file)?.fn_item(Gate::FN)?;
+        let gate = self.module(gatekeeper.file)?.fn_item(Gate::FN)?;
         if !syntax::holds_todo(&gate.block) {
             return None;
         }
@@ -507,7 +506,7 @@ impl<'a> Tree<'a> {
     fn stem_manifest_drift(&self) -> Option<String> {
         let mut files = Vec::new();
         for (dir, manifest) in self.stem_manifests() {
-            let expected = layout::stem_manifest_header(dir);
+            let expected = StemCrate::from_dir(dir).manifest_header();
             let expected_lines: Vec<&str> = expected.lines().collect();
             let actual_lines = Toml::lines_outside_dependencies(manifest);
             let lines = diff_lines(&expected_lines, &actual_lines);

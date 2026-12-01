@@ -34,15 +34,14 @@ pub fn pascal(text: &str) -> String {
     if words.is_empty() {
         return "Unnamed".to_owned();
     }
-    let mut name: String = words
-        .iter()
-        .map(|word| {
-            let mut chars = word.chars();
-            chars
-                .next()
-                .map_or_default(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
-        })
-        .collect();
+    let mut name = String::new();
+    for word in &words {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            name.push(first.to_ascii_uppercase());
+            name.push_str(chars.as_str());
+        }
+    }
     if name.starts_with(|ch: char| ch.is_ascii_digit()) {
         name.insert(0, 'N');
     }
@@ -90,8 +89,8 @@ pub struct Names(BTreeSet<String>);
 impl Names {
     // A namespace with `taken` reserved already: the module's own imports
     // and functions, so a later reservation never shadows one.
-    pub fn taken(taken: &[&str]) -> Self {
-        Self(taken.iter().map(|name| (*name).to_owned()).collect())
+    pub fn taken<S: AsRef<str>>(taken: impl IntoIterator<Item = S>) -> Self {
+        Self(taken.into_iter().map(|name| name.as_ref().to_owned()).collect())
     }
 
     // Reserves `names` as already taken in this namespace.
@@ -108,7 +107,7 @@ impl Names {
     pub fn reserve(&mut self, name: &str, suffix: &str) -> String {
         let mut candidate = name.to_owned();
         let mut count = 1;
-        while !self.0.insert(candidate.clone()) {
+        while self.0.contains(&candidate) {
             count += 1;
             candidate = if count == 2 {
                 format!("{name}{suffix}")
@@ -116,6 +115,7 @@ impl Names {
                 format!("{name}{suffix}{count}")
             };
         }
+        self.0.insert(candidate.clone());
         candidate
     }
 }

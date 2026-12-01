@@ -7,17 +7,14 @@ use emery_sdk::target::{DesignType, Marker, Requirement, Scenario, Slice};
 use emery_sdk::{Error, NoFollow, Route, Standing, bad_request, server_error, standing};
 
 use super::gate::{Gated, Gating};
-use super::lists::{Line, Lists, Place, Topics};
+use super::lists::{Line, Lists, Place, TopicConstant, Topics};
 use super::names::{Names, flat, number, pascal, screaming, snake};
 use super::reference::Gate;
 use super::render::{self, dependency_line, topic_constant};
 use super::settings::Settings;
 use super::trigger;
 use super::types::{self, DesignKey};
-use crate::layout::{
-    self, CRATE_LIST_ANCHOR, ENTRY, HANDLER_LIST_ANCHOR, TOPIC_DEPENDENCY, TOPICS, crate_dir,
-    package,
-};
+use crate::layout::{self, ENTRY, StemCrate, TOPIC_DEPENDENCY, TOPICS};
 use crate::syntax;
 
 pub struct Stem {
@@ -70,12 +67,12 @@ impl Stem {
             }
             _ => vec![format!("The `{part}` part of the `{name}` stem.")],
         };
-        let dir = crate_dir(name);
-        let root = format!("crates/{dir}");
+        let stem_crate = StemCrate::from_stem(name);
+        let root = format!("crates/{}", stem_crate.dir);
         Self {
-            name: name.to_owned(),
-            dir: dir.to_owned(),
-            package: package(name),
+            name: stem_crate.stem,
+            dir: stem_crate.dir,
+            package: stem_crate.package,
             brief: slice.brief.join("\n"),
             serial: slice.index > 1,
             manifest: File::at(format!("{root}/Cargo.toml")),
@@ -315,7 +312,7 @@ impl Stem {
         let suffix = number(&group[0].id);
         let base = format!("on_{}", handler_base(group, topic));
         let name = namespaces.values.reserve(&base, &format!("_{suffix}"));
-        let (constant, declared) = topics.constant(topic);
+        let TopicConstant { constant, declared } = topics.constant(topic);
         let stated = stated_of(group);
         self.consumers.push(Consumer {
             input: namespaces.types.reserve(&format!("{}Input", pascal(&name)), &suffix),
@@ -574,9 +571,9 @@ impl Stem {
             Line::new(
                 "Cargo.toml",
                 format!("{} = {{ path = \"crates/{}\" }}", self.package, self.dir),
-                Place::After(CRATE_LIST_ANCHOR),
+                Place::CrateList,
             ),
-            Line::new(ENTRY, format!("{ident}::handlers()"), Place::After(HANDLER_LIST_ANCHOR)),
+            Line::new(ENTRY, format!("{ident}::handlers()"), Place::HandlerList),
         ];
         for consumer in self.consumers.iter().filter(|consumer| !consumer.declared) {
             lines.push(Line::new(
@@ -600,7 +597,7 @@ impl Stem {
                 lines.push(Line::new(
                     &self.entry.path,
                     format!("{}::handlers()", self.part),
-                    Place::After(HANDLER_LIST_ANCHOR),
+                    Place::HandlerList,
                 ));
             }
         }
@@ -644,11 +641,11 @@ struct Namespaces {
 impl Default for Namespaces {
     fn default() -> Self {
         Self {
-            values: Names::taken(&[
+            values: Names::taken([
                 "handlers", "get", "post", "put", "patch", "delete", "backends", "boot", "call",
                 "send", "deliver", "load", "support",
             ]),
-            types: Names::taken(&[
+            types: Names::taken([
                 "Backends",
                 "Bytes",
                 "Context",
@@ -676,7 +673,7 @@ impl Default for Namespaces {
                 "WasiHttp",
             ]),
             constants: Names::default(),
-            tests: Names::taken(&["backends", "boot", "call", "send", "deliver", "support"]),
+            tests: Names::taken(["backends", "boot", "call", "send", "deliver", "support"]),
         }
     }
 }
