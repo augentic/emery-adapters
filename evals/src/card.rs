@@ -69,19 +69,20 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
             )
         }
     });
-    let (timeout, inactivity) = settings.backend.rung();
     let mut card = format!(
         "# Eval {started}\n\nmodel `{}` (`{}`) · backend {} · emery `{}` · {} · {} runs per case \
-         · ladder {} (`{timeout}`/`{inactivity}`, climbed on a `timeout` or `inactive` \
+         · ladder {} (`{}`/`{}`, climbed on a `timeout` or `inactive` \
          completion; the columns are the first rung's){budget}{built}{rebuilt} · runs \
          under `target/eval/{name}/`\n",
         settings.model,
-        settings.backend.model().0,
+        settings.backend.model_var(),
         settings.backend.name(),
         settings.emery.display(),
         adapters.join(" · "),
         settings.runs,
         ladder.join(" → "),
+        settings.backend.timeout_var(),
+        settings.backend.inactivity_var(),
     );
     for report in reports {
         let _ = write!(
@@ -866,11 +867,12 @@ fn behaviour_notes(f: &mut Formatter<'_>, behaviours: &Behaviours) -> fmt::Resul
 fn ladder(
     f: &mut Formatter<'_>, runs: &[Vec<Attempt>], ladder: &[Rung], backend: Backend,
 ) -> fmt::Result {
-    let (timeout, inactivity) = backend.rung();
     writeln!(
         f,
-        "\nBudget ladder (`{timeout}`/`{inactivity}`), climbed on a `timeout` or `inactive` \
-         completion:\n"
+        "\nBudget ladder (`{}`/`{}`), climbed on a `timeout` or `inactive` \
+         completion:\n",
+        backend.timeout_var(),
+        backend.inactivity_var(),
     )?;
     let heads: Vec<String> = ladder.iter().map(Rung::to_string).collect();
     writeln!(f, "| run | {} |", heads.join(" | "))?;

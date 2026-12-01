@@ -61,7 +61,7 @@ impl Run {
                 self.evidence.iter().map(|(_, evidence)| evidence.claims.len()).sum::<usize>()
             ),
             Some(code) => {
-                let died = self.died_in().map_or(String::new(), |label| format!(" in `{label}`"));
+                let died = self.died_in().map_or_default(|label| format!(" in `{label}`"));
                 format!("exit {code}{died} after {}s", self.wall.as_secs())
             }
             None => format!("killed after {}s", self.wall.as_secs()),
@@ -106,12 +106,18 @@ impl Run {
     // aside — its span is its module or its guard, not a registration or a
     // declaration; none when no adapter logged a surface span.
     pub fn landing(&self) -> Option<Landing> {
-        let spans: Vec<(&str, &str, (u64, u64))> = self
+        let spans: Vec<SurfaceSpan<'_>> = self
             .surveyed
             .iter()
             .flat_map(|(source, surfaces)| {
                 surfaces.iter().filter(|surface| surface.stem != BOOTSTRAP).filter_map(|surface| {
-                    Some((source.as_str(), surface.entry.as_str(), surface.span()?))
+                    let (first, last) = surface.span()?;
+                    Some(SurfaceSpan {
+                        source: source.as_str(),
+                        entry: surface.entry.as_str(),
+                        first,
+                        last,
+                    })
                 })
             })
             .collect();
@@ -122,14 +128,11 @@ impl Run {
         for (source, claim) in self.sourced(ClaimKind::Requirement) {
             let Some(Ok(anchor)) = claim.anchor() else { continue };
             let Some((start, end)) = anchor.lines else { continue };
-            let at = |held: &dyn Fn((u64, u64)) -> bool| {
-                spans
-                    .iter()
-                    .any(|(of, entry, span)| *of == source && *entry == anchor.path && held(*span))
-            };
-            if at(&|(first, _)| start <= first && first <= end) {
+            let matching =
+                || spans.iter().filter(|span| span.source == source && span.entry == anchor.path);
+            if matching().any(|span| start <= span.first && span.first <= end) {
                 landing.head += 1;
-            } else if at(&|(first, last)| first < start && end <= last) {
+            } else if matching().any(|span| span.first < start && end <= span.last) {
                 landing.inside += 1;
             } else {
                 landing.outside += 1;
@@ -266,7 +269,7 @@ impl Run {
         self.spec
             .as_ref()
             .and_then(|spec| spec["requirements"].as_array())
-            .map_or(&[], Vec::as_slice)
+            .map_or_default(Vec::as_slice)
     }
 
     pub fn subjects(&self) -> BTreeSet<&str> {
@@ -407,7 +410,7 @@ impl Run {
         self.plan
             .as_ref()
             .and_then(|plan| plan["parts"].as_array().or_else(|| plan["slices"].as_array()))
-            .map_or(0, Vec::len)
+            .map_or_default(Vec::len)
     }
 
     pub fn plan_shape(&self) -> PlanShape {
@@ -424,16 +427,16 @@ impl Run {
     // shortcut.
     pub fn slicing_cell(&self) -> String {
         let slicing: Vec<&Completion> =
-            self.completions.iter().filter(|c| c.label == "slicing").collect();
+            self.completions.iter().filter(|completion| completion.label == "slicing").collect();
         let Some(last) = slicing.last() else {
             return if self.plan.is_some() { "no turn".to_owned() } else { "—".to_owned() };
         };
-        let duration: Duration = slicing.iter().map(|c| c.duration).sum();
+        let duration: Duration = slicing.iter().map(|completion| completion.duration).sum();
         format!("{} ({}s)", last.outcome, duration.as_secs())
     }
 
     pub fn wave_count(&self) -> usize {
-        self.waves.as_ref().and_then(Value::as_array).map_or(0, Vec::len)
+        self.waves.as_ref().and_then(Value::as_array).map_or_default(Vec::len)
     }
 
     // The plan's shape: how many waves, then each wave's width, so `3 (1/2/1)`
@@ -441,7 +444,7 @@ impl Run {
     pub fn waves(&self) -> String {
         let widths: Vec<usize> =
             self.waves.as_ref().and_then(Value::as_array).map_or_default(|waves| {
-                waves.iter().map(|wave| wave.as_array().map_or(0, Vec::len)).collect()
+                waves.iter().map(|wave| wave.as_array().map_or_default(Vec::len)).collect()
             });
         format_wave_shape(&widths)
     }
@@ -475,6 +478,14 @@ impl Surveyed {
         Some((start.parse().ok()?, end.parse().ok()?))
     }
 }
+
+struct SurfaceSpan<'a> {
+    source: &'a str,
+    entry: &'a str,
+    first: u64,
+    last: u64,
+}
+
 // Where the accepted requirement claims land against the registered or
 // declared surfaces: covering a surface's own first line — the span a
 // requirement over a whole handler takes, from its decorator or
@@ -686,8 +697,10 @@ fn field<'l>(line: &'l str, key: &str) -> Option<&'l str> {
 
 // One source's facts bare; several each under a heading naming the source.
 fn facts_text(facts: &BTreeMap<String, String>) -> String {
-    if let [(_, text)] = facts.iter().collect::<Vec<_>>().as_slice() {
-        return (*text).clone();
+    if facts.len() == 1
+        && let Some(text) = facts.values().next()
+    {
+        return text.clone();
     }
     facts
         .iter()
@@ -779,17 +792,20 @@ pub fn unreached(stderr: &str) -> BTreeMap<String, usize> {
 // turn it ran, `turn=<slice id>` for a build and `turn=verify` for a
 // verify, which the outcome line closes, since a wave's verifies never
 // overlap.
+#[derive(Default)]
+struct TurnWrites {
+    writes: Writes,
+    sizes: BTreeMap<String, u64>,
+}
+
 pub fn completions(stderr: &str) -> Vec<Completion> {
     let mut completions = Vec::new();
     let mut shells: BTreeMap<u64, ShellUse> = BTreeMap::new();
     let mut started: BTreeMap<(u64, String), Vec<u64>> = BTreeMap::new();
-    let mut open: BTreeMap<String, (Writes, BTreeMap<String, u64>)> = BTreeMap::new();
+    let mut open: BTreeMap<String, TurnWrites> = BTreeMap::new();
     for line in stderr.lines() {
         if let Some((head, tail)) = line.split_once(": completion outcome=") {
-            let label = head
-                .split_once("label=\"")
-                .and_then(|(_, rest)| rest.split_once('"'))
-                .map_or("", |(label, _)| label);
+            let label = span_label(head);
             let fields: BTreeMap<&str, &str> = tail
                 .split(' ')
                 .filter_map(|pair| pair.split_once('='))
@@ -801,7 +817,7 @@ pub fn completions(stderr: &str) -> Vec<Completion> {
             let turn = label.strip_prefix("build-").unwrap_or(label);
             completions.push(Completion {
                 label: label.to_owned(),
-                outcome: tail.split(' ').next().unwrap_or("").trim_matches('"').to_owned(),
+                outcome: leading_value(tail).to_owned(),
                 duration: Duration::from_millis(count("duration_ms")),
                 tokens: Tokens {
                     input: count("input_tokens"),
@@ -809,32 +825,32 @@ pub fn completions(stderr: &str) -> Vec<Completion> {
                     output: count("output_tokens"),
                     reasoning: count("reasoning_tokens"),
                 },
-                shell: span_n(head).and_then(|n| shells.remove(&n)).unwrap_or_default(),
-                writes: open.remove(turn).map_or_default(|(writes, _)| writes),
+                shell: span_n(head).and_then(|span| shells.remove(&span)).unwrap_or_default(),
+                writes: open.remove(turn).map_or_default(|turn| turn.writes),
             });
         } else if let Some((head, tail)) = line.split_once(" tool call tool=shell") {
-            if let (Some(n), Some(at)) = (span_n(head), instant(line)) {
+            if let (Some(span), Some(at)) = (span_n(head), instant(line)) {
                 let subject = field(tail, "subject=").unwrap_or("").to_owned();
-                started.entry((n, subject)).or_default().push(at);
+                started.entry((span, subject)).or_default().push(at);
             }
         } else if let Some((head, tail)) = line.split_once(" tool call completed tool=shell") {
-            if let (Some(n), Some(at)) = (span_n(head), instant(line)) {
+            if let (Some(span), Some(at)) = (span_n(head), instant(line)) {
                 let subject = field(tail, "subject=").unwrap_or("").to_owned();
-                let use_ = shells.entry(n).or_default();
-                use_.calls += 1;
-                use_.bytes +=
-                    field(tail, "result_bytes=").and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
+                let shell = shells.entry(span).or_default();
+                shell.calls += 1;
+                shell.bytes += field(tail, "result_bytes=")
+                    .and_then(|bytes| bytes.parse::<u64>().ok())
+                    .unwrap_or(0);
                 if let Some(from) = started
-                    .get_mut(&(n, subject))
+                    .get_mut(&(span, subject))
                     .and_then(|starts| (!starts.is_empty()).then(|| starts.remove(0)))
                 {
-                    use_.time += Duration::from_micros(at.saturating_sub(from));
+                    shell.time += Duration::from_micros(at.saturating_sub(from));
                 }
             }
         } else if let Some((_, tail)) = line.split_once("target::write: responded turn=") {
             let (turn, rest) = tail.split_once(' ').unwrap_or((tail, ""));
-            let (writes, sizes) = open.entry(turn.to_owned()).or_default();
-            responded(rest, writes, sizes);
+            responded(rest, open.entry(turn.to_owned()).or_default());
         }
     }
     completions
@@ -852,22 +868,17 @@ pub fn cap_exhaustions(stderr: &str) -> usize {
             && is_cap_finding(line)
         {
             pending_cap_finding = true;
-        } else if let Some((head, tail)) = line.split_once(": completion outcome=") {
-            let label = head
-                .split_once("label=\"")
-                .and_then(|(_, rest)| rest.split_once('"'))
-                .map_or("", |(label, _)| label);
-            if label == "slicing" {
-                let outcome = tail.split(' ').next().unwrap_or("").trim_matches('"');
-                if outcome == "exhausted" {
-                    if pending_cap_finding {
-                        count += 1;
-                    } else {
-                        unhandled_exhausted += 1;
-                    }
+        } else if let Some((head, tail)) = line.split_once(": completion outcome=")
+            && span_label(head) == "slicing"
+        {
+            if leading_value(tail) == "exhausted" {
+                if pending_cap_finding {
+                    count += 1;
+                } else {
+                    unhandled_exhausted += 1;
                 }
-                pending_cap_finding = false;
             }
+            pending_cap_finding = false;
         }
     }
     if unhandled_exhausted > 0 && is_cap_finding(stderr) {
@@ -875,6 +886,7 @@ pub fn cap_exhaustions(stderr: &str) -> usize {
     }
     count
 }
+
 fn is_cap_finding(text: &str) -> bool {
     text.contains("fit one slice")
         || text.contains("fit one part")
@@ -883,35 +895,45 @@ fn is_cap_finding(text: &str) -> bool {
         || text.contains("past the cap")
 }
 
+fn span_label(head: &str) -> &str {
+    head.split_once("label=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map_or_default(|(label, _)| label)
+}
+
+fn leading_value(tail: &str) -> &str {
+    tail.split(' ').next().unwrap_or("").trim_matches('"')
+}
+
 // The `n` of the `complete{n=…}` span a backend line sits under.
 fn span_n(head: &str) -> Option<u64> {
-    field(head, "complete{n=")?.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()
+    field(head, "complete{n=")?.trim_end_matches(|ch: char| !ch.is_ascii_digit()).parse().ok()
 }
 
 // One `responded` line of the SDK's writer, after `turn=<id> `, folded into
 // the turn's counts: a `write_files` call (`wrote=Some(["path"=bytes, ..])`),
 // an `edit_files` call (`edited=Some([..])`), or either refused (`error=Some(..)`).
-fn responded(rest: &str, writes: &mut Writes, sizes: &mut BTreeMap<String, u64>) {
+fn responded(rest: &str, turn: &mut TurnWrites) {
     if rest.contains("error=Some(") {
-        writes.refused += 1;
+        turn.writes.refused += 1;
         return;
     }
     if rest.contains("tool=\"edit_files\"") {
-        writes.edits += 1;
+        turn.writes.edits += 1;
         return;
     }
-    writes.calls += 1;
+    turn.writes.calls += 1;
     for (path, bytes) in written_in(rest) {
-        if let Some(&last) = sizes.get(&path) {
-            writes.rewrites += 1;
+        if let Some(&last) = turn.sizes.get(&path) {
+            turn.writes.rewrites += 1;
             if last > 0 && bytes * 2 < last {
-                writes.shrinking += 1;
+                turn.writes.shrinking += 1;
             }
         }
         if bytes == 0 {
-            writes.empty += 1;
+            turn.writes.empty += 1;
         }
-        sizes.insert(path, bytes);
+        turn.sizes.insert(path, bytes);
     }
 }
 

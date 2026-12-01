@@ -11,7 +11,7 @@ use crate::Settings;
 use crate::build::Tree;
 use crate::case::Case;
 use crate::fidelity::Target;
-use crate::run::{Run, accepted, cap_exhaustions, completions, surveyed, unreached};
+use crate::run::{Run, accepted, cap_exhaustions, completions, surveyed, tail, unreached};
 
 // Copies each source's fixture into a project of its own beneath `dir` —
 // `emery` mounts its invocation directory, so the tree must sit inside it,
@@ -235,15 +235,21 @@ pub struct Restaged {
     pub run: Run,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SeedRepo {
+    RootCommit,
+    ExistingChain,
+}
+
 // Copies the staged project of `run-1` of `case` under `card` to the new card:
 // the sources, `.emery/storage`, and the run's files less the earlier build's,
-// and the repository the earlier build created where `with_repository`, never
-// the engine's clones or working copies. Its `emery.toml` gains a `[target]`
-// table for this invocation's target, and the run is read back from the files
-// the earlier run kept, exactly as `run` read them.
+// with either a fresh root-only clone (`RootCommit`) or the earlier build's
+// repository (`ExistingChain`), never the engine's clones or working copies.
+// Its `emery.toml` gains a `[target]` table for this invocation's target, and
+// the run is read back from the files the earlier run kept, as `run` read them.
 pub fn restaged(
     eval_dir: &Path, card: &str, card_name: &str, case: &Case, settings: &Settings,
-    with_repository: bool,
+    seed_repo: SeedRepo,
 ) -> io::Result<Restaged> {
     const N: usize = 1;
 
@@ -265,6 +271,7 @@ pub fn restaged(
             io::Error::other(format!("`{RUN_1}` of `{}` staged no revision", case.name))
         })?
         .to_owned();
+    let sealed = repository(&source, N);
 
     // the project copied, the engine's working copies and the earlier
     // build's files left behind
@@ -286,11 +293,8 @@ pub fn restaged(
         if entry.file_type()?.is_dir() {
             if name == ".emery" {
                 copy_tree_whole(&entry.path().join("storage"), &target.join("storage"))?;
-                if with_repository {
-                    copy_tree_whole(
-                        &entry.path().join("vcs/repos/run-1"),
-                        &target.join("vcs/repos/run-1"),
-                    )?;
+                if seed_repo == SeedRepo::ExistingChain {
+                    copy_tree_whole(&sealed, &repository(&project, N))?;
                 }
             } else {
                 copy_tree_whole(&entry.path(), &target)?;
@@ -300,10 +304,9 @@ pub fn restaged(
         }
     }
 
-    let sealed = repository(&source, N);
     let target =
         settings.target.ok_or_else(|| io::Error::other("a build again builds through a target"))?;
-    if !with_repository {
+    if seed_repo == SeedRepo::RootCommit {
         if !sealed.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -321,14 +324,12 @@ pub fn restaged(
     // the run as the earlier specify left it
     let rung =
         settings.ladder.first().copied().ok_or_else(|| io::Error::other("EVAL_LADDER: no rung"))?;
-    let mut tail: Vec<&str> = stderr.lines().rev().take(5).collect();
-    tail.reverse();
     let mut run = Run {
         n: 1,
         rung,
         wall: Duration::ZERO,
         exit: Some(0),
-        tail: tail.join("\n"),
+        tail: tail(&stderr),
         waves: envelope.as_ref().and_then(|out| out.get("waves").cloned()),
         evidence: accepted(&stderr),
         completions: completions(&stderr),

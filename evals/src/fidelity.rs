@@ -234,11 +234,11 @@ impl Target {
                 let root =
                     code_lines(&fs::read_to_string(export.join(ROOT_ROUTER)).unwrap_or_default());
                 let mut paths = Vec::new();
-                files_under(export, export, "target", &mut paths)?;
+                files_under(export, export, self.scratch(), &mut paths)?;
                 let mut sources = Vec::new();
                 for path in paths
                     .iter()
-                    .filter(|path| Path::new(path).extension().is_some_and(|e| e == "rs"))
+                    .filter(|path| Path::new(path).extension().is_some_and(|ext| ext == "rs"))
                 {
                     sources
                         .push((path.as_str(), code_lines(&fs::read_to_string(export.join(path))?)));
@@ -290,9 +290,9 @@ impl Target {
                 }
 
                 let topic = fs::read_to_string(export.join(TOPIC_TABLE)).unwrap_or_default();
-                for (name, _) in constants(&topic) {
-                    if !modules.iter().any(|text| spells_word(text, &name)) {
-                        unreached.push(format!("{TOPIC_TABLE}#{name}"));
+                for constant in constants(&topic) {
+                    if !modules.iter().any(|text| spells_word(text, &constant.name)) {
+                        unreached.push(format!("{TOPIC_TABLE}#{}", constant.name));
                     }
                 }
             }
@@ -309,7 +309,7 @@ impl Target {
     // through `.topic(..)`, which is no route. The TypeScript layout
     // registers routes on an app a slice is handed, which no one file
     // spells, so it lists none.
-    pub fn routes(self, export: &Path) -> Vec<(String, String, String)> {
+    pub fn routes(self, export: &Path) -> Vec<MountedRoute> {
         let mut routes = Vec::new();
         if self == Self::Node {
             return routes;
@@ -328,7 +328,7 @@ impl Target {
                 continue;
             };
             let mut parts: Vec<PathBuf> =
-                entries.filter_map(Result::ok).map(|e| e.path()).collect();
+                entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
             parts.sort();
             for path in parts {
                 let Some(part) = path.file_stem().and_then(|part| part.to_str()) else {
@@ -341,7 +341,11 @@ impl Target {
                 let module = format!("crates/{stem}/src/{part}.rs");
                 for statement in registered(&text) {
                     for method in statement.methods {
-                        routes.push((module.clone(), method, statement.path.clone()));
+                        routes.push(MountedRoute::new(
+                            module.clone(),
+                            method,
+                            statement.path.clone(),
+                        ));
                     }
                 }
             }
@@ -397,9 +401,14 @@ const SPECIFICATION: &str = "spec/";
 const ROOT_ROUTER: &str = "src/lib.rs";
 const TOPIC_TABLE: &str = "crates/common/src/topic.rs";
 
+struct ConstDecl {
+    name: String,
+    value: String,
+}
+
 // Each `pub const <NAME>: &str = "<text>";` or `pub(crate) const ..` of a
 // file, in order, with the text it spells.
-fn constants(table: &str) -> Vec<(String, String)> {
+fn constants(table: &str) -> Vec<ConstDecl> {
     table
         .lines()
         .filter_map(|line| {
@@ -408,8 +417,11 @@ fn constants(table: &str) -> Vec<(String, String)> {
                 .strip_prefix("pub const ")
                 .or_else(|| line.strip_prefix("pub(crate) const "))?;
             let (name, rest) = declaration.split_once(':')?;
-            let text = literal(rest.split_once('=')?.1.trim().strip_suffix(';')?.trim())?;
-            Some((name.trim().to_owned(), text.to_owned()))
+            let value = literal(rest.split_once('=')?.1.trim().strip_suffix(';')?.trim())?;
+            Some(ConstDecl {
+                name: name.trim().to_owned(),
+                value: value.to_owned(),
+            })
         })
         .collect()
 }
@@ -469,7 +481,6 @@ struct Registered {
     methods: Vec<String>,
 }
 
-// Each statement of a module, in order.
 fn registered(module: &str) -> Vec<Registered> {
     let constants = constants(module);
     let mut routes = Vec::new();
@@ -488,8 +499,8 @@ fn registered(module: &str) -> Vec<Registered> {
                 let name = first.rsplit("::").next()?;
                 constants
                     .iter()
-                    .find(|(declared, _)| declared == name)
-                    .map(|(_, text)| text.as_str())
+                    .find(|constant| constant.name == name)
+                    .map(|constant| constant.value.as_str())
             })
             .unwrap_or("?")
             .to_owned();
@@ -557,10 +568,11 @@ fn methods_in(expression: &str) -> Vec<String> {
     const VERBS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
     let mut methods = Vec::new();
     let mut at = 0;
-    while let Some(found) = expression[at..].find(|c: char| c.is_ascii_alphabetic() || c == '_') {
+    while let Some(found) = expression[at..].find(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+    {
         let start = at + found;
         let end = expression[start..]
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
             .map_or(expression.len(), |len| start + len);
         let word = &expression[start..end];
         let before = &expression[..start];
@@ -598,7 +610,7 @@ pub fn reexported(list: &str, name: &str) -> bool {
         let Some((_, from)) = line.split_once(" from ") else {
             return false;
         };
-        let specifier = from.trim().trim_end_matches(';').trim_matches(|c| c == '"' || c == '\'');
+        let specifier = from.trim().trim_end_matches(';').trim_matches(['"', '\'']);
         specifier == format!("./{name}") || specifier.starts_with(&format!("./{name}/"))
     })
 }
@@ -611,15 +623,12 @@ pub fn reexported(list: &str, name: &str) -> bool {
 // case naming a reference guest, the tree measured against it and its
 // fixtures driven through the guest.
 pub struct Fidelity {
-    // the file beside the run's log the pass is written to
     pub file: String,
     pub tree: String,
     pub target: Target,
     pub checks: Vec<HostCheck>,
-    // the tests the runner reported passed and failed
     pub passed: usize,
     pub failed: usize,
-    // the test names the tree's test files declare
     pub tests: usize,
     pub scenarios: Vec<Scenario>,
     pub unreached: Vec<String>,
@@ -650,7 +659,7 @@ impl Fidelity {
         let (passed, failed) = checks
             .iter()
             .find(|check| check.name == target.runner())
-            .map_or((0, 0), |runner| target.test_counts(runner));
+            .map_or_default(|runner| target.test_counts(runner));
 
         // the tests the tree declares, against the covered scenarios
         let names = target.test_names(&export)?;
@@ -663,8 +672,10 @@ impl Fidelity {
         // files outside the layout, and what the checks wrote
         let unreached = target.unreached(&export)?;
         let routes = routes(target.routes(&export), &integrated, requirements);
-        let stems: BTreeSet<&str> =
-            requirements.iter().filter_map(|r| r["subject"].as_str().and_then(stem)).collect();
+        let stems: BTreeSet<&str> = requirements
+            .iter()
+            .filter_map(|requirement| requirement["subject"].as_str().and_then(stem))
+            .collect();
         let outside =
             tracked.iter().filter(|path| !target.within_layout(path, &stems)).cloned().collect();
         let mut present = Vec::new();
@@ -716,7 +727,6 @@ impl Fidelity {
         self.routes.iter().filter(|route| route.probe).count()
     }
 
-    // Whether the host's three checks all passed, with every test.
     pub fn clean(&self) -> bool {
         self.checks.iter().all(HostCheck::passed) && self.failed == 0
     }
@@ -810,8 +820,9 @@ impl Display for Fidelity {
 
         // the scenarios, by stem
         let total = self.scenarios.len();
-        let exact = self.scenarios.iter().filter(|s| s.named == Some(Named::Exact)).count();
-        let unknown = self.scenarios.iter().filter(|s| s.unknown).count();
+        let exact =
+            self.scenarios.iter().filter(|scenario| scenario.named == Some(Named::Exact)).count();
+        let unknown = self.scenarios.iter().filter(|scenario| scenario.unknown).count();
         writeln!(
             f,
             "\n## Scenarios named by a test\n\n- {}/{total} scenarios of the requirements the \
@@ -826,16 +837,18 @@ impl Display for Fidelity {
             f,
             "| stem | scenarios | exact | fuzzy | then [unknown] |\n| --- | --- | --- | --- | --- |"
         )?;
-        let stems: BTreeSet<&str> = self.scenarios.iter().map(|s| s.stem.as_str()).collect();
+        let stems: BTreeSet<&str> =
+            self.scenarios.iter().map(|scenario| scenario.stem.as_str()).collect();
         for stem in stems {
-            let of: Vec<&Scenario> = self.scenarios.iter().filter(|s| s.stem == stem).collect();
+            let of: Vec<&Scenario> =
+                self.scenarios.iter().filter(|scenario| scenario.stem == stem).collect();
             writeln!(
                 f,
                 "| `{stem}` | {} | {} | {} | {} |",
                 of.len(),
-                of.iter().filter(|s| s.named == Some(Named::Exact)).count(),
-                of.iter().filter(|s| s.named == Some(Named::Fuzzy)).count(),
-                of.iter().filter(|s| s.unknown).count(),
+                of.iter().filter(|scenario| scenario.named == Some(Named::Exact)).count(),
+                of.iter().filter(|scenario| scenario.named == Some(Named::Fuzzy)).count(),
+                of.iter().filter(|scenario| scenario.unknown).count(),
             )?;
         }
 
@@ -865,6 +878,25 @@ fn listed(f: &mut fmt::Formatter<'_>, heading: &str, what: &str, paths: &[String
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct MountedRoute {
+    pub module: String,
+    pub method: String,
+    pub path: String,
+}
+
+impl MountedRoute {
+    pub fn new(
+        module: impl Into<String>, method: impl Into<String>, path: impl Into<String>,
+    ) -> Self {
+        Self {
+            module: module.into(),
+            method: method.into(),
+            path: path.into(),
+        }
+    }
+}
+
 // One route a module of the tree mounts, as its source spells it; a probe
 // is a route whose module's requirements state no method and path, so the
 // surface is the layout's shape and not the specification's.
@@ -879,7 +911,7 @@ pub struct Route {
 // One command the host ran in the exported tree: its exit, or none where an
 // earlier check's failure left it unrun, what it printed, and the tail of it.
 pub struct HostCheck {
-    pub name: &'static str,
+    pub name: String,
     pub exit: Option<i32>,
     pub output: String,
     pub note: String,
@@ -964,18 +996,18 @@ pub enum Named {
 // The routes a tree mounts, each marked a probe where the merged slices
 // owning its module have no requirement stating a method and path.
 pub fn routes(
-    mounted: Vec<(String, String, String)>, slices: &[Integrated], requirements: &[Value],
+    mounted: Vec<MountedRoute>, slices: &[Integrated], requirements: &[Value],
 ) -> Vec<Route> {
     mounted
         .into_iter()
-        .map(|(module, method, path)| {
-            let owned = slices_of(slices, &module);
+        .map(|route| {
+            let owned = slices_of(slices, &route.module);
             let probe = !owned.is_empty()
                 && !owned.iter().any(|slice| states_route(&slice.requirements, requirements));
             Route {
-                module,
-                method,
-                path,
+                module: route.module,
+                method: route.method,
+                path: route.path,
                 probe,
             }
         })
@@ -1010,7 +1042,7 @@ fn slices_of<'a>(slices: &'a [Integrated], module: &str) -> Vec<&'a Integrated> 
 // an HTTP `trigger`.
 fn states_route(ids: &[String], requirements: &[Value]) -> bool {
     requirements.iter().any(|requirement| {
-        requirement["id"].as_str().is_some_and(|id| ids.iter().any(|x| x == id))
+        requirement["id"].as_str().is_some_and(|id| ids.iter().any(|listed| listed == id))
             && requirement["trigger"]["http"]["method"].is_string()
     })
 }
@@ -1021,7 +1053,7 @@ fn states_route(ids: &[String], requirements: &[Value]) -> bool {
 // commit's timestamps and a target directory shared with an earlier export
 // would answer that export's artefacts as fresh.
 #[expect(clippy::disallowed_types, reason = "the eval runs the host's toolchain over the tree")]
-pub fn host_check(at: &Path, command: &'static str, args: &[&str]) -> HostCheck {
+pub fn host_check(at: &Path, command: &str, args: &[&str]) -> HostCheck {
     let mut words = command.split(' ');
     let program = words.next().unwrap_or(command);
     let output = std::process::Command::new(program)
@@ -1039,14 +1071,14 @@ pub fn host_check(at: &Path, command: &'static str, args: &[&str]) -> HostCheck 
                 text.lines().filter(|line| !line.trim().is_empty()).rev().take(12).collect();
             tail.reverse();
             HostCheck {
-                name: command,
+                name: command.to_owned(),
                 exit: output.status.code(),
                 note: tail.join("\n"),
                 output: text,
             }
         }
         Err(error) => HostCheck {
-            name: command,
+            name: command.to_owned(),
             exit: None,
             output: String::new(),
             note: format!("not run: {error}"),
@@ -1054,9 +1086,9 @@ pub fn host_check(at: &Path, command: &'static str, args: &[&str]) -> HostCheck 
     }
 }
 
-pub fn unrun(command: &'static str, why: &str) -> HostCheck {
+pub fn unrun(command: &str, why: &str) -> HostCheck {
     HostCheck {
-        name: command,
+        name: command.to_owned(),
         exit: None,
         output: String::new(),
         note: format!("not run: {why}"),
@@ -1110,7 +1142,7 @@ pub fn declared_rust_tests(text: &str) -> Vec<String> {
             continue;
         };
         let name: String =
-            rest.1.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            rest.1.chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_').collect();
         if !name.is_empty() {
             names.push(name.replace('_', " "));
         }
@@ -1123,11 +1155,11 @@ pub fn declared_tests(text: &str) -> Vec<String> {
     for opener in ["test(", "it("] {
         for (at, _) in text.match_indices(opener) {
             let led = text[..at].chars().next_back();
-            if led.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+            if led.is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.') {
                 continue;
             }
             let rest = text[at + opener.len()..].trim_start();
-            let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+            let Some(quote) = rest.chars().next().filter(|ch| matches!(ch, '"' | '\'')) else {
                 continue;
             };
             if let Some(end) = rest[1..].find(quote) {
@@ -1161,7 +1193,7 @@ pub fn named_by(scenario: &str, tests: &[String]) -> Option<Named> {
 
 fn words_of(text: &str) -> String {
     text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|ch: char| !ch.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -1184,7 +1216,7 @@ pub fn files_under(
         } else if let Ok(relative) = path.strip_prefix(root) {
             let parts: Vec<String> = relative
                 .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
                 .collect();
             found.push(parts.join("/"));
         }

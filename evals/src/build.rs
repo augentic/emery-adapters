@@ -15,7 +15,7 @@ use crate::plan::format_wave_shape;
 use crate::reference::Reference;
 use crate::run::{Completion, Run, ShellUse, Tokens, completions, tail};
 use crate::stage::{
-    RUN_1, Restaged, TARGET_NAME, export_tip, git, repository, restaged, seed_drift,
+    RUN_1, Restaged, SeedRepo, TARGET_NAME, export_tip, git, repository, restaged, seed_drift,
 };
 use crate::{Settings, Turns, emery};
 
@@ -136,7 +136,7 @@ pub fn rebuilt(
         project,
         revision,
         mut run,
-    } = restaged(eval_dir, card, card_name, case, settings, false)?;
+    } = restaged(eval_dir, card, card_name, case, settings, SeedRepo::RootCommit)?;
     eprintln!("eval: `{}` rebuilding revision `{revision}` at {}", case.name, settings.build_rung);
     run.build = Some(build(&project, settings, case, 1, RUN_1, &revision, run.spec.as_ref())?);
     Ok(run)
@@ -166,7 +166,7 @@ pub fn resumed(
         project,
         revision,
         mut run,
-    } = restaged(eval_dir, card, card_name, case, settings, true)?;
+    } = restaged(eval_dir, card, card_name, case, settings, SeedRepo::ExistingChain)?;
     let repository = repository(&project, 1);
     let label = format!("emery/{revision}");
     let chain = log(&repository, &format!("refs/heads/{label}"));
@@ -266,7 +266,6 @@ pub fn resumed(
 // comparison written to `run-1.oracle.md` with the harness's own output in
 // `run-1.oracle.log`.
 pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, String)> {
-    const TAG: &str = "run-1";
     const N: usize = 1;
     if !project.is_dir() {
         return Err(io::Error::new(
@@ -274,35 +273,35 @@ pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, Str
             format!("no staged project at `{}`", project.display()),
         ));
     }
-    let stdout = fs::read_to_string(project.join(format!("{TAG}.stdout")))?;
+    let stdout = fs::read_to_string(project.join(format!("{RUN_1}.stdout")))?;
     let envelope: Option<Value> = serde_json::from_str(&stdout).ok();
     let revision = envelope
         .as_ref()
         .and_then(|out| out["revision"].as_str())
-        .ok_or_else(|| io::Error::other(format!("`{TAG}` staged no revision")))?;
-    let build = Build::recorded(project, N, TAG, Target::Omnia, revision)?;
+        .ok_or_else(|| io::Error::other(format!("`{RUN_1}` staged no revision")))?;
+    let build = Build::recorded(project, N, RUN_1, Target::Omnia, revision)?;
     let tree = Tree::left(project, N, revision, &build).ok_or_else(|| {
         io::Error::other(format!(
-            "`{TAG}` left no tree: its build set no label and no integration copy of its own stands"
+            "`{RUN_1}` left no tree: its build set no label and no integration copy of its own stands"
         ))
     })?;
 
     // the export kept, so its build directory is
-    let export = project.join(format!("{TAG}.oracle"));
+    let export = project.join(format!("{RUN_1}.oracle"));
     if export.is_dir() {
         eprintln!(
-            "eval: `{TAG}` oracle over the export kept at {}; remove it to export {tree} again",
+            "eval: `{RUN_1}` oracle over the export kept at {}; remove it to export {tree} again",
             export.display()
         );
     } else {
-        eprintln!("eval: `{TAG}` exporting {tree} to {}", export.display());
+        eprintln!("eval: `{RUN_1}` exporting {tree} to {}", export.display());
         export_tip(&tree, &export)?;
     }
 
     let comparison = reference.compare(&export)?;
     let text = comparison.to_string();
-    fs::write(project.join(format!("{TAG}.oracle.log")), comparison.log())?;
-    let file = project.join(format!("{TAG}.oracle.md"));
+    fs::write(project.join(format!("{RUN_1}.oracle.log")), comparison.log())?;
+    let file = project.join(format!("{RUN_1}.oracle.md"));
     fs::write(&file, &text)?;
     Ok((file, text))
 }
@@ -404,7 +403,7 @@ impl Build {
                 }
                 by_wave.into_values().collect()
             },
-            |waves| waves.iter().map(|wave| wave.as_array().map_or(0, Vec::len)).collect(),
+            |waves| waves.iter().map(|wave| wave.as_array().map_or_default(Vec::len)).collect(),
         )
     }
 
@@ -423,7 +422,7 @@ impl Build {
             .flatten()
             .filter_map(|req| {
                 let id = req["id"].as_str()?;
-                let count = req["scenarios"].as_array().map_or(0, Vec::len);
+                let count = req["scenarios"].as_array().map_or_default(Vec::len);
                 Some((id, count))
             })
             .collect();
@@ -454,7 +453,9 @@ impl Build {
                 let label = format!("build-{}", slice.id);
                 let mut duration = Duration::ZERO;
                 let mut tokens = Tokens::default();
-                for completion in self.completions.iter().filter(|c| c.label == label) {
+                for completion in
+                    self.completions.iter().filter(|completion| completion.label == label)
+                {
                     duration += completion.duration;
                     tokens = tokens.add(completion.tokens);
                 }
@@ -491,9 +492,8 @@ impl Build {
                 self.resumption()
             ),
             Some(code) => {
-                let failed = self.failure.as_ref().map_or(String::new(), |failure| {
-                    let wave =
-                        self.wave_failed().map_or(String::new(), |k| format!(" in wave {k}"));
+                let failed = self.failure.as_ref().map_or_default(|failure| {
+                    let wave = self.wave_failed().map_or_default(|wave| format!(" in wave {wave}"));
                     format!(" `{}`{wave}", failure.code)
                 });
                 format!("exit {code}{failed} after {}s{}", self.wall.as_secs(), self.resumption())
@@ -523,7 +523,7 @@ impl Build {
     // The resumed and built counts, led by `, `, for a build that resumed;
     // empty for one from the root.
     pub fn resumption(&self) -> String {
-        self.rewound.as_ref().map_or_else(String::new, |rewound| {
+        self.rewound.as_ref().map_or_default(|rewound| {
             format!(", {} resumed, {} built", rewound.slices.len(), self.built().len())
         })
     }
@@ -559,7 +559,8 @@ impl Build {
             .rev()
             .filter_map(|landed| {
                 let id = landed.slice.clone()?;
-                let name = landed.subject.split_once(' ').map_or("", |(_, name)| name).to_owned();
+                let name =
+                    landed.subject.split_once(' ').map_or_default(|(_, name)| name).to_owned();
                 Some(Integrated {
                     id,
                     name,
@@ -572,7 +573,7 @@ impl Build {
                 })
             })
             .collect();
-        merged.sort_by_key(|slice| (slice.wave, slice.id.clone()));
+        merged.sort_by(|left, right| (left.wave, &left.id).cmp(&(right.wave, &right.id)));
         merged
     }
 
@@ -604,7 +605,7 @@ impl Build {
     // envelope lists them.
     pub fn repaired(&self) -> Vec<usize> {
         self.envelope.as_ref().and_then(|out| out["repaired"].as_array()).map_or_default(|waves| {
-            waves.iter().filter_map(Value::as_u64).filter_map(|k| k.try_into().ok()).collect()
+            waves.iter().filter_map(Value::as_u64).filter_map(|wave| wave.try_into().ok()).collect()
         })
     }
 
@@ -636,7 +637,7 @@ impl Build {
     pub fn wave_failed(&self) -> Option<usize> {
         let message = &self.failure.as_ref()?.message;
         let (_, rest) = message.split_once("wave ")?;
-        rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        rest.split(|ch: char| !ch.is_ascii_digit()).next()?.parse().ok()
     }
 
     // The failures a `verify-failed` run quotes, one per `- ` line.
@@ -678,7 +679,9 @@ impl Build {
     pub fn serial(&self) -> Duration {
         self.completions
             .iter()
-            .filter(|c| c.label == "verify" || c.label.starts_with("build-"))
+            .filter(|completion| {
+                completion.label == "verify" || completion.label.starts_with("build-")
+            })
             .map(|completion| completion.duration)
             .sum()
     }
@@ -822,11 +825,10 @@ pub fn empty_before(envelope: &Value, wave: usize) -> Vec<Empty> {
             })
             .collect()
     });
-    empty.sort_by(|a, b| (a.wave, &a.id).cmp(&(b.wave, &b.id)));
+    empty.sort_by(|left, right| (left.wave, &left.id).cmp(&(right.wave, &right.id)));
     empty
 }
 
-// The failure envelope: its code and message.
 pub struct Failure {
     pub code: String,
     pub message: String,
@@ -903,12 +905,12 @@ impl WaveTurns<'_> {
     // lock rewrite alone, else `repaired` with the files.
     pub fn spent(&self, sealed: Option<&Vec<String>>) -> String {
         let builds: Vec<String> =
-            self.builds.iter().map(|b| format!("{}s", b.duration.as_secs())).collect();
-        let verify: Duration = self.verifies.iter().map(|v| v.duration).sum();
-        let shell = self.verifies.iter().fold(ShellUse::default(), |mut sum, v| {
-            sum.calls += v.shell.calls;
-            sum.time += v.shell.time;
-            sum.bytes += v.shell.bytes;
+            self.builds.iter().map(|build| format!("{}s", build.duration.as_secs())).collect();
+        let verify: Duration = self.verifies.iter().map(|verify| verify.duration).sum();
+        let shell = self.verifies.iter().fold(ShellUse::default(), |mut sum, verify| {
+            sum.calls += verify.shell.calls;
+            sum.time += verify.shell.time;
+            sum.bytes += verify.shell.bytes;
             sum
         });
         let shelled = if shell.calls == 0 {
@@ -1020,8 +1022,14 @@ pub fn schedule_from(envelope: Option<&Value>) -> Vec<Scheduled> {
                     .map_or_else(|| id.replace("SLICE-", "PART-"), str::to_owned),
                 id,
                 name: entry["name"].as_str().unwrap_or("").to_owned(),
-                index: entry["index"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
-                count: entry["count"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
+                index: entry["index"]
+                    .as_u64()
+                    .and_then(|index| u32::try_from(index).ok())
+                    .unwrap_or(1),
+                count: entry["count"]
+                    .as_u64()
+                    .and_then(|count| u32::try_from(count).ok())
+                    .unwrap_or(1),
                 wave,
                 requirements: strings(&entry["requirements"]),
                 types: strings(&entry["types"]),
