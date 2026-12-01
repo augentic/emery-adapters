@@ -1,11 +1,17 @@
 //! One stem's share of a slice: its files, held or to scaffold, the items its part declares, and its lines in the lists.
 
+mod file;
+mod item;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use emery_sdk::target::{DesignType, Marker, Requirement, Scenario, Slice};
-use emery_sdk::{Error, NoFollow, Route, Standing, bad_request, server_error, standing};
+use emery_sdk::target::{DesignType, Marker, Requirement, Slice};
+use emery_sdk::{Error, Route};
 
+use self::file::HarnessFiles;
+pub use self::file::{File, Kind, lines_of};
+pub use self::item::{Act, Consumer, Data, Function, Handler, Param, Stated, Test, Type};
 use super::gate::{Gated, Gating};
 use super::lists::{Line, Lists, Place, TopicConstant, Topics};
 use super::names::{Names, flat, number, pascal, screaming, snake};
@@ -14,13 +20,11 @@ use super::render::{self, dependency_line, topic_constant};
 use super::settings::Settings;
 use super::trigger;
 use super::types::{self, DesignKey};
-use crate::layout::{self, ENTRY, StemCrate, TOPIC_DEPENDENCY, TOPICS};
-use crate::syntax;
+use crate::layout::{ENTRY, StemCrate, TOPIC_DEPENDENCY, TOPICS};
+use crate::syntax::{self, PathConst};
 
 pub struct Stem {
-    pub name: String,
-    pub dir: String,
-    pub package: String,
+    member: StemCrate,
     pub part: String,
     pub doc: Vec<String>,
     // The slice's brief whole, where a setting the part reads may be
@@ -30,13 +34,11 @@ pub struct Stem {
     // extending a held module and test file in place.
     serial: bool,
     pub manifest: File,
-    pub build: File,
-    pub guest: File,
+    pub harness: HarnessFiles,
     pub entry: File,
     pub module: File,
-    pub support: File,
     pub tests: Option<File>,
-    pub paths: Vec<(String, String)>,
+    pub paths: Vec<PathConst>,
     pub settings: Option<Settings>,
     // The gate the stem's handlers under its prefix call, where the design
     // spells one and a handler falls under it.
@@ -67,20 +69,16 @@ impl Stem {
             }
             _ => vec![format!("The `{part}` part of the `{name}` stem.")],
         };
-        let stem_crate = StemCrate::from_stem(name);
-        let root = format!("crates/{}", stem_crate.dir);
+        let member = StemCrate::from_stem(name);
+        let root = format!("crates/{}", member.dir);
         Self {
-            name: stem_crate.stem,
-            dir: stem_crate.dir,
-            package: stem_crate.package,
+            member,
             brief: slice.brief.join("\n"),
             serial: slice.index > 1,
             manifest: File::at(format!("{root}/Cargo.toml")),
-            build: File::at(format!("{root}/build.rs")),
-            guest: File::at(format!("{root}/guest.rs")),
+            harness: HarnessFiles::new(&root),
             entry: File::at(format!("{root}/src/lib.rs")),
             module: File::at(format!("{root}/src/{part}.rs")),
-            support: File::at(format!("{root}/tests/support/mod.rs")),
             tests: None,
             part,
             doc,
@@ -99,11 +97,29 @@ impl Stem {
         }
     }
 
-    // Names every item the part declares, the design types first so one
-    // keeps its name over a handler's wrapper, and lays each type once
-    // every one is named, so a field naming another the slice owns reads
-    // its reserved name; the settings last, once every constant the keys
-    // are told from is named.
+    pub const fn member(&self) -> &StemCrate {
+        &self.member
+    }
+
+    pub fn name(&self) -> &str {
+        &self.member.stem
+    }
+
+    pub fn dir(&self) -> &str {
+        &self.member.dir
+    }
+
+    pub fn package(&self) -> &str {
+        &self.member.package
+    }
+
+    pub fn ident(&self) -> &str {
+        &self.member.ident
+    }
+
+    // Design types reserve their names before handler wrappers, and lay only
+    // once every owned type is named so cross-type fields resolve. Settings
+    // run last once every path and topic constant is known.
     pub fn plan(
         &mut self, owned: &[&DesignType], requirements: &[&Requirement], design: &types::Design,
         topics: &mut Topics,
@@ -111,7 +127,7 @@ impl Stem {
         let mut namespaces = Namespaces::default();
         let held_paths = if self.serial
             && self.module.held
-            && let Ok(parsed) = syntax::parse(&self.module.text)
+            && let Ok(parsed) = syntax::parse(self.module.text())
         {
             let declared = syntax::Declared::of(&parsed);
             self.held_fns.extend(declared.fns.iter().cloned());
@@ -124,7 +140,7 @@ impl Stem {
         };
         if self.serial
             && let Some(tests) = self.tests.as_ref().filter(|file| file.held)
-            && let Ok(parsed) = syntax::parse(&tests.text)
+            && let Ok(parsed) = syntax::parse(tests.text())
         {
             let declared = syntax::Declared::of(&parsed);
             self.held_fns.extend(declared.fns.iter().cloned());
@@ -153,7 +169,7 @@ impl Stem {
         for ((design_type, name), body) in owned.iter().zip(names).zip(bodies) {
             if let types::Body::Table { json, .. } = &body {
                 self.data.push(Data {
-                    path: format!("crates/{}/{}", self.dir, render::data_file(&name)),
+                    path: format!("crates/{}/{}", self.dir(), render::data_file(&name)),
                     text: format!("{json}\n"),
                     key: design_type.key.clone(),
                     reader: name.clone(),
@@ -167,8 +183,7 @@ impl Stem {
             });
         }
 
-        // the routed requirements grouped by route, the consumers by topic,
-        // the rest a function each
+        // group routed requirements by route, consumers by topic, the rest a function each
         let mut routed: Vec<(&Route, Vec<&Requirement>)> = Vec::new();
         let mut consumed: Vec<(&str, Vec<&Requirement>)> = Vec::new();
         for requirement in requirements {
@@ -181,7 +196,7 @@ impl Stem {
                 Act::Topic(topic.to_owned())
             } else {
                 let tail = tail(&requirement.subject);
-                let base = if tail.is_empty() { snake(&self.name) } else { snake(tail) };
+                let base = if tail.is_empty() { snake(self.name()) } else { snake(tail) };
                 self.functions.push(Function {
                     name: namespaces.values.reserve(&base, &suffix),
                     marker: format!("{} {}: the behaviour", requirement.id, requirement.subject),
@@ -211,30 +226,30 @@ impl Stem {
         self.settings(requirements, &mut namespaces, topics);
     }
 
-    // One handler for the requirements served at `route`, over the path's
-    // one constant; its input type where the method carries a body, and
-    // its own status where a scenario states one.
     fn handler(
-        &mut self, route: &Route, group: &[&Requirement], held_paths: &[(String, String)],
+        &mut self, route: &Route, group: &[&Requirement], held_paths: &[PathConst],
         namespaces: &mut Namespaces,
     ) {
         let suffix = number(&group[0].id);
         let base = handler_base(group, &route.to_string());
         let name = namespaces.values.reserve(&base, &format!("_{suffix}"));
         let title = pascal(&name);
-        let constant = if let Some((constant, _)) =
-            self.paths.iter().chain(held_paths).find(|(_, path)| *path == route.path)
+        let constant = if let Some(entry) =
+            self.paths.iter().chain(held_paths).find(|entry| entry.path == route.path)
         {
-            constant.clone()
+            entry.constant.clone()
         } else {
             let constant =
                 namespaces.constants.reserve(&screaming(&route.path), &format!("_{suffix}"));
-            self.paths.push((constant.clone(), route.path.clone()));
+            self.paths.push(PathConst {
+                constant: constant.clone(),
+                path: route.path.clone(),
+            });
             constant
         };
         let input = (trigger::carries_body(&route.method) && states_body(group))
             .then(|| namespaces.types.reserve(&format!("{title}Input"), &suffix));
-        let stated = stated_of(group);
+        let stated = Stated::from_group(group);
         self.handlers.push(Handler {
             input,
             output: namespaces.types.reserve(&format!("{title}Output"), &suffix),
@@ -244,25 +259,23 @@ impl Stem {
             route: route.clone(),
             status: states_status(group),
             gated: false,
-            marker: format!("{}: the handler", named(&stated)),
+            marker: format!("{}: the handler", Stated::named(&stated)),
             stated,
         });
     }
 
-    // Whether a handler of the stem falls under the gate's prefix.
     pub fn under(&self, gate: &Gate) -> bool {
         self.handlers.iter().any(|handler| gate.under(&handler.route.path))
     }
 
-    // Resolves where the stem's handlers under the prefix reach the gate,
-    // and marks each as calling it where the laid code can; a stem with no
-    // handler under the prefix reaches none.
+    // Resolves where handlers under the prefix reach the gate, marking each as
+    // calling it when the gate matches the laid shape.
     pub fn gate(&mut self, gated: &Gated<'_>) {
         if !self.under(gated.gate) {
             return;
         }
         let held = self.held_fn(Gate::FN);
-        let gating = Gating::resolve(gated, &self.dir, &self.part, &self.module.path, held);
+        let gating = Gating::resolve(gated, self.dir(), &self.part, &self.module.path, held);
         if let Some(gating) = &gating
             && gating.calls()
         {
@@ -303,8 +316,6 @@ impl Stem {
             .map_or_else(|| trigger::carries_body(&route.method), |handler| handler.input.is_some())
     }
 
-    // One consumer for the requirements that consume `topic`, under the
-    // table's constant for it.
     fn consumer(
         &mut self, topic: &str, group: &[&Requirement], namespaces: &mut Namespaces,
         topics: &mut Topics,
@@ -313,39 +324,28 @@ impl Stem {
         let base = format!("on_{}", handler_base(group, topic));
         let name = namespaces.values.reserve(&base, &format!("_{suffix}"));
         let TopicConstant { constant, declared } = topics.constant(topic);
-        let stated = stated_of(group);
+        let stated = Stated::from_group(group);
         self.consumers.push(Consumer {
             input: namespaces.types.reserve(&format!("{}Input", pascal(&name)), &suffix),
             name,
             constant,
             topic: topic.to_owned(),
             declared,
-            marker: format!("{}: the consumer", named(&stated)),
+            marker: format!("{}: the consumer", Stated::named(&stated)),
             stated,
         });
     }
 
-    // The settings struct where the requirements, their scenarios, or the
-    // brief spell a key: a part with a handler or a consumer to load it.
+    // Lays `<Part>Settings` when the part has a handler or consumer to load it
+    // and the requirements, scenarios, or brief spell a key.
     fn settings(
         &mut self, requirements: &[&Requirement], namespaces: &mut Namespaces, topics: &Topics,
     ) {
         if self.handlers.is_empty() && self.consumers.is_empty() {
             return;
         }
-        let texts = requirements
-            .iter()
-            .flat_map(|requirement| {
-                requirement.statement.iter().map(String::as_str).chain(
-                    requirement.scenarios.iter().flat_map(|scenario| {
-                        std::iter::once(scenario.name.as_str())
-                            .chain(scenario.given.iter().map(String::as_str))
-                            .chain([scenario.when.as_str(), scenario.then.as_str()])
-                            .chain(scenario.and.iter().map(String::as_str))
-                    }),
-                )
-            })
-            .chain([self.brief.as_str()]);
+        let texts =
+            requirements.iter().copied().flat_map(requirement_texts).chain([self.brief.as_str()]);
         let settings = Settings::spelled(format!("{}Settings", pascal(&self.part)), texts, |key| {
             topics.is_named(key) || namespaces.constants.contains(key)
         });
@@ -357,48 +357,41 @@ impl Stem {
 
     pub fn read(&mut self, root: &Path, requirements: &[&Requirement]) -> Result<(), Error> {
         if requirements.iter().any(|requirement| !requirement.scenarios.is_empty()) {
-            self.tests = Some(File::at(format!("crates/{}/tests/{}.rs", self.dir, self.part)));
+            self.tests = Some(File::at(format!("crates/{}/tests/{}.rs", self.dir(), self.part)));
         }
-        let files = [
-            &mut self.manifest,
-            &mut self.build,
-            &mut self.guest,
-            &mut self.entry,
-            &mut self.module,
-            &mut self.support,
-        ];
-        for file in files.into_iter().chain(self.tests.as_mut()) {
-            file.read(root)?;
+        for kind in Kind::ALL {
+            if let Some(file) = self.file_mut(kind) {
+                file.read(root)?;
+            }
         }
         Ok(())
     }
 
     // Extends the held module and test file in place for a later serial
-    // slice of a part (`index > 1`): appends the new constants, functions,
-    // handlers, consumers, and tests, and registers new routes and topics in
-    // the held `handlers()` chain where `syn` locates it.
+    // slice of a part (`index > 1`), registering new routes and topics in
+    // `handlers()` where `syn` locates the chain.
     pub fn extend(&mut self) {
         if !self.serial {
             return;
         }
         if self.module.held {
-            let (next, unanchored) = self.extend_module(&self.module.text);
+            let (next, unanchored) = self.extend_module(self.module.text());
             self.module.extend(next);
             self.unanchored_registrations = unanchored;
         }
         if let Some(tests) = self.tests.as_ref().filter(|file| file.held) {
-            let next = self.extend_tests(&tests.text);
+            let next = self.extend_tests(tests.text());
             if let Some(tests) = &mut self.tests {
                 tests.extend(next);
             }
         }
     }
 
-    // Decides each of the stem's lines against its list, the held entry and
-    // manifest read once with the stem's files.
+    // Decides each of the stem's lines against its list, caching the held
+    // entry and manifest already read with the stem's files.
     pub fn place_lines(&mut self, root: &Path, lists: &mut Lists) -> Result<(), Error> {
         for file in [&self.entry, &self.manifest].into_iter().filter(|file| file.held) {
-            lists.cache(&file.path, &file.text);
+            lists.cache(&file.path, file.text());
         }
         let mut lines = self.lines();
         for line in &mut lines {
@@ -411,12 +404,20 @@ impl Stem {
     pub const fn file(&self, kind: Kind) -> Option<&File> {
         match kind {
             Kind::Manifest => Some(&self.manifest),
-            Kind::Build => Some(&self.build),
-            Kind::Guest => Some(&self.guest),
+            Kind::Harness(harness) => Some(self.harness.get(harness)),
             Kind::Entry => Some(&self.entry),
             Kind::Module => Some(&self.module),
-            Kind::Support => Some(&self.support),
             Kind::Tests => self.tests.as_ref(),
+        }
+    }
+
+    const fn file_mut(&mut self, kind: Kind) -> Option<&mut File> {
+        match kind {
+            Kind::Manifest => Some(&mut self.manifest),
+            Kind::Harness(harness) => Some(self.harness.get_mut(harness)),
+            Kind::Entry => Some(&mut self.entry),
+            Kind::Module => Some(&mut self.module),
+            Kind::Tests => self.tests.as_mut(),
         }
     }
 
@@ -424,31 +425,26 @@ impl Stem {
     // written, or what was held.
     pub fn text(&self, kind: Kind) -> Option<String> {
         let file = self.file(kind)?;
-        Some(if file.held { file.text.clone() } else { self.render(kind) })
+        Some(if file.held { file.text().to_owned() } else { self.render(kind) })
     }
 
-    // What a whole write of the file must keep: a module its requirement
-    // ids and the items the scaffold named, a test file its ids and its
-    // tests, and a manifest, an entry, or a fixed harness file every line
-    // it holds, so a list is added to and never cut and a fixed file stands.
+    // Lists and fixed harness files keep every non-blank line so a whole write
+    // never drops a list entry or alters the harness.
     pub fn keeps(&self, kind: Kind) -> Vec<String> {
         match kind {
             Kind::Module => self.module_tokens(),
             Kind::Tests => self.test_tokens(),
-            Kind::Manifest | Kind::Build | Kind::Guest | Kind::Entry | Kind::Support => {
-                lines_of(&self.text(kind).unwrap_or_default())
+            Kind::Manifest | Kind::Harness(_) | Kind::Entry => {
+                self.text(kind).as_deref().map_or_default(lines_of)
             }
         }
     }
 
-    // The markers the file holds under the keys the brief quotes, each
-    // standing for the block the scaffold laid; only a module and a test
-    // file hold markers.
     pub fn markers(&self, kind: Kind) -> Vec<Marker> {
         match kind {
             Kind::Module => self.module_markers(),
             Kind::Tests => self.test_markers(),
-            Kind::Manifest | Kind::Build | Kind::Guest | Kind::Entry | Kind::Support => Vec::new(),
+            Kind::Manifest | Kind::Harness(_) | Kind::Entry => Vec::new(),
         }
     }
 
@@ -458,11 +454,9 @@ impl Stem {
         !self.handlers.is_empty() || !self.consumers.is_empty()
     }
 
-    // Each requirement's id, and each item the scaffold named as its
-    // declaration spells it, `fn read`, `struct ReadOutput`, `const
-    // ORDERS_ID`, so the entry's calls and the tests' names still resolve;
-    // a held part that was not extended is an earlier slice's alone, so
-    // nothing of it is the scaffold's to hold.
+    // Keeps each requirement id and named declaration (`fn read`, `struct
+    // ReadOutput`, `const ORDERS_ID`) so entry and test references resolve.
+    // An unextended held part belongs to an earlier slice alone.
     fn module_tokens(&self) -> Vec<String> {
         if !self.module.laid() {
             return Vec::new();
@@ -515,9 +509,8 @@ impl Stem {
             .collect()
     }
 
-    // A design type's key for its empty marker, a handler's or a consumer's
-    // marker for its body, a function's for its signature and body; a held
-    // part that was not extended is an earlier slice's alone, so none.
+    // Keyed markers for opaque design types, the gate, handlers, consumers,
+    // and functions. An unextended held part contributes none.
     fn module_markers(&self) -> Vec<Marker> {
         if !self.module.laid() {
             return Vec::new();
@@ -560,20 +553,14 @@ impl Stem {
             .collect()
     }
 
-    // The stem's lines in the root lists, the constant of each topic the
-    // slice declares in the table, where the tree holds its manifest and
-    // the part names a topic, the table's crate at the end of the
-    // manifest, and, where the tree holds its entry, the part's lines in
-    // the entry's.
     fn lines(&self) -> Vec<Line> {
-        let ident = self.package.replace('-', "_");
         let mut lines = vec![
             Line::new(
                 "Cargo.toml",
-                format!("{} = {{ path = \"crates/{}\" }}", self.package, self.dir),
+                format!("{} = {{ path = \"crates/{}\" }}", self.package(), self.dir()),
                 Place::CrateList,
             ),
-            Line::new(ENTRY, format!("{ident}::handlers()"), Place::HandlerList),
+            Line::new(ENTRY, format!("{}::handlers()", self.ident()), Place::HandlerList),
         ];
         for consumer in self.consumers.iter().filter(|consumer| !consumer.declared) {
             lines.push(Line::new(
@@ -608,10 +595,7 @@ impl Stem {
         self.held_fns.contains(name)
     }
 
-    // The lines of the stem's `[dependencies]` beyond the fixed four: the
-    // topic table's crate where a part names a topic, the error crates
-    // where the stem lays the gate, and the gate's crate where it imports
-    // the gate from another.
+    // `[dependencies]` lines beyond the fixed four.
     pub fn dependencies(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if !self.consumers.is_empty() {
@@ -641,39 +625,12 @@ struct Namespaces {
 impl Default for Namespaces {
     fn default() -> Self {
         Self {
-            values: Names::taken([
-                "handlers", "get", "post", "put", "patch", "delete", "backends", "boot", "call",
-                "send", "deliver", "load", "support",
-            ]),
-            types: Names::taken([
-                "Backends",
-                "Bytes",
-                "Context",
-                "Delivery",
-                "Deployment",
-                "Deserialize",
-                "Error",
-                "Handlers",
-                "HeaderMap",
-                "IntoResponse",
-                "Json",
-                "Metadata",
-                "Path",
-                "Provides",
-                "Query",
-                "Request",
-                "Response",
-                "Result",
-                "Router",
-                "Runtime",
-                "Serialize",
-                "Settings",
-                "StatusCode",
-                "Value",
-                "WasiHttp",
-            ]),
+            values: Names::taken(
+                render::RESERVED_MODULE_VALUES.iter().chain(render::RESERVED_TEST_VALUES),
+            ),
+            types: Names::taken(render::RESERVED_TYPES),
             constants: Names::default(),
-            tests: Names::taken(["backends", "boot", "call", "send", "deliver", "support"]),
+            tests: Names::taken(render::RESERVED_TEST_VALUES),
         }
     }
 }
@@ -693,10 +650,6 @@ fn tail(subject: &str) -> &str {
     subject.split_once('.').map_or("", |(_, tail)| tail)
 }
 
-fn stated_of(group: &[&Requirement]) -> Vec<Stated> {
-    group.iter().map(|requirement| Stated::of(requirement)).collect()
-}
-
 // `requirement` under `key`'s group, in first-occurrence order.
 fn group<'r, K: PartialEq>(
     groups: &mut Vec<(K, Vec<&'r Requirement>)>, key: K, requirement: &'r Requirement,
@@ -706,16 +659,6 @@ fn group<'r, K: PartialEq>(
     } else {
         groups.push((key, vec![requirement]));
     }
-}
-
-// `REQ-001 orders.read, REQ-002 orders.refuse`, as a marker names the
-// requirements it stands for.
-fn named(stated: &[Stated]) -> String {
-    stated
-        .iter()
-        .map(|stated| format!("{} {}", stated.id, stated.subject))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 // The subject tail the group's requirements share, else the first's, else
@@ -729,11 +672,22 @@ fn handler_base(group: &[&Requirement], fallback: &str) -> String {
         .collect();
     let shared = shared_lead(&tails);
     let segments =
-        if shared.is_empty() { tails.first().cloned().unwrap_or_default() } else { shared };
+        if shared.is_empty() { tails.first().map_or(&[][..], Vec::as_slice) } else { shared };
     if segments.is_empty() {
         return snake(fallback);
     }
     snake(&segments.join(" "))
+}
+
+fn requirement_texts(requirement: &Requirement) -> impl Iterator<Item = &str> {
+    requirement.statement.iter().map(String::as_str).chain(requirement.scenarios.iter().flat_map(
+        |scenario| {
+            std::iter::once(scenario.name.as_str())
+                .chain(scenario.given.iter().map(String::as_str))
+                .chain([scenario.when.as_str(), scenario.then.as_str()])
+                .chain(scenario.and.iter().map(String::as_str))
+        },
+    ))
 }
 
 // Whether a scenario of the group's requirements states an HTTP status
@@ -756,265 +710,26 @@ fn states_status(group: &[&Requirement]) -> bool {
 // The words a requirement or a scenario spells a request body with.
 const BODY_WORDS: &[&str] = &["body", "bodies", "payload", "payloads"];
 
-// Whether the group's requirements state a request body: a body word in a
-// statement or a scenario line, so a `POST` whose text states none takes
-// no `Json` extractor, which axum would refuse a bodiless request through.
+// Whether the group's requirements state a request body. A `POST` whose text
+// states none takes no `Json` extractor, since axum refuses a bodiless request
+// through one.
 fn states_body(group: &[&Requirement]) -> bool {
     group
         .iter()
-        .flat_map(|requirement| {
-            requirement.statement.iter().chain(requirement.scenarios.iter().flat_map(|scenario| {
-                std::iter::once(&scenario.name)
-                    .chain(&scenario.given)
-                    .chain(std::iter::once(&scenario.when))
-                    .chain(std::iter::once(&scenario.then))
-                    .chain(&scenario.and)
-            }))
-        })
+        .copied()
+        .flat_map(requirement_texts)
         .flat_map(|line| line.split(|ch: char| !ch.is_ascii_alphanumeric()))
         .any(|word| BODY_WORDS.iter().any(|body| body.eq_ignore_ascii_case(word)))
 }
 
-fn shared_lead<'a>(tails: &[Vec<&'a str>]) -> Vec<&'a str> {
-    let Some(first) = tails.first() else { return Vec::new() };
+fn shared_lead<'a>(tails: &'a [Vec<&'a str>]) -> &'a [&'a str] {
+    let Some(first) = tails.first() else { return &[] };
     let shared = tails[1..].iter().fold(first.len(), |shared, tail| {
         shared.min(first.iter().zip(tail).take_while(|(a, b)| a == b).count())
     });
-    first[..shared].to_vec()
-}
-
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Manifest,
-    Build,
-    Guest,
-    Entry,
-    Module,
-    Support,
-    Tests,
-}
-
-impl Kind {
-    pub const ALL: [Self; 7] = [
-        Self::Manifest,
-        Self::Build,
-        Self::Guest,
-        Self::Entry,
-        Self::Module,
-        Self::Support,
-        Self::Tests,
-    ];
-}
-
-pub struct File {
-    pub path: String,
-    pub held: bool,
-    pub extended: bool,
-    // What the tree holds at the path, where it holds a file.
-    text: String,
-}
-
-impl File {
-    const fn at(path: String) -> Self {
-        Self {
-            path,
-            held: false,
-            extended: false,
-            text: String::new(),
-        }
-    }
-
-    // Reads what stands at the path, following no link on the way: a link
-    // or a directory there, or on the way, is refused before any write.
-    fn read(&mut self, root: &Path) -> Result<(), Error> {
-        self.held = match standing(root, &self.path) {
-            Ok(Standing::File) => {
-                self.text = layout::read(&root.join(&self.path))?;
-                true
-            }
-            Ok(Standing::Absent) => false,
-            Err(NoFollow::Io { path, source }) => {
-                return Err(server_error!("reading `{path}`: {source}"));
-            }
-            Err(err) => {
-                return Err(bad_request!(
-                    "`{}` {err}, where the slice's scaffold writes a file",
-                    self.path
-                ));
-            }
-        };
-        Ok(())
-    }
-
-    // Where the file came from, as the brief names it.
-    pub const fn origin(&self) -> &'static str {
-        if self.extended {
-            "held, extended"
-        } else if self.held {
-            "held"
-        } else {
-            "scaffolded"
-        }
-    }
-
-    // Whether the scaffold laid this slice's items into the file: a fresh
-    // file it created, or a held one it extended in place.
-    pub const fn laid(&self) -> bool {
-        !self.held || self.extended
-    }
-
-    fn extend(&mut self, next: String) {
-        if next != self.text {
-            self.text = next;
-            self.extended = true;
-        }
-    }
-}
-
-pub struct Handler {
-    pub name: String,
-    // The type the body is read into, where the method carries one.
-    pub input: Option<String>,
-    pub output: String,
-    pub constant: String,
-    pub route: Route,
-    pub params: Vec<Param>,
-    // Whether a scenario states a status other than `200`, so the handler
-    // answers its output under a status of its own.
-    pub status: bool,
-    // Whether the handler takes the request's headers and calls the gate
-    // before anything else, its route falling under the gate's prefix.
-    pub gated: bool,
-    pub stated: Vec<Stated>,
-    pub marker: String,
-}
-
-impl Handler {
-    // The names the body borrows as laid, each path parameter and the
-    // input, so the lints stay quiet.
-    pub fn borrowed(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.params.iter().map(|param| param.field.clone()).collect();
-        names.extend(self.input.as_ref().map(|_| "input".to_owned()));
-        names
-    }
-
-    // The body as the file holds it: the borrow and the marker, the one
-    // block the turn replaces.
-    pub fn stub(&self) -> String {
-        render::stub(&self.borrowed(), &self.marker)
-    }
-}
-
-pub struct Consumer {
-    pub name: String,
-    pub input: String,
-    pub constant: String,
-    pub topic: String,
-    pub declared: bool,
-    pub stated: Vec<Stated>,
-    pub marker: String,
-}
-
-impl Consumer {
-    pub fn stub(&self) -> String {
-        render::stub(&["input".to_owned()], &self.marker)
-    }
-}
-
-pub struct Param {
-    pub field: String,
-}
-
-pub struct Stated {
-    pub id: String,
-    pub subject: String,
-    pub statement: String,
-}
-
-impl Stated {
-    // A requirement the engine lowers with no statement is one its sources
-    // conflict over, so its line says so rather than ending at the colon.
-    const CONFLICT: &str = "[conflict] the sources disagree; the specification's notes under this id say what each \
-         states";
-
-    fn of(requirement: &Requirement) -> Self {
-        let statement = requirement
-            .statement
-            .first()
-            .map(|line| flat(line))
-            .filter(|line| !line.is_empty())
-            .unwrap_or_else(|| Self::CONFLICT.to_owned());
-        Self {
-            id: requirement.id.clone(),
-            subject: requirement.subject.clone(),
-            statement,
-        }
-    }
-}
-
-pub struct Function {
-    pub name: String,
-    pub stated: Stated,
-    pub marker: String,
-}
-
-pub struct Type {
-    pub name: String,
-    pub key: String,
-    pub signature: String,
-    pub body: types::Body,
-}
-
-impl Type {
-    // `struct Order` or `enum Status`, as the marker declares it, or `fn
-    // zones` for a table's reader.
-    pub fn declaration(&self) -> String {
-        let keyword = if self.body.is_table() {
-            "fn"
-        } else if self.body.is_enum() {
-            "enum"
-        } else {
-            "struct"
-        };
-        format!("{keyword} {}", self.name)
-    }
-}
-
-// A table's data file: its path from the tree's root and its text, the
-// rows as one JSON array.
-pub struct Data {
-    pub path: String,
-    pub text: String,
-    // The design key of the table the file holds, and the fn reading it.
-    pub key: String,
-    pub reader: String,
-}
-
-pub struct Test {
-    pub name: String,
-    pub id: String,
-    pub subject: String,
-    pub scenario: Scenario,
-    pub ignore: String,
-    pub marker: String,
-    pub act: Act,
-}
-
-// What a scenario's test acts through: the route or the topic its
-// requirement carries, or the backends alone for a function.
-#[derive(Clone)]
-pub enum Act {
-    Route(Route),
-    Topic(String),
-    Call,
+    &first[..shared]
 }
 
 // The crates the laid gate's error type uses beyond the fixed four, each
 // pinned by the root manifest.
 const GATE_DEPENDENCIES: [&str; 2] = ["anyhow", "thiserror"];
-
-// Every non-blank line of `text`, trimmed, as the tokens a whole write of a
-// list or a fixed file must keep.
-pub fn lines_of(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty()).map(ToOwned::to_owned).collect()
-}

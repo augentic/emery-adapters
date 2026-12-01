@@ -17,8 +17,44 @@ use super::settings::Settings;
 use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test, Type};
 use super::trigger;
 use super::types::{Body, DefaultFn, LaidField, LaidVariant};
-use crate::layout::{STEM_DEPENDENCIES, StemCrate};
+use crate::layout::STEM_DEPENDENCIES;
 use crate::syntax;
+
+// Identifiers `render_module` and `render_tests` import or declare, reserved
+// before naming a part's own items.
+pub const RESERVED_MODULE_VALUES: &[&str] =
+    &["handlers", "get", "post", "put", "patch", "delete", "load"];
+
+pub const RESERVED_TEST_VALUES: &[&str] =
+    &["backends", "boot", "call", "send", "deliver", "support"];
+
+pub const RESERVED_TYPES: &[&str] = &[
+    "Backends",
+    "Bytes",
+    "Context",
+    "Delivery",
+    "Deployment",
+    "Deserialize",
+    "Error",
+    "Handlers",
+    "HeaderMap",
+    "IntoResponse",
+    "Json",
+    "Metadata",
+    "Path",
+    "Provides",
+    "Query",
+    "Request",
+    "Response",
+    "Result",
+    "Router",
+    "Runtime",
+    "Serialize",
+    "Settings",
+    "StatusCode",
+    "Value",
+    "WasiHttp",
+];
 
 const DERIVES: &str = "Debug, Clone, PartialEq, Eq, Serialize, Deserialize";
 
@@ -66,11 +102,11 @@ pub fn topic_constant(constant: &str, topic: &str) -> String {
 // The body of a handler or a consumer as the file holds it: the borrow of
 // `names` that keeps the lints quiet and the marker, the one block the
 // turn replaces.
-pub fn stub(names: &[String], marker: &str) -> String {
+pub fn stub(names: &[&str], marker: &str) -> String {
     block(stub_lines(names, marker)).collect::<Vec<_>>().join("\n")
 }
 
-fn stub_lines(names: &[String], marker: &str) -> Vec<String> {
+fn stub_lines(names: &[&str], marker: &str) -> Vec<String> {
     let borrowed: Vec<String> = names.iter().map(|name| format!("&{name}")).collect();
     let borrow = match borrowed.as_slice() {
         [] => return marker_lines(marker),
@@ -97,11 +133,9 @@ impl Stem {
     pub fn render(&self, kind: Kind) -> String {
         match kind {
             Kind::Manifest => self.render_manifest(),
-            Kind::Build => StemCrate::from_dir(&self.dir).build_script(),
-            Kind::Guest => StemCrate::from_dir(&self.dir).guest(),
+            Kind::Harness(harness) => harness.render(self.member()),
             Kind::Entry => self.render_entry(),
             Kind::Module => self.render_module(),
-            Kind::Support => StemCrate::from_dir(&self.dir).test_support(),
             Kind::Tests => self.render_tests(),
         }
     }
@@ -114,11 +148,7 @@ impl Stem {
             STEM_DEPENDENCIES.iter().map(|name| dependency_line(name)).collect();
         dependencies.extend(self.dependencies());
         dependencies.sort_by(|a, b| dependency_name(a).cmp(dependency_name(b)));
-        format!(
-            "{}\n{}\n",
-            StemCrate::from_dir(&self.dir).manifest_header(),
-            dependencies.join("\n")
-        )
+        format!("{}\n{}\n", self.member().manifest_header(), dependencies.join("\n"))
     }
 
     // The stem's entry, as the layout reference spells it, with the part in
@@ -126,9 +156,9 @@ impl Stem {
     fn render_entry(&self) -> String {
         let mut source = Source::default();
         source.push(Doc::new([
-            format!("# {}", self.name),
+            format!("# {}", self.name()),
             String::new(),
-            format!("The `{}` stem.", self.name),
+            format!("The `{}` stem.", self.name()),
         ]));
         source.push(Item::Mods(Vis::Pub, vec![self.part.clone()]));
         let mut uses = Uses::default();
@@ -157,8 +187,9 @@ impl Stem {
             source.push(uses);
         }
         if !self.handlers.is_empty() {
-            let paths = self.paths.iter().map(|(constant, path)| {
-                Const::new(constant, "&str", format!("\"{}\"", escape(path))).vis(Vis::Crate)
+            let paths = self.paths.iter().map(|entry| {
+                Const::new(&entry.constant, "&str", format!("\"{}\"", escape(&entry.path)))
+                    .vis(Vis::Crate)
             });
             source.push(Consts::new(paths).comment("The paths the part serves."));
         }
@@ -195,7 +226,8 @@ impl Stem {
         let mut source = Source::default();
         source.push(Doc::new([format!(
             "The acceptance scenarios of the `{}` part of the `{}` stem, over the host backends.",
-            self.part, self.name
+            self.part,
+            self.name()
         )]));
         source.push(Item::Mods(Vis::Private, vec!["support".to_owned()]));
         source.push(self.test_imports());
@@ -339,8 +371,9 @@ impl Stem {
 
         let mut appended = Source::default();
         if !self.paths.is_empty() {
-            let paths = self.paths.iter().map(|(constant, path)| {
-                Const::new(constant, "&str", format!("\"{}\"", escape(path))).vis(Vis::Crate)
+            let paths = self.paths.iter().map(|entry| {
+                Const::new(&entry.constant, "&str", format!("\"{}\"", escape(&entry.path)))
+                    .vis(Vis::Crate)
             });
             appended.push(Consts::new(paths));
         }
@@ -773,7 +806,7 @@ impl Consumer {
                 .asynchronous()
                 .params([format!("input: {}", self.input)])
                 .returns("Result<()>")
-                .body(stub_lines(&["input".to_owned()], &self.marker)),
+                .body(stub_lines(&["input"], &self.marker)),
         );
     }
 }

@@ -118,7 +118,7 @@ impl Scaffold {
         }
         let mut open = Vec::new();
         let mut consumed = Vec::new();
-        for stem in inbound.held(self.plan.stems.iter().map(|stem| stem.name.as_str())) {
+        for stem in inbound.held(self.plan.stems.iter().map(Stem::name)) {
             if self.consumes(stem) {
                 continue;
             }
@@ -306,7 +306,7 @@ impl Scaffold {
     // formatter over the workspace.
     fn check(&self) -> String {
         let packages: Vec<String> =
-            self.plan.stems.iter().map(|stem| format!("-p {}", stem.package)).collect();
+            self.plan.stems.iter().map(|stem| format!("-p {}", stem.package())).collect();
         let packages = packages.join(" ");
         format!(
             "cargo clippy {packages} --all-targets -- -D warnings && cargo test {packages} && \
@@ -405,7 +405,7 @@ fn listed(items: &[String]) -> String {
 
 impl Stem {
     fn brief_files(&self, budget: &mut Budget, text: &mut String) {
-        let _ = writeln!(text, "Stem `{}`, part `{}`:\n", self.name, self.part);
+        let _ = writeln!(text, "Stem `{}`, part `{}`:\n", self.name(), self.part);
         let _ = writeln!(
             text,
             "- `{}`: {}{}. One `<crate>.workspace = true` line at the end of `[dependencies]` \
@@ -416,18 +416,12 @@ impl Stem {
             self.brief_dependencies(),
             self.brief_dependency_count()
         );
+        let [build_script, guest, test_support] = self.harness.paths();
         let _ = writeln!(
             text,
-            "- `{}`, `{}`, `{}`: {}, the stem's component harness (`boot(backends)`); leave \
-             them as they stand.",
-            self.build.path,
-            self.guest.path,
-            self.support.path,
-            if self.build.held && self.guest.held && self.support.held {
-                "held"
-            } else {
-                "scaffolded"
-            }
+            "- `{build_script}`, `{guest}`, `{test_support}`: {}, the stem's component harness \
+             (`boot(backends)`); leave them as they stand.",
+            self.harness.origin()
         );
         let mut entry_lines = vec![format!("`pub mod {};`", self.part)];
         if self.registers() {

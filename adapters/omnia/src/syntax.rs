@@ -224,13 +224,21 @@ pub fn pub_fn(file: &syn::File, name: &str) -> Option<usize> {
 }
 
 // A bare `pub fn` among the items of a file: its name, the lines its
-// signature runs over (`pub` to the body's opening brace), and the first
-// line of its doc where it carries one.
+// signature runs over (`pub` to the body's opening brace), the first line of
+// its doc where it carries one, and the type names its parameters mention.
 pub struct Exported {
     pub name: String,
     pub from: usize,
     pub to: usize,
     pub doc: Option<String>,
+    inputs: BTreeSet<String>,
+}
+
+impl Exported {
+    // Whether a parameter's type names `ty`, `&HeaderMap` or `axum::http::HeaderMap`.
+    pub fn takes(&self, ty: &str) -> bool {
+        self.inputs.contains(ty)
+    }
 }
 
 pub fn exported_fns(file: &syn::File) -> Vec<Exported> {
@@ -259,9 +267,34 @@ pub fn exported_fns(file: &syn::File) -> Vec<Exported> {
                 from: line(pub_token.span),
                 to: line(item.block.brace_token.span.open()),
                 doc,
+                inputs: InputTypes::of(&item.sig.inputs),
             })
         })
         .collect()
+}
+
+#[derive(Default)]
+struct InputTypes(BTreeSet<String>);
+
+impl InputTypes {
+    fn of<'a>(inputs: impl IntoIterator<Item = &'a FnArg>) -> BTreeSet<String> {
+        let mut found = Self::default();
+        for arg in inputs {
+            if let FnArg::Typed(typed) = arg {
+                found.visit_type(&typed.ty);
+            }
+        }
+        found.0
+    }
+}
+
+impl<'ast> Visit<'ast> for InputTypes {
+    fn visit_path(&mut self, node: &'ast Path) {
+        if let Some(segment) = node.segments.last() {
+            self.0.insert(segment.ident.to_string());
+        }
+        visit::visit_path(self, node);
+    }
 }
 
 // The signature of an exported fn as `text` spells it, its lines joined
@@ -361,6 +394,12 @@ pub fn todo_marker(mac: &Macro) -> Option<(usize, String)> {
     text.starts_with("REQ-").then(|| (line(mac.bang_token.span), text))
 }
 
+// A `pub(crate) const` string literal naming a route path.
+pub struct PathConst {
+    pub constant: String,
+    pub path: String,
+}
+
 // The top-level declarations of a file, partitioned by namespace, with the
 // string constants `pub(crate) const` declares.
 #[derive(Default)]
@@ -368,7 +407,7 @@ pub struct Declared {
     pub fns: Vec<String>,
     pub types: Vec<String>,
     pub constants: Vec<String>,
-    pub paths: Vec<(String, String)>,
+    pub paths: Vec<PathConst>,
 }
 
 impl Declared {
@@ -389,7 +428,10 @@ impl Declared {
                             lit: Lit::Str(lit), ..
                         }) = &*item.expr
                     {
-                        declared.paths.push((name.clone(), lit.value()));
+                        declared.paths.push(PathConst {
+                            constant: name.clone(),
+                            path: lit.value(),
+                        });
                     }
                     declared.constants.push(name);
                 }

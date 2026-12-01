@@ -276,7 +276,7 @@ impl Scaffold {
     }
 
     pub fn stems(&self) -> impl Iterator<Item = &str> {
-        self.plan.stems.iter().map(|stem| stem.name.as_str())
+        self.plan.stems.iter().map(Stem::name)
     }
 
     pub const fn existing(&self) -> &BTreeSet<String> {
@@ -329,7 +329,7 @@ impl Scaffold {
 
     // Whether the slice lays a consumer under `stem`.
     pub fn consumes(&self, stem: &str) -> bool {
-        self.plan.stems.iter().any(|laid| laid.name == stem && !laid.consumers.is_empty())
+        self.plan.stems.iter().any(|laid| laid.name() == stem && !laid.consumers.is_empty())
     }
 
     pub fn expected_tests(&self) -> impl Iterator<Item = ExpectedTest<'_>> {
@@ -391,7 +391,7 @@ impl<'s> Sorted<'s> {
                     subject: requirement.subject.clone(),
                 });
             }
-            match plans.iter_mut().find(|plan| plan.stem.name == name) {
+            match plans.iter_mut().find(|plan| plan.stem.name() == name) {
                 Some(plan) => plan.requirements.push(requirement),
                 None => plans.push(StemPlan {
                     stem: Stem::new(&name, slice),
@@ -404,7 +404,7 @@ impl<'s> Sorted<'s> {
             let stem = DesignKey::parse(&design_type.key).stem;
             let at = plans
                 .iter()
-                .position(|plan| Some(plan.stem.name.as_str()) == stem)
+                .position(|plan| Some(plan.stem.name()) == stem)
                 .or_else(|| (!plans.is_empty()).then_some(0));
             if let Some(at) = at {
                 plans[at].owned.push(design_type);
@@ -441,10 +441,10 @@ fn resolve_gate(
 ) -> Result<(), Error> {
     let own: Vec<String> = stems.iter().map(|stem| stem.module.path.clone()).collect();
     let found = gate::Found::scan(root, existing, &own)?;
-    let first = stems.iter().find(|stem| stem.under(gate)).map(|stem| gate::Laying {
-        module: stem.part.clone(),
-        dir: stem.dir.clone(),
-    });
+    let first = stems
+        .iter()
+        .find(|stem| stem.under(gate))
+        .map(|stem| gate::Laying::new(stem.dir(), &stem.part, &stem.module.path));
     let gated = gate::Gated {
         gate,
         found: found.as_ref(),
@@ -476,7 +476,7 @@ struct Export {
 fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<Vec<Export>, Error> {
     let mut exports = Vec::new();
     for dir in existing.iter().filter(|dir| layout::is_stem_crate(dir)) {
-        if stems.iter().any(|stem| layout::crate_dir(&stem.name) == dir.as_str()) {
+        if stems.iter().any(|stem| stem.dir() == dir.as_str()) {
             continue;
         }
         let crate_ident = layout::StemCrate::from_dir(dir).ident;
@@ -512,7 +512,7 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
 // Files `syn` refuses register nothing.
 fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<String>, Error> {
     let mut consumed = BTreeSet::new();
-    for stem in inbound.held(stems.iter().map(|stem| stem.name.as_str())) {
+    for stem in inbound.held(stems.iter().map(Stem::name)) {
         let sources = root.join("crates").join(layout::crate_dir(stem)).join("src");
         for source in layout::sources(&sources)? {
             let text = layout::read(&source)?;
