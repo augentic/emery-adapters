@@ -15,100 +15,48 @@ mod typescript;
 use std::path::Path;
 
 use emery_sdk::survey::{Inventory, Surface};
-use emery_sdk::{Claim, ClaimKind, Doc, Error, Evidence};
-use omnia::ExitStatus;
-use omnia_sdk::{ErrorBody, ErrorKind};
+use emery_sdk::{Claim, ClaimKind, Error, Evidence};
+use omnia_sdk::ErrorKind;
 use omnia_test::host::{Scratch, ScriptedModel, scratch};
 use omnia_test::{Exchange, Seen};
+use support::Adapter;
 
-const BRIEF: &str = "Let users reset passwords by email.";
-
-// The source name every input carries, and the value every run's second
-// extract carries inline.
+// The source name `source_extract` hands the component.
 const KEY: &str = "source";
-const INLINE: &str = "Ship the orders API with idempotent retries.";
 
-// The prompts as this build compiled them in.
-mod prompt {
-    use emery_sdk::{Doc, body};
-
-    pub fn extract(docs: &[Doc]) -> &'static str {
-        prompt(docs, "extract.md")
-    }
-
-    pub fn survey(docs: &[Doc]) -> &'static str {
-        prompt(docs, "survey.md")
-    }
-
-    fn prompt(docs: &[Doc], path: &str) -> &'static str {
-        body(docs, path).unwrap_or_else(|| panic!("`{path}` is in the adapter's `PROSE`"))
-    }
-}
-
+#[derive(Clone, Copy)]
 enum Input<'a> {
     Workspace(&'a Scratch),
     Value(&'a str),
 }
 
-// A shipped source adapter: its name, its built component, and the prose its
-// turns open under.
-struct Shipped {
-    name: &'static str,
-    component: &'static str,
-    docs: &'static [Doc],
-}
+struct Shipped(Adapter);
 
 impl Shipped {
-    const fn new(name: &'static str, component: &'static str, docs: &'static [Doc]) -> Self {
-        Self {
-            name,
-            component,
-            docs,
-        }
+    fn leads(&self, request: &Seen, prompt: &str) {
+        self.0.leads(request, prompt);
     }
 
     // One `extract` over `input`, through the component's export.
-    async fn call(&self, input: &Input<'_>, model: &ScriptedModel) -> Result<Evidence, Error> {
-        let run = match *input {
-            Input::Workspace(project) => {
-                support::run_captured(self.component, project, &["evidence"], model.clone()).await
-            }
+    async fn call(&self, input: Input<'_>, model: &ScriptedModel) -> Result<Evidence, Error> {
+        let empty;
+        let (project, args): (&Scratch, &[&str]) = match input {
+            Input::Workspace(project) => (project, &["evidence"]),
             Input::Value(text) => {
-                support::run_captured(
-                    self.component,
-                    &scratch(),
-                    &["evidence", text],
-                    model.clone(),
-                )
-                .await
+                empty = scratch();
+                (&empty, &["evidence", text])
             }
         };
-        if run.status == ExitStatus::SUCCESS {
-            Ok(serde_json::from_str(&run.stdout)
-                .unwrap_or_else(|err| panic!("evidence JSON: {err}: {}", run.stdout)))
-        } else {
-            assert!(run.stdout.is_empty(), "a failure writes nothing to stdout: {}", run.stdout);
-            let body: ErrorBody = serde_json::from_str(support::envelope(&run.stderr))
-                .unwrap_or_else(|err| {
-                    panic!("error envelope JSON (status {:?}): {err}: {}", run.status, run.stderr)
-                });
-            let kind = match run.status.code_u8() {
-                1 => ErrorKind::BadRequest,
-                2 => ErrorKind::NotFound,
-                3 => ErrorKind::ServerError,
-                4 => ErrorKind::BadGateway,
-                5 => ErrorKind::Conflict,
-                code => panic!("unexpected exit code {code}: {}", run.stderr),
-            };
-            Err(Error::new(kind, body.error, body.message))
-        }
+        let stdout = support::run_captured(self.0.component, project, args, model.clone()).await?;
+        Ok(serde_json::from_str(&stdout)
+            .unwrap_or_else(|err| panic!("evidence JSON: {err}: {stdout}")))
     }
 
     // A run over `project`: one extract over the tree lent as the source,
     // then one over an inline value, each held to the claim gate, the
     // script consumed exactly.
     async fn run(&self, project: &Scratch, model: ScriptedModel) -> ScriptedModel {
-        support::run(self.component, project, &[], model).await
+        support::run(self.0.component, project, &[], model).await
     }
 
     // One answer per workspace seam, and one for the inline value.
@@ -131,13 +79,13 @@ impl Shipped {
     async fn refused(
         &self, project: &Scratch, inline: Option<&str>, model: ScriptedModel,
     ) -> ScriptedModel {
-        let input = inline.map_or_else(|| workspace(project), value);
-        let refusal = self.call(&input, &model).await.expect_err("extract is refused");
+        let input = inline.map_or(Input::Workspace(project), Input::Value);
+        let refusal = self.call(input, &model).await.expect_err("extract is refused");
         assert_eq!(
             refusal.kind(),
             ErrorKind::BadRequest,
             "`{}` refused with the wrong class: {}",
-            self.name,
+            self.0.name,
             refusal.description()
         );
         model.assert_exhausted();
@@ -151,7 +99,7 @@ impl Shipped {
         &self, project: &Scratch, inline: &str, exported: &str, names: &[&str],
         model: ScriptedModel,
     ) -> ScriptedModel {
-        let evidence = self.accepted(&workspace(project), &model).await;
+        let evidence = self.accepted(Input::Workspace(project), &model).await;
         check_evidence(&evidence);
         let mut expected = names.to_vec();
         expected.sort_unstable();
@@ -161,7 +109,7 @@ impl Shipped {
             assert!(path.contains("#L"), "anchored at its lines: {path}");
         }
 
-        let evidence = self.accepted(&value(inline), &model).await;
+        let evidence = self.accepted(Input::Value(inline), &model).await;
         check_evidence(&evidence);
         assert_eq!(
             declared(&evidence),
@@ -169,7 +117,7 @@ impl Shipped {
             "the value's exported declaration, and no other"
         );
         let inline = evidence.claims.iter().find(|claim| claim.kind == ClaimKind::Type);
-        assert_eq!(inline.and_then(|claim| claim.path.clone()), None, "a value has no file");
+        assert_eq!(inline.and_then(|claim| claim.path.as_deref()), None, "a value has no file");
         model.assert_exhausted();
         model
     }
@@ -183,11 +131,11 @@ impl Shipped {
         &self, project: &Scratch, inline: &str, triggered: &[(&str, &str, &str, &str)],
         model: ScriptedModel,
     ) -> ScriptedModel {
-        let evidence = self.accepted(&workspace(project), &model).await;
+        let evidence = self.accepted(Input::Workspace(project), &model).await;
         check_evidence(&evidence);
         assert_eq!(triggers(&evidence), triggered, "the surfaces with a trigger, and no other");
 
-        let evidence = self.accepted(&value(inline), &model).await;
+        let evidence = self.accepted(Input::Value(inline), &model).await;
         check_evidence(&evidence);
         assert!(triggers(&evidence).is_empty(), "a value has no trigger");
         model.assert_exhausted();
@@ -203,7 +151,7 @@ impl Shipped {
             "each seam opens one completion, the inline value one more"
         );
         for request in &seen {
-            system(request, prompt::extract(self.docs));
+            self.leads(request, "extract.md");
         }
         seen[..seams].iter().map(|request| request.messages[0].clone()).collect()
     }
@@ -219,39 +167,34 @@ impl Shipped {
             "the survey opens one completion, each seam one, the inline value one more and no \
              survey"
         );
-        system(&seen[0], prompt::survey(self.docs));
+        self.leads(&seen[0], "survey.md");
         for request in &seen[1..] {
-            system(request, prompt::extract(self.docs));
+            self.leads(request, "extract.md");
         }
         seen[1..=seams].iter().map(|request| request.messages[0].clone()).collect()
     }
 
-    async fn accepted(&self, input: &Input<'_>, model: &ScriptedModel) -> Evidence {
+    async fn accepted(&self, input: Input<'_>, model: &ScriptedModel) -> Evidence {
         self.call(input, model).await.unwrap_or_else(|refusal| {
-            panic!("`{}` refused `{KEY}`: {}", self.name, refusal.description())
+            panic!("`{}` refused `{KEY}`: {}", self.0.name, refusal.description())
         })
     }
 }
 
-const DOCUMENTATION: Shipped = Shipped::new(
+const DOCUMENTATION: Shipped = Shipped(Adapter::new(
     "documentation",
     test_programs::ADAPTER_EMERY_DOCUMENTATION,
     emery_documentation::PROSE,
-);
+));
 const INTENT: Shipped =
-    Shipped::new("intent", test_programs::ADAPTER_EMERY_INTENT, emery_intent::PROSE);
-const TYPESCRIPT: Shipped =
-    Shipped::new("typescript", test_programs::ADAPTER_EMERY_TYPESCRIPT, emery_typescript::PROSE);
+    Shipped(Adapter::new("intent", test_programs::ADAPTER_EMERY_INTENT, emery_intent::PROSE));
+const TYPESCRIPT: Shipped = Shipped(Adapter::new(
+    "typescript",
+    test_programs::ADAPTER_EMERY_TYPESCRIPT,
+    emery_typescript::PROSE,
+));
 const PYTHON: Shipped =
-    Shipped::new("python", test_programs::ADAPTER_EMERY_PYTHON, emery_python::PROSE);
-
-const fn workspace(project: &Scratch) -> Input<'_> {
-    Input::Workspace(project)
-}
-
-const fn value(text: &str) -> Input<'_> {
-    Input::Value(text)
-}
+    Shipped(Adapter::new("python", test_programs::ADAPTER_EMERY_PYTHON, emery_python::PROSE));
 
 fn check_evidence(evidence: &Evidence) {
     assert!(!evidence.claims.is_empty(), "evidence carries no claims");
@@ -334,7 +277,6 @@ fn answer() -> String {
     claim("orders.create")
 }
 
-// A requirement under `id`'s stem, for a seam the typescript adapter holds to it.
 fn claim(id: &str) -> String {
     serde_json::json!({
         "claims": [{ "kind": "requirement", "id": id, "statement": "Creates an order." }]
@@ -360,16 +302,7 @@ fn modules(project: &Scratch, files: &[(&str, &str)]) {
     }
 }
 
-// `head`, then padding past the SDK's inline budget, so the tree is cut by stem.
-fn bulk(project: &Scratch, file: &str, head: &str) {
-    padded(project, file, head, "// padding\n");
-}
-
-// `bulk`, for a Python module.
-fn py_bulk(project: &Scratch, file: &str, head: &str) {
-    padded(project, file, head, "# padding\n");
-}
-
+// `head`, then `line` repeated past the SDK's inline budget, so the tree is cut by stem.
 fn padded(project: &Scratch, file: &str, head: &str, line: &str) {
     let count = usize::try_from(emery_sdk::INLINE_BYTES).expect("fits") / line.len() + 1;
     project.write(file, format!("{head}{}", line.repeat(count)));
@@ -411,15 +344,7 @@ fn checked(model: &ScriptedModel) -> Vec<Exchange> {
     mining.to_vec()
 }
 
-// What the SDK appends after the prompt is the SDK's fact, asserted over the
-// `gated` probe.
-fn system(request: &Seen, prompt: &str) {
-    let system = request.system.as_deref().expect("a system prompt");
-    assert!(system.starts_with(prompt), "the compiled-in prompt leads the system");
-}
-
-// The surface lines are the typescript adapter's own, so they are what the
-// call is told: each surface's name, entry, and stem, in the turn's order.
+// Each surface's name, entry, and stem, in the seam brief's order.
 fn surfaces(turn: &str) -> Vec<(&str, &str, &str)> {
     turn.lines()
         .filter_map(|line| {

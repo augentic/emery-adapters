@@ -7,8 +7,8 @@ use super::{
     omnia_slice, omnia_tree,
 };
 use crate::{
-    BTreeSet, DesignType, OMNIA, Path, ScriptedModel, edit_files, files_under, routed, scratch,
-    slice_for, text, write_files,
+    BTreeSet, DesignType, Edit, File, OMNIA, Path, ScriptedModel, edit_files, files_under, routed,
+    scratch, slice_for, text, write_files,
 };
 
 // The seed is scaffolded by the initialisation and the slice's skeleton by
@@ -22,9 +22,9 @@ use crate::{
 async fn omnia() {
     let table = omnia_seed("crates/common/src/topic.rs");
     let edits = [
-        ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-        ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
-        ("crates/common/src/topic.rs", &*table, &*format!("{table}{OMNIA_TABLE_LINE}")),
+        Edit::new("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
+        Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+        Edit::new("crates/common/src/topic.rs", &table, format!("{table}{OMNIA_TABLE_LINE}")),
     ];
     let project = OMNIA.built(&omnia_slice(), &[], &edits, OMNIA_REPORT).await;
 
@@ -154,7 +154,7 @@ async fn init_held() {
         r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "src/lib.rs"]}"#;
     let root = "// held\nfn router() {\n    Handlers::from([orders::handlers()])\n}\n";
     let model = ScriptedModel::answering([report])
-        .calling(0, [edit_files(&[fill_function(), ("src/lib.rs", "// held\n", root)])]);
+        .calling(0, [edit_files([fill_function(), Edit::new("src/lib.rs", "// held\n", root)])]);
     let report = OMNIA.build(&project, &model).await.expect("build over the held tree");
     model.assert_exhausted();
     assert_eq!(
@@ -363,11 +363,11 @@ fn assert_omnia_scaffold_brief(brief: &str) {
 #[tokio::test]
 async fn guarded_drop() {
     let project = omnia_tree().await;
-    let overwritten = [("crates/orders/src/reading.rs", "//! Written over.\n")];
-    let cut = [("crates/orders/src/lib.rs", "//! # orders\n\npub mod reading;\n")];
+    let overwritten = [File::new("crates/orders/src/reading.rs", "//! Written over.\n")];
+    let cut = [File::new("crates/orders/src/lib.rs", "//! # orders\n\npub mod reading;\n")];
     let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let model = ScriptedModel::answering([report])
-        .calling(0, [write_files(&overwritten), write_files(&cut), edit_files(&[fill_function()])]);
+        .calling(0, [write_files(overwritten), write_files(cut), edit_files([fill_function()])]);
 
     let report = OMNIA.build(&project, &model).await.expect("the edited tree is accepted");
     model.assert_exhausted();
@@ -428,19 +428,19 @@ async fn scaffold_keyed() {
     let model = ScriptedModel::answering([report]).calling(
         0,
         [
-            edit_files(&[(
+            edit_files([Edit::new(
                 "crates/orders/tests/reading.rs",
                 "REQ-001 orders.read: the handler",
                 OMNIA_HANDLER_FILLED.trim_end(),
             )]),
-            edit_files(&[
-                ("crates/orders/src/reading.rs", "orders.OrderRef", laid),
-                (
+            edit_files([
+                Edit::new("crates/orders/src/reading.rs", "orders.OrderRef", laid),
+                Edit::new(
                     "crates/orders/src/reading.rs",
                     "REQ-001 orders.read: the handler",
                     OMNIA_HANDLER_FILLED.trim_end(),
                 ),
-                (
+                Edit::new(
                     "crates/orders/tests/reading.rs",
                     "REQ-001 An order is returned by its id: arrange, act, assert",
                     OMNIA_TEST_FILLED.trim_end(),
@@ -502,10 +502,10 @@ async fn guarded_keep() {
     let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let model = ScriptedModel::answering([report]).calling(
         0,
-        [write_files(&[
-            ("crates/orders/src/reading.rs", &filled),
-            ("crates/orders/src/lib.rs", &extended),
-            ("crates/orders/src/shared.rs", "//! Shared.\n"),
+        [write_files([
+            File::new("crates/orders/src/reading.rs", &filled),
+            File::new("crates/orders/src/lib.rs", &extended),
+            File::new("crates/orders/src/shared.rs", "//! Shared.\n"),
         ])],
     );
 

@@ -3,7 +3,7 @@ use super::{
     OMNIA_PATH_CRATE_ANCHOR, assert_parses, line_of, omnia_slice, omnia_tree,
 };
 use crate::{
-    OMNIA, Scenario, ScriptedModel, Slice, correction, edit_files, routed, slice_for, text,
+    Edit, OMNIA, Scenario, ScriptedModel, Slice, correction, edit_files, routed, slice_for, text,
 };
 
 // The slice a gated design lays over: a read and a create under `/api`,
@@ -434,9 +434,16 @@ async fn gate_unfilled() {
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[("crates/orders/src/reading.rs", handler_marker, handler_filled)])],
+            [edit_files([Edit::new(
+                "crates/orders/src/reading.rs",
+                handler_marker,
+                handler_filled,
+            )])],
         )
-        .calling(1, [edit_files(&[("crates/orders/src/reading.rs", gate_marker, gate_filled)])]);
+        .calling(
+            1,
+            [edit_files([Edit::new("crates/orders/src/reading.rs", gate_marker, gate_filled)])],
+        );
 
     OMNIA.build_slice(&project, &model, &slice).await.expect("the filled gate is accepted");
     model.assert_exhausted();

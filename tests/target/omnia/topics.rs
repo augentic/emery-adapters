@@ -4,8 +4,8 @@ use super::{
     line_of, omnia_seed, omnia_slice, omnia_tree,
 };
 use crate::{
-    OMNIA, Scenario, Scratch, ScriptedModel, Trigger, correction, edit_files, slice, slice_for,
-    text,
+    Edit, OMNIA, Scenario, Scratch, ScriptedModel, Trigger, correction, edit_files, slice,
+    slice_for, text,
 };
 
 // A requirement carrying a topic is a consumer: the part's `handlers()`
@@ -365,15 +365,15 @@ async fn default_decoder() {
             "crates/common/src/topic.rs",
             format!("{}{OMNIA_TABLE_LINE}", omnia_seed("crates/common/src/topic.rs")),
         );
-        edit_files(&[
-            ("crates/orders/src/reading.rs", imports, json),
-            ("crates/orders/src/reading.rs", function, OMNIA_PLACED_CONSUMER),
-            (
+        edit_files([
+            Edit::new("crates/orders/src/reading.rs", imports, json),
+            Edit::new("crates/orders/src/reading.rs", function, OMNIA_PLACED_CONSUMER),
+            Edit::new(
                 "crates/orders/src/lib.rs",
                 "Handlers::from([])",
                 "Handlers::from([reading::handlers()])",
             ),
-            (
+            Edit::new(
                 "crates/orders/Cargo.toml",
                 "serde_json.workspace = true\n",
                 "serde_json.workspace = true\ncommon.workspace = true\n",
@@ -388,14 +388,14 @@ async fn default_decoder() {
     xml.design = design.to_owned();
     let model = ScriptedModel::answering([report, report]).calling(0, [edits(&project)]).calling(
         1,
-        [edit_files(&[
-            ("crates/orders/src/reading.rs", registration, decoded),
-            (
+        [edit_files([
+            Edit::new("crates/orders/src/reading.rs", registration, decoded),
+            Edit::new(
                 "crates/orders/src/reading.rs",
                 "use omnia_sdk::{Handlers, Result};\n",
                 "use omnia_sdk::{Handlers, Result, messaging::Delivery};\n",
             ),
-            (
+            Edit::new(
                 "crates/orders/Cargo.toml",
                 "common.workspace = true\n",
                 "common.workspace = true\nquick-xml.workspace = true\n",
@@ -473,23 +473,23 @@ async fn unconsumed_stream() {
     let mut last = slice();
     last.design = design.to_owned();
     let model = ScriptedModel::answering([function_only, registered])
-        .calling(0, [edit_files(&[fill_function()])])
+        .calling(0, [edit_files([fill_function()])])
         .calling(
             1,
-            [edit_files(&[
-                (
+            [edit_files([
+                Edit::new(
                     "crates/common/src/topic.rs",
                     table_doc,
-                    &format!("{table_doc}{OMNIA_TABLE_LINE}"),
+                    format!("{table_doc}{OMNIA_TABLE_LINE}"),
                 ),
-                ("crates/orders/src/reading.rs", imports, &decoded),
-                ("crates/orders/src/reading.rs", filled, OMNIA_PLACED_CONSUMER),
-                (
+                Edit::new("crates/orders/src/reading.rs", imports, &decoded),
+                Edit::new("crates/orders/src/reading.rs", filled, OMNIA_PLACED_CONSUMER),
+                Edit::new(
                     "crates/orders/src/lib.rs",
                     "Handlers::from([])",
                     "Handlers::from([reading::handlers()])",
                 ),
-                (
+                Edit::new(
                     "crates/orders/Cargo.toml",
                     "serde_json.workspace = true\n",
                     "serde_json.workspace = true\ncommon.workspace = true\nquick-xml.workspace = \
@@ -538,7 +538,7 @@ async fn unconsumed_stream() {
     first.design = design.to_owned();
     first.count = 2;
     let model =
-        ScriptedModel::answering([function_only]).calling(0, [edit_files(&[fill_function()])]);
+        ScriptedModel::answering([function_only]).calling(0, [edit_files([fill_function()])]);
 
     OMNIA.build_slice(&project, &model, &first).await.expect("the first slice passes");
     model.assert_exhausted();
@@ -546,7 +546,7 @@ async fn unconsumed_stream() {
     // a design listing no stream asks for no registration
     let project = omnia_tree().await;
     let model =
-        ScriptedModel::answering([function_only]).calling(0, [edit_files(&[fill_function()])]);
+        ScriptedModel::answering([function_only]).calling(0, [edit_files([fill_function()])]);
 
     OMNIA.build_slice(&project, &model, &slice()).await.expect("the function alone passes");
     model.assert_exhausted();
@@ -591,17 +591,21 @@ async fn inbound_brief() {
     last.design = xml.to_owned();
     let model = ScriptedModel::answering([registered]).calling(
         0,
-        [edit_files(&[
-            ("crates/common/src/topic.rs", table_doc, &format!("{table_doc}{OMNIA_TABLE_LINE}")),
-            ("crates/orders/src/reading.rs", "use omnia_sdk::Result;\n", decoded),
-            ("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED),
-            ("crates/orders/src/reading.rs", filled, OMNIA_PLACED_CONSUMER),
-            (
+        [edit_files([
+            Edit::new(
+                "crates/common/src/topic.rs",
+                table_doc,
+                format!("{table_doc}{OMNIA_TABLE_LINE}"),
+            ),
+            Edit::new("crates/orders/src/reading.rs", "use omnia_sdk::Result;\n", decoded),
+            Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED),
+            Edit::new("crates/orders/src/reading.rs", filled, OMNIA_PLACED_CONSUMER),
+            Edit::new(
                 "crates/orders/src/lib.rs",
                 "Handlers::from([])",
                 "Handlers::from([reading::handlers()])",
             ),
-            (
+            Edit::new(
                 "crates/orders/Cargo.toml",
                 "serde_json.workspace = true\n",
                 "serde_json.workspace = true\ncommon.workspace = true\nquick-xml.workspace = \
@@ -636,7 +640,7 @@ async fn inbound_brief() {
     first.design = xml.to_owned();
     first.count = 2;
     let model =
-        ScriptedModel::answering([function_only]).calling(0, [edit_files(&[fill_function()])]);
+        ScriptedModel::answering([function_only]).calling(0, [edit_files([fill_function()])]);
 
     OMNIA.build_slice(&project, &model, &first).await.expect("the first slice passes");
     model.assert_exhausted();
@@ -681,7 +685,7 @@ async fn inbound_held() {
     let mut held = slice();
     held.design = json.to_owned();
     let model =
-        ScriptedModel::answering([function_only]).calling(0, [edit_files(&[fill_function()])]);
+        ScriptedModel::answering([function_only]).calling(0, [edit_files([fill_function()])]);
 
     OMNIA.build_slice(&project, &model, &held).await.expect("the consumed stream passes");
     model.assert_exhausted();
@@ -734,17 +738,20 @@ async fn refused_skip() {
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[
-                (
+            [edit_files([
+                Edit::new(
                     "crates/orders/src/positions.rs",
                     "use omnia_sdk::{Handlers, Result};\n",
                     "use omnia_sdk::{Handlers, Result, bad_request};\n",
                 ),
-                ("crates/orders/src/positions.rs", station_stub, &station_filled),
-                ("crates/orders/src/positions.rs", failure_stub, failure_filled),
+                Edit::new("crates/orders/src/positions.rs", station_stub, &station_filled),
+                Edit::new("crates/orders/src/positions.rs", failure_stub, failure_filled),
             ])],
         )
-        .calling(1, [edit_files(&[("crates/orders/src/positions.rs", refusing, skipping)])]);
+        .calling(
+            1,
+            [edit_files([Edit::new("crates/orders/src/positions.rs", refusing, skipping)])],
+        );
 
     let accepted = OMNIA
         .build_slice(&project, &model, &consuming)
@@ -789,7 +796,7 @@ async fn refused_skip() {
     let refused = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let model = ScriptedModel::answering([refused]).calling(
         0,
-        [edit_files(&[(
+        [edit_files([Edit::new(
             "crates/orders/src/reading.rs",
             OMNIA_FUNCTION_MARKER,
             "    Err(omnia_sdk::bad_request!(\"stale\"))\n",

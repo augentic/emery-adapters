@@ -1,19 +1,7 @@
-use super::{NODE, files_under, scratch, slice, symlink};
+use super::{File, NODE, files_under, scratch, slice, symlink};
 
 const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/reading/package.json", "src/orders/reading/index.ts", "src/orders/index.ts", "src/index.ts", "test/orders/reading.test.ts"]}"#;
 const TYPESCRIPT_FAILED: &str = r#"{"passed": false, "failures": ["check 3 (npm test): 1 failing: an order with no items is refused"]}"#;
-
-// The files the one scripted `write_files` call writes for the TypeScript
-// target: a part of the `orders` stem in its own directory, with its
-// manifest, its line in the stem's list and the stem's in the entry, and its
-// test beside the stem's.
-const TYPESCRIPT_WRITTEN: [(&str, &str); 5] = [
-    ("src/orders/reading/package.json", "{ \"name\": \"@app/orders-reading\" }\n"),
-    ("src/orders/reading/index.ts", "export function getOrder() {}\n"),
-    ("src/orders/index.ts", "export * as reading from \"./reading/index.ts\";\n"),
-    ("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
-    ("test/orders/reading.test.ts", "import { test } from \"node:test\";\n"),
-];
 
 // The three root files the node target's initialisation scaffolds, as the crate
 // embeds them.
@@ -28,7 +16,14 @@ const NODE_SEED: [(&str, &str); 3] = [
 // reporting none of the root.
 #[tokio::test]
 async fn node() {
-    let project = NODE.built(&slice(), &TYPESCRIPT_WRITTEN, &[], TYPESCRIPT_REPORT).await;
+    let written = [
+        File::new("src/orders/reading/package.json", "{ \"name\": \"@app/orders-reading\" }\n"),
+        File::new("src/orders/reading/index.ts", "export function getOrder() {}\n"),
+        File::new("src/orders/index.ts", "export * as reading from \"./reading/index.ts\";\n"),
+        File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
+        File::new("test/orders/reading.test.ts", "import { test } from \"node:test\";\n"),
+    ];
+    let project = NODE.built(&slice(), &written, &[], TYPESCRIPT_REPORT).await;
 
     for (path, content) in NODE_SEED {
         assert_eq!(

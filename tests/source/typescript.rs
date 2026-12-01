@@ -1,8 +1,12 @@
 use super::{
-    ClaimKind, ScriptedModel, TYPESCRIPT, answer, bulk, check_evidence, checked, claim, decision,
-    declared, fixture, inlined, inventory, modules, prompt, scratch, signature, surfaces, system,
-    table_claim, tree, turn_for, workspace,
+    ClaimKind, Input, ScriptedModel, TYPESCRIPT, answer, check_evidence, checked, claim, decision,
+    declared, fixture, inlined, inventory, modules, padded, scratch, signature, surfaces,
+    table_claim, tree, turn_for,
 };
+
+fn bulk(project: &super::Scratch, file: &str, head: &str) {
+    padded(project, file, head, "// padding\n");
+}
 
 // An Express service the way one is written: the entry mounts a router,
 // the router registers two routes — one handled in place, one by a function
@@ -769,10 +773,10 @@ async fn tech_stem() {
         "two survey rounds, two rounds for the one seam, one for the inline value"
     );
     for request in &seen[..2] {
-        system(request, prompt::survey(emery_typescript::PROSE));
+        TYPESCRIPT.leads(request, "survey.md");
     }
     for request in &seen[2..] {
-        system(request, prompt::extract(emery_typescript::PROSE));
+        TYPESCRIPT.leads(request, "extract.md");
     }
     let exchanges = model.exchanges();
     let finding = exchanges[0].outcome.as_ref().expect_err("the `key-vault` stem is refused");
@@ -990,9 +994,9 @@ async fn start_stem() {
     let seen = model.seen();
     assert_eq!(seen.len(), 4, "two survey rounds, one seam, one for the inline value");
     for request in &seen[..2] {
-        system(request, prompt::survey(emery_typescript::PROSE));
+        TYPESCRIPT.leads(request, "survey.md");
     }
-    system(&seen[2], prompt::extract(emery_typescript::PROSE));
+    TYPESCRIPT.leads(&seen[2], "extract.md");
     let exchanges = model.exchanges();
     let finding = exchanges[0].outcome.as_ref().expect_err("the `start` stem is refused");
     assert!(
@@ -1435,7 +1439,7 @@ async fn assigned_types() {
     .to_string();
     let model = ScriptedModel::answering([&survey, &answered]);
 
-    let evidence = TYPESCRIPT.accepted(&workspace(&project), &model).await;
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
 
     check_evidence(&evidence);
     model.assert_exhausted();
@@ -1644,7 +1648,7 @@ async fn type_tables() {
     .to_string();
     let model = ScriptedModel::answering([&survey, &answered]);
 
-    let evidence = TYPESCRIPT.accepted(&workspace(&project), &model).await;
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
     model.assert_exhausted();
 
     assert_eq!(

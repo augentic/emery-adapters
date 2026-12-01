@@ -1,7 +1,9 @@
 use super::{
-    ClaimKind, DOCUMENTATION, INLINE, ScriptedModel, answer, check_evidence, checked, claim,
-    inventory, modules, padded, prompt, scratch, system, tree, value, workspace,
+    ClaimKind, DOCUMENTATION, Input, ScriptedModel, answer, check_evidence, checked, claim,
+    inventory, modules, padded, scratch, tree,
 };
+
+const INLINE: &str = "Ship the orders API with idempotent retries.";
 
 // The survey answer that names no subject, every document listed under
 // `unreached`, so the documentation tree falls to the directory cut.
@@ -211,9 +213,9 @@ async fn decision() {
     let answer = answer();
     let model = ScriptedModel::answering([&survey, &quoted, &decided, &answer]);
 
-    let evidence = DOCUMENTATION.accepted(&workspace(&project), &model).await;
+    let evidence = DOCUMENTATION.accepted(Input::Workspace(&project), &model).await;
     check_evidence(&evidence);
-    let inline = DOCUMENTATION.accepted(&value(INLINE), &model).await;
+    let inline = DOCUMENTATION.accepted(Input::Value(INLINE), &model).await;
     check_evidence(&inline);
     model.assert_exhausted();
 
@@ -276,9 +278,9 @@ async fn retire() {
     let answer = answer();
     let model = ScriptedModel::answering([&survey, &strayed, &corrected, &answer]);
 
-    let evidence = DOCUMENTATION.accepted(&workspace(&project), &model).await;
+    let evidence = DOCUMENTATION.accepted(Input::Workspace(&project), &model).await;
     check_evidence(&evidence);
-    let inline = DOCUMENTATION.accepted(&value(INLINE), &model).await;
+    let inline = DOCUMENTATION.accepted(Input::Value(INLINE), &model).await;
     check_evidence(&inline);
     model.assert_exhausted();
 
@@ -383,9 +385,9 @@ async fn survey_check() {
     let seen = model.seen();
     assert_eq!(seen.len(), 4, "two survey rounds, one seam, one for the inline value");
     for request in &seen[..2] {
-        system(request, prompt::survey(emery_documentation::PROSE));
+        DOCUMENTATION.leads(request, "survey.md");
     }
-    system(&seen[2], prompt::extract(emery_documentation::PROSE));
+    DOCUMENTATION.leads(&seen[2], "extract.md");
     let exchanges = model.exchanges();
     let finding = exchanges[0].outcome.as_ref().expect_err("the strayed answer is refused");
     for named in [

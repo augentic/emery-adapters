@@ -6,8 +6,8 @@ use super::{
     omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed, omnia_slice, omnia_tree,
 };
 use crate::{
-    OMNIA, PASSED, Scratch, ScriptedModel, correction, delete_files, edit_files, files_under,
-    slice_for, text, write_files,
+    Edit, File, OMNIA, PASSED, Scratch, ScriptedModel, correction, delete_files, edit_files,
+    files_under, slice_for, text, write_files,
 };
 
 // A turn that covers a requirement whose marker still stands is refused
@@ -20,7 +20,7 @@ async fn marker_left() {
     let first = r#"{"covered": ["REQ-001", "REQ-002"], "written": []}"#;
     let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let model =
-        ScriptedModel::answering([first, repaired]).calling(1, [edit_files(&[fill_function()])]);
+        ScriptedModel::answering([first, repaired]).calling(1, [edit_files([fill_function()])]);
 
     let report =
         OMNIA.build_slice(&project, &model, &slice).await.expect("the filled tree is accepted");
@@ -58,7 +58,7 @@ async fn scenario_check() {
     let model = ScriptedModel::answering([first, first, repaired])
         .calling(
             0,
-            [edit_files(&[(
+            [edit_files([Edit::new(
                 "crates/orders/src/reading.rs",
                 OMNIA_HANDLER_MARKER,
                 OMNIA_HANDLER_FILLED,
@@ -66,11 +66,19 @@ async fn scenario_check() {
         )
         .calling(
             1,
-            [edit_files(&[("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, half_filled)])],
+            [edit_files([Edit::new(
+                "crates/orders/tests/reading.rs",
+                OMNIA_TEST_MARKER,
+                half_filled,
+            )])],
         )
         .calling(
             2,
-            [edit_files(&[("crates/orders/tests/reading.rs", half_filled, OMNIA_TEST_FILLED)])],
+            [edit_files([Edit::new(
+                "crates/orders/tests/reading.rs",
+                half_filled,
+                OMNIA_TEST_FILLED,
+            )])],
         );
 
     let report = OMNIA
@@ -118,14 +126,22 @@ async fn scenario_check() {
         let model = ScriptedModel::answering([report, report])
             .calling(
                 0,
-                [edit_files(&[
-                    ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                    ("crates/orders/tests/reading.rs", &attributed_marker, OMNIA_TEST_FILLED),
+                [edit_files([
+                    Edit::new(
+                        "crates/orders/src/reading.rs",
+                        OMNIA_HANDLER_MARKER,
+                        OMNIA_HANDLER_FILLED,
+                    ),
+                    Edit::new(
+                        "crates/orders/tests/reading.rs",
+                        &attributed_marker,
+                        OMNIA_TEST_FILLED,
+                    ),
                 ])],
             )
             .calling(
                 1,
-                [edit_files(&[(
+                [edit_files([Edit::new(
                     "crates/orders/tests/reading.rs",
                     OMNIA_TEST_FILLED,
                     &attributed_filled,
@@ -170,14 +186,22 @@ async fn scenario_check() {
         let model = ScriptedModel::answering([report, report])
             .calling(
                 0,
-                [edit_files(&[
-                    ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                    ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, with_placeholder),
+                [edit_files([
+                    Edit::new(
+                        "crates/orders/src/reading.rs",
+                        OMNIA_HANDLER_MARKER,
+                        OMNIA_HANDLER_FILLED,
+                    ),
+                    Edit::new(
+                        "crates/orders/tests/reading.rs",
+                        OMNIA_TEST_MARKER,
+                        with_placeholder,
+                    ),
                 ])],
             )
             .calling(
                 1,
-                [edit_files(&[(
+                [edit_files([Edit::new(
                     "crates/orders/tests/reading.rs",
                     with_placeholder,
                     OMNIA_TEST_FILLED,
@@ -217,10 +241,10 @@ async fn scenario_check() {
 async fn stray_files() {
     let project = omnia_tree().await;
     let written = [
-        ("NOTES.md", "# Working notes\n"),
-        ("crates/common/src/orders.rs", "//! Misplaced.\n"),
-        ("crates/orders/src/pricing.rs", "//! Prices an order.\n"),
-        ("Cargo.lock", "# generated\n"),
+        File::new("NOTES.md", "# Working notes\n"),
+        File::new("crates/common/src/orders.rs", "//! Misplaced.\n"),
+        File::new("crates/orders/src/pricing.rs", "//! Prices an order.\n"),
+        File::new("Cargo.lock", "# generated\n"),
     ];
     let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/src/pricing.rs", "NOTES.md", "crates/common/src/orders.rs"]}"#;
     let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/src/pricing.rs"]}"#;
@@ -228,12 +252,12 @@ async fn stray_files() {
         .calling(
             0,
             [
-                write_files(&written),
-                edit_files(&[fill_function()]),
+                write_files(written),
+                edit_files([fill_function()]),
                 declare_module("orders", "reading", "pricing"),
             ],
         )
-        .calling(1, [delete_files(&["NOTES.md", "crates/common/src/orders.rs"])]);
+        .calling(1, [delete_files(["NOTES.md", "crates/common/src/orders.rs"])]);
 
     let report = OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -307,12 +331,19 @@ async fn static_drift() {
     let first = common.lines().next().expect("the common entry opens with a line");
     let runtime = omnia_seed("examples/runtime.rs");
     let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(0, [edit_files(&[("crates/common/src/lib.rs", first, "//! Edited by a repair.")])])
+        .calling(
+            0,
+            [edit_files([Edit::new("crates/common/src/lib.rs", first, "//! Edited by a repair.")])],
+        )
         .calling(
             1,
             [
-                write_files(&[("examples/runtime.rs", &runtime)]),
-                edit_files(&[("crates/common/src/lib.rs", "//! Edited by a repair.", first)]),
+                write_files([File::new("examples/runtime.rs", &runtime)]),
+                edit_files([Edit::new(
+                    "crates/common/src/lib.rs",
+                    "//! Edited by a repair.",
+                    first,
+                )]),
             ],
         );
 
@@ -347,8 +378,11 @@ async fn root_manifest() {
     let report =
         r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "Cargo.toml"]}"#;
     let model = ScriptedModel::answering([report, report])
-        .calling(0, [edit_files(&[fill_function(), ("Cargo.toml", OMNIA_PIN, OMNIA_PIN_EDITED)])])
-        .calling(1, [edit_files(&[("Cargo.toml", OMNIA_PIN_EDITED, OMNIA_PIN)])]);
+        .calling(
+            0,
+            [edit_files([fill_function(), Edit::new("Cargo.toml", OMNIA_PIN, OMNIA_PIN_EDITED)])],
+        )
+        .calling(1, [edit_files([Edit::new("Cargo.toml", OMNIA_PIN_EDITED, OMNIA_PIN)])]);
 
     let report = OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -395,7 +429,7 @@ async fn verify_process() {
     project.write("crates/orders/tests/runner.rs", "#[test]\nfn run() {}\n");
     let removed =
         ["crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/orders/src/main_loop.rs"];
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(1, [delete_files(&removed)]);
+    let model = ScriptedModel::answering([PASSED, PASSED]).calling(1, [delete_files(removed)]);
 
     let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -437,7 +471,7 @@ async fn dangling_crate() {
         manifest.lines().position(|line| line == start_path.trim_end()).expect("the line") + 1;
     project.write("Cargo.toml", &manifest);
     let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files(&[("Cargo.toml", start_path, "")])]);
+        .calling(1, [edit_files([Edit::new("Cargo.toml", start_path, "")])]);
 
     let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -494,10 +528,10 @@ async fn old_settings() {
                   &settings.token, &region);\n    Ok(Json(ReadOutput {}))\n";
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[
-            ("crates/orders/src/reading.rs", key, settings),
-            ("crates/orders/src/reading.rs", reads, loaded),
-            (
+        [edit_files([
+            Edit::new("crates/orders/src/reading.rs", key, settings),
+            Edit::new("crates/orders/src/reading.rs", reads, loaded),
+            Edit::new(
                 "crates/orders/src/reading.rs",
                 imported,
                 "use omnia_sdk::{Handlers, Result, Settings, config};\n",
@@ -548,22 +582,25 @@ async fn old_settings() {
 )]
 async fn build_process() {
     let project = omnia_tree().await;
-    let written = [(
+    let written = [File::new(
         "crates/orders/src/runner.rs",
         "//! Runs the process (`fn start` in `struct App`).\n\n/// Run it.\npub fn run() {\n    \
          loop {}\n}\n",
     )];
-    let listed =
-        ("crates/orders/src/lib.rs", "pub mod reading;\n", "pub mod reading;\npub mod runner;\n");
+    let listed = Edit::new(
+        "crates/orders/src/lib.rs",
+        "pub mod reading;\n",
+        "pub mod reading;\npub mod runner;\n",
+    );
     let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/reading.rs", "crates/orders/src/runner.rs"]}"#;
     let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/reading.rs"]}"#;
     let model = ScriptedModel::answering([first, repaired])
-        .calling(0, [write_files(&written), edit_files(&[fill_function(), listed])])
+        .calling(0, [write_files(written), edit_files([fill_function(), listed])])
         .calling(
             1,
             [
-                edit_files(&[("crates/orders/src/lib.rs", "pub mod runner;\n", "")]),
-                delete_files(&["crates/orders/src/runner.rs"]),
+                edit_files([Edit::new("crates/orders/src/lib.rs", "pub mod runner;\n", "")]),
+                delete_files(["crates/orders/src/runner.rs"]),
             ],
         );
 
@@ -591,14 +628,14 @@ async fn build_process() {
         let project = omnia_tree().await;
         let start_path = "start = { path = \"crates/start\" }\n";
         let written = [
-            ("crates/start/Cargo.toml", "[package]\nname = \"start\"\n"),
-            (
+            File::new("crates/start/Cargo.toml", "[package]\nname = \"start\"\n"),
+            File::new(
                 "crates/start/src/lib.rs",
                 "//! The `start` stem.\n\npub mod start;\n\n/// The stem's handlers.\npub fn \
                  handlers() -> omnia_sdk::Handlers {\n    \
                  omnia_sdk::Handlers::from([start::handlers()])\n}\n",
             ),
-            (
+            File::new(
                 "crates/start/src/start.rs",
                 "//! Startup helper.\n\nuse omnia_sdk::{config, keyvalue};\n\npub const \
                  START_BROKER_URL: &str = \"START_BROKER_URL\";\npub const TABLE_KEY: &str = \
@@ -608,7 +645,7 @@ async fn build_process() {
                  keyvalue::default().await?.read(TABLE_KEY).await? {\n        Some(_) => \
                  Ok(Vec::new()),\n        None => Ok(Vec::new()),\n    }\n}\n",
             ),
-            (
+            File::new(
                 "crates/start-prefetch/src/lib.rs",
                 "//! Prefetches stops.\n\nuse omnia_sdk::{identity, keyvalue};\n\n/// Load the \
                  stops into the store.\npub async fn load_stops(stops: &[u8]) -> \
@@ -622,13 +659,13 @@ async fn build_process() {
             .calling(
                 0,
                 [
-                    write_files(&written),
-                    edit_files(&[
+                    write_files(written),
+                    edit_files([
                         fill_function(),
-                        (
+                        Edit::new(
                             "Cargo.toml",
                             OMNIA_PATH_CRATE_ANCHOR,
-                            &format!("{OMNIA_PATH_CRATE_ANCHOR}{start_path}"),
+                            format!("{OMNIA_PATH_CRATE_ANCHOR}{start_path}"),
                         ),
                     ]),
                 ],
@@ -636,8 +673,8 @@ async fn build_process() {
             .calling(
                 1,
                 [
-                    edit_files(&[("Cargo.toml", start_path, "")]),
-                    delete_files(&[
+                    edit_files([Edit::new("Cargo.toml", start_path, "")]),
+                    delete_files([
                         "crates/start/Cargo.toml",
                         "crates/start/src/lib.rs",
                         "crates/start/src/start.rs",
@@ -694,9 +731,12 @@ async fn stem_manifest() {
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[fill_function(), ("crates/orders/Cargo.toml", linted, unlinted)])],
+            [edit_files([
+                fill_function(),
+                Edit::new("crates/orders/Cargo.toml", linted, unlinted),
+            ])],
         )
-        .calling(1, [edit_files(&[("crates/orders/Cargo.toml", unlinted, linted)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/Cargo.toml", unlinted, linted)])]);
 
     OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -728,16 +768,16 @@ async fn stem_manifest() {
         let model = ScriptedModel::answering([report, report])
             .calling(
                 0,
-                [edit_files(&[
-                    ("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, using),
-                    ("crates/orders/Cargo.toml", doubles, widened),
+                [edit_files([
+                    Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, using),
+                    Edit::new("crates/orders/Cargo.toml", doubles, widened),
                 ])],
             )
             .calling(
                 1,
-                [edit_files(&[
-                    ("crates/orders/Cargo.toml", widened, doubles),
-                    ("crates/orders/Cargo.toml", fixed, moved),
+                [edit_files([
+                    Edit::new("crates/orders/Cargo.toml", widened, doubles),
+                    Edit::new("crates/orders/Cargo.toml", fixed, moved),
                 ])],
             );
 
@@ -789,11 +829,14 @@ async fn data_wrapper() {
         )
     };
     let first_tree = module(&format!("{wrapped}\n{direct}"));
-    let written = [("crates/stops/src/client.rs", first_tree.as_str())];
+    let written = [File::new("crates/stops/src/client.rs", &first_tree)];
     let report = r#"{"covered": [], "written": ["crates/stops/src/client.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
-        .calling(0, [write_files(&written), declare_module("stops", "fetching", "client")])
-        .calling(1, [edit_files(&[("crates/stops/src/client.rs", &format!("{wrapped}\n"), "")])]);
+        .calling(0, [write_files(written), declare_module("stops", "fetching", "client")])
+        .calling(
+            1,
+            [edit_files([Edit::new("crates/stops/src/client.rs", format!("{wrapped}\n"), "")])],
+        );
 
     let slice = slice_for("stops-fetching", &["stops.fetch"]);
     let accepted =
@@ -869,11 +912,11 @@ async fn empty_miss() {
         )
     };
     let first_tree = module(empty);
-    let written = [("crates/rates/src/cache.rs", first_tree.as_str())];
+    let written = [File::new("crates/rates/src/cache.rs", &first_tree)];
     let report = r#"{"covered": [], "written": ["crates/rates/src/cache.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
-        .calling(0, [write_files(&written), declare_module("rates", "table", "cache")])
-        .calling(1, [edit_files(&[("crates/rates/src/cache.rs", empty, fetched)])]);
+        .calling(0, [write_files(written), declare_module("rates", "table", "cache")])
+        .calling(1, [edit_files([Edit::new("crates/rates/src/cache.rs", empty, fetched)])]);
 
     let slice = slice_for("rates-table", &["rates.table"]);
     let accepted =
@@ -925,11 +968,11 @@ async fn empty_miss() {
             )
         };
         let first_tree = module(empty);
-        let written = [("crates/zones/src/cache.rs", first_tree.as_str())];
+        let written = [File::new("crates/zones/src/cache.rs", &first_tree)];
         let report = r#"{"covered": [], "written": ["crates/zones/src/cache.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(&written), declare_module("zones", "table", "cache")])
-            .calling(1, [edit_files(&[("crates/zones/src/cache.rs", empty, fetched)])]);
+            .calling(0, [write_files(written), declare_module("zones", "table", "cache")])
+            .calling(1, [edit_files([Edit::new("crates/zones/src/cache.rs", empty, fetched)])]);
 
         let slice = slice_for("zones-table", &["zones.table"]);
         let accepted = OMNIA
@@ -985,11 +1028,11 @@ async fn empty_miss() {
             )
         };
         let first_tree = module(empty);
-        let written = [("crates/zones/src/cache.rs", first_tree.as_str())];
+        let written = [File::new("crates/zones/src/cache.rs", &first_tree)];
         let report = r#"{"covered": [], "written": ["crates/zones/src/cache.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(&written), declare_module("zones", "table", "cache")])
-            .calling(1, [edit_files(&[("crates/zones/src/cache.rs", empty, fetched)])]);
+            .calling(0, [write_files(written), declare_module("zones", "table", "cache")])
+            .calling(1, [edit_files([Edit::new("crates/zones/src/cache.rs", empty, fetched)])]);
 
         let slice = slice_for("zones-table", &["zones.table"]);
         let accepted = OMNIA
@@ -1054,15 +1097,15 @@ async fn empty_miss() {
             )
         };
         let first_tree = module(tail, arm);
-        let written = [("crates/fees/src/cache.rs", first_tree.as_str())];
+        let written = [File::new("crates/fees/src/cache.rs", &first_tree)];
         let report = r#"{"covered": [], "written": ["crates/fees/src/cache.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(&written), declare_module("fees", "table", "cache")])
+            .calling(0, [write_files(written), declare_module("fees", "table", "cache")])
             .calling(
                 1,
-                [edit_files(&[
-                    ("crates/fees/src/cache.rs", tail, fetched),
-                    ("crates/fees/src/cache.rs", arm, loaded),
+                [edit_files([
+                    Edit::new("crates/fees/src/cache.rs", tail, fetched),
+                    Edit::new("crates/fees/src/cache.rs", arm, loaded),
                 ])],
             );
 
@@ -1124,11 +1167,11 @@ async fn empty_miss() {
             )
         };
         let first_tree = module(empty);
-        let written = [("crates/rates/src/cache.rs", first_tree.as_str())];
+        let written = [File::new("crates/rates/src/cache.rs", &first_tree)];
         let report = r#"{"covered": [], "written": ["crates/rates/src/cache.rs"]}"#;
         let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(&written), declare_module("rates", "table", "cache")])
-            .calling(1, [edit_files(&[("crates/rates/src/cache.rs", empty, fetched)])]);
+            .calling(0, [write_files(written), declare_module("rates", "table", "cache")])
+            .calling(1, [edit_files([Edit::new("crates/rates/src/cache.rs", empty, fetched)])]);
 
         let slice = slice_for("rates-table", &["rates.table"]);
         OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
@@ -1176,9 +1219,9 @@ async fn split_stem() {
                   count(items: &[u32]) -> usize {\n    items.len()\n}\n";
     let order_manifest = OMNIA_MANIFEST.replace("orders", "order");
     let split = [
-        ("crates/order/Cargo.toml", order_manifest.as_str()),
-        ("crates/order/src/lib.rs", "//! The `order` stem.\n\npub mod items;\n"),
-        ("crates/order/src/items.rs", module),
+        File::new("crates/order/Cargo.toml", &order_manifest),
+        File::new("crates/order/src/lib.rs", "//! The `order` stem.\n\npub mod items;\n"),
+        File::new("crates/order/src/items.rs", module),
     ];
     let head_path = "order = { path = \"crates/order\" }\n";
     let stem_path = "order-items = { path = \"crates/order-items\" }\n";
@@ -1188,19 +1231,19 @@ async fn split_stem() {
         .calling(
             0,
             [
-                write_files(&split),
-                edit_files(&[(
+                write_files(split),
+                edit_files([Edit::new(
                     "Cargo.toml",
                     OMNIA_PATH_CRATE_ANCHOR,
-                    &format!("{OMNIA_PATH_CRATE_ANCHOR}{head_path}"),
+                    format!("{OMNIA_PATH_CRATE_ANCHOR}{head_path}"),
                 )]),
             ],
         )
         .calling(
             1,
             [
-                edit_files(&[("Cargo.toml", head_path, "")]),
-                delete_files(&[
+                edit_files([Edit::new("Cargo.toml", head_path, "")]),
+                delete_files([
                     "crates/order/Cargo.toml",
                     "crates/order/src/lib.rs",
                     "crates/order/src/items.rs",
@@ -1279,7 +1322,7 @@ async fn stem_unmerged() {
     );
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[(
+        [edit_files([Edit::new(
             "src/lib.rs",
             "Handlers::from([order_items::handlers()])",
             "Handlers::from([order_items::handlers(), orders::handlers()])",
@@ -1347,14 +1390,14 @@ async fn undeclared_part() {
     project.write("src/lib.rs", omnia_root_with_orders());
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[
-            ("crates/orders/src/lib.rs", folded, ""),
-            (
+        [edit_files([
+            Edit::new("crates/orders/src/lib.rs", folded, ""),
+            Edit::new(
                 "crates/orders/src/lib.rs",
                 "pub mod reading;\n",
                 "pub mod pricing;\npub mod reading;\n",
             ),
-            ("crates/orders/src/lib.rs", "{Context, Handlers}", "Handlers"),
+            Edit::new("crates/orders/src/lib.rs", "{Context, Handlers}", "Handlers"),
         ])],
     );
 
@@ -1411,7 +1454,7 @@ async fn topic_unnamed() {
         format!("{OMNIA_PART}\n// A return lands on `topic::ORDER_RETURNED` once stated.\n"),
     );
     let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files(&[("crates/common/src/topic.rs", returned, "")])]);
+        .calling(1, [edit_files([Edit::new("crates/common/src/topic.rs", returned, "")])]);
 
     let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -1465,7 +1508,7 @@ async fn unused_dep() {
          drop(request);\n}\n",
     );
     let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files(&[("crates/orders/Cargo.toml", unused, "")])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])]);
 
     let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -1501,7 +1544,7 @@ async fn unused_dep() {
              tracing::info!(at = %jiff::Timestamp::now(), \"order read, its id a uuid::Uuid\");\n}\n",
         );
         let model = ScriptedModel::answering([PASSED, PASSED])
-            .calling(1, [edit_files(&[("crates/orders/Cargo.toml", unused, "")])]);
+            .calling(1, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])]);
 
         let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
         model.assert_exhausted();
@@ -1557,10 +1600,18 @@ async fn pub_unreached() {
                         Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n\n";
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[
-            ("crates/common/src/topic.rs", charged, &format!("{charged}{OMNIA_TABLE_LINE}")),
-            ("crates/orders/src/publishing.rs", handler, &format!("{registration}{handler}")),
-            (
+        [edit_files([
+            Edit::new(
+                "crates/common/src/topic.rs",
+                charged,
+                format!("{charged}{OMNIA_TABLE_LINE}"),
+            ),
+            Edit::new(
+                "crates/orders/src/publishing.rs",
+                handler,
+                format!("{registration}{handler}"),
+            ),
+            Edit::new(
                 "crates/orders/src/lib.rs",
                 "Handlers::from([])",
                 "Handlers::from([publishing::handlers()])",
@@ -1663,14 +1714,18 @@ async fn swallowed_err() {
     project.write("crates/orders/src/reading.rs", &module);
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[
-            (
+        [edit_files([
+            Edit::new(
                 "crates/orders/src/reading.rs",
                 invalid,
                 "        return Err(bad_request!(\"invalid order\"));\n",
             ),
-            ("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
-            ("crates/orders/src/reading.rs", unsent, "        Err(error) => Err(error),\n"),
+            Edit::new("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
+            Edit::new(
+                "crates/orders/src/reading.rs",
+                unsent,
+                "        Err(error) => Err(error),\n",
+            ),
         ])],
     );
 
@@ -1732,10 +1787,18 @@ async fn swallowed_err() {
         project.write("crates/orders/src/reading.rs", &module);
         let model = ScriptedModel::answering([PASSED, PASSED]).calling(
             1,
-            [edit_files(&[
-                ("crates/orders/src/reading.rs", invalid, "    let order = validate(&input)?;\n"),
-                ("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
-                ("crates/orders/src/reading.rs", unsent, "    notify(&order).await?;\n"),
+            [edit_files([
+                Edit::new(
+                    "crates/orders/src/reading.rs",
+                    invalid,
+                    "    let order = validate(&input)?;\n",
+                ),
+                Edit::new(
+                    "crates/orders/src/reading.rs",
+                    unstored,
+                    "    remember(&order).await?;\n",
+                ),
+                Edit::new("crates/orders/src/reading.rs", unsent, "    notify(&order).await?;\n"),
             ])],
         );
 
@@ -1793,7 +1856,7 @@ async fn swallowed_err() {
         project.write("crates/orders/src/reading.rs", &module);
         let model = ScriptedModel::answering([PASSED, PASSED]).calling(
             1,
-            [edit_files(&[(
+            [edit_files([Edit::new(
                 "crates/orders/src/reading.rs",
                 invalid,
                 "    let order = validate(&input).await?;\n",
@@ -1841,7 +1904,7 @@ async fn format_setting() {
     project.write("crates/orders/src/reading.rs", &module);
     let model = ScriptedModel::answering([PASSED, PASSED]).calling(
         1,
-        [edit_files(&[(
+        [edit_files([Edit::new(
             "crates/orders/src/reading.rs",
             setting,
             "pub(crate) const DATE_FORMAT: &str = \"%d/%m/%Y\";\n",
@@ -1887,13 +1950,16 @@ async fn module_unparsed() {
     let model = ScriptedModel::answering([PASSED, PASSED, PASSED])
         .calling(
             1,
-            [edit_files(&[(
+            [edit_files([Edit::new(
                 "crates/orders/src/reading.rs",
                 unterminated,
                 "    let key = format!(\"orders.{id}\");\n",
             )])],
         )
-        .calling(2, [edit_files(&[("crates/orders/src/reading.rs", "\npub fn run() {}\n", "")])]);
+        .calling(
+            2,
+            [edit_files([Edit::new("crates/orders/src/reading.rs", "\npub fn run() {}\n", "")])],
+        );
 
     let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
@@ -1946,13 +2012,17 @@ async fn unwired_handler() {
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[
-                ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-                ("crates/orders/src/reading.rs", chained, unchained),
-                ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+            [edit_files([
+                Edit::new(
+                    "crates/orders/src/reading.rs",
+                    OMNIA_HANDLER_MARKER,
+                    OMNIA_HANDLER_FILLED,
+                ),
+                Edit::new("crates/orders/src/reading.rs", chained, unchained),
+                Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],
         )
-        .calling(1, [edit_files(&[("crates/orders/src/reading.rs", unchained, chained)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/src/reading.rs", unchained, chained)])]);
 
     let accepted =
         OMNIA.build_slice(&project, &model, &slice).await.expect("the registered handler passes");

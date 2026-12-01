@@ -15,7 +15,9 @@ mod topics;
 #[path = "omnia/types.rs"]
 mod types;
 
-use super::{DesignType, OMNIA, Scenario, Scratch, Slice, routed, scratch, slice_for, text};
+use super::{
+    DesignType, Edit, OMNIA, Scenario, Scratch, Slice, edit_files, routed, scratch, slice_for, text,
+};
 
 // The report of the routed slice's turn: the handler and the test the
 // adapter scaffolded, filled, and the topic table the turn added a constant to.
@@ -334,19 +336,18 @@ fn omnia_slice() -> Slice {
 }
 
 // The edit that fills the function the adapter scaffolded for the default slice.
-const fn fill_function() -> (&'static str, &'static str, &'static str) {
-    ("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED)
+fn fill_function() -> Edit {
+    Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED)
 }
 
 // One `edit_files` call declaring a second module a turn writes under `stem`
 // in the entry the scaffold wrote with the slice's one `pub mod` line, `part`'s.
-fn declare_module(stem: &str, part: &str, module: &str) -> (&'static str, String) {
-    let edit = serde_json::json!({
-        "path": format!("crates/{stem}/src/lib.rs"),
-        "find": format!("pub mod {part};\n"),
-        "replace": format!("pub mod {module};\npub mod {part};\n"),
-    });
-    ("edit_files", serde_json::json!({ "edits": [edit] }).to_string())
+fn declare_module(stem: &str, part: &str, module: &str) -> (String, String) {
+    edit_files([Edit::new(
+        format!("crates/{stem}/src/lib.rs"),
+        format!("pub mod {part};\n"),
+        format!("pub mod {module};\npub mod {part};\n"),
+    )])
 }
 
 // A tree holding every file of the seed, as the engine's holds it once the

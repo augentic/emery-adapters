@@ -2,7 +2,9 @@ use super::{
     OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER,
     assert_parses, omnia_slice, omnia_tree,
 };
-use crate::{OMNIA, Scenario, ScriptedModel, edit_files, files_under, routed, slice_for, text};
+use crate::{
+    Edit, OMNIA, Scenario, ScriptedModel, edit_files, files_under, routed, slice_for, text,
+};
 // A later serial slice of a part (`index > 1`) extends the held module and
 // test file in place: its new path constants, handlers, functions, and
 // ignored scenario tests are appended byte for byte after what the first
@@ -17,9 +19,9 @@ async fn serial_extend() {
     let first_report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
     let first_model = ScriptedModel::answering([first_report]).calling(
         0,
-        [edit_files(&[
-            ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
-            ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+        [edit_files([
+            Edit::new("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
+            Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         ])],
     );
     OMNIA.build_slice(&project, &first_model, &first).await.expect("first slice builds");
@@ -120,7 +122,7 @@ async fn serial_routes() {
     ])
     .calling(
         0,
-        [edit_files(&[(
+        [edit_files([Edit::new(
             "crates/orders/src/reading.rs",
             "REQ-001 orders.validate: the behaviour",
             "pub fn validate() -> Result<()> {\n    Ok(())\n}",
@@ -179,7 +181,7 @@ async fn serial_routes() {
     ])
     .calling(
         0,
-        [edit_files(&[(
+        [edit_files([Edit::new(
             "crates/orders/src/reading.rs",
             "    let handlers = Handlers::new().route(ORDERS_ID, get(read));\n    handlers\n",
             "    Handlers::new().route(ORDERS_ID, get(read)).route(ORDERS_ID, delete(remove))\n",

@@ -1,6 +1,6 @@
-use super::{
-    BRIEF, ClaimKind, INTENT, KEY, ScriptedModel, check_evidence, scratch, value, workspace,
-};
+use super::{ClaimKind, INTENT, Input, KEY, ScriptedModel, check_evidence, scratch};
+
+const BRIEF: &str = "Let users reset passwords by email.";
 
 // The engine's own output and the dot entries an editor or `git` leaves
 // beside the brief are not files of the tree, so the tree is still one file.
@@ -68,9 +68,9 @@ async fn decision() {
     .to_string();
     let model = ScriptedModel::answering([&named, &decided, &decided]);
 
-    let evidence = INTENT.accepted(&workspace(&project), &model).await;
+    let evidence = INTENT.accepted(Input::Workspace(&project), &model).await;
     check_evidence(&evidence);
-    let inline = INTENT.accepted(&value(DIRECTIVE), &model).await;
+    let inline = INTENT.accepted(Input::Value(DIRECTIVE), &model).await;
     check_evidence(&inline);
     model.assert_exhausted();
 
@@ -134,9 +134,9 @@ async fn retire() {
     .to_string();
     let model = ScriptedModel::answering([&named, &retired, &retired]);
 
-    let evidence = INTENT.accepted(&workspace(&project), &model).await;
+    let evidence = INTENT.accepted(Input::Workspace(&project), &model).await;
     check_evidence(&evidence);
-    let inline = INTENT.accepted(&value(DIRECTIVE), &model).await;
+    let inline = INTENT.accepted(Input::Value(DIRECTIVE), &model).await;
     check_evidence(&inline);
     model.assert_exhausted();
 

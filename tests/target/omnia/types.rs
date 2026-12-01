@@ -2,7 +2,7 @@ use super::{
     OMNIA_ZONE_SIGNATURE, OMNIA_ZONES_DATA, OMNIA_ZONES_READER, OMNIA_ZONES_TABLE, assert_parses,
     omnia_tree,
 };
-use crate::{DesignType, OMNIA, ScriptedModel, Slice, slice, text, write_files};
+use crate::{DesignType, File, OMNIA, ScriptedModel, Slice, slice, text, write_files};
 
 // A design type whose signature declares an enumeration in any of the
 // source languages is scaffolded as a `pub enum` over its variants, each
@@ -529,8 +529,8 @@ async fn table_held() {
     let model = ScriptedModel::answering([report]).calling(
         0,
         [
-            write_files(&[("crates/orders/data/zones.json", cut)]),
-            write_files(&[("crates/orders/data/zones.json", OMNIA_ZONES_DATA)]),
+            write_files([File::new("crates/orders/data/zones.json", cut)]),
+            write_files([File::new("crates/orders/data/zones.json", OMNIA_ZONES_DATA)]),
         ],
     );
 

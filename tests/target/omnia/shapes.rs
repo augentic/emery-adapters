@@ -3,8 +3,8 @@ use super::{
     OMNIA_TEST_MARKER, assert_parses, line_of, omnia_function_entry, omnia_slice, omnia_tree,
 };
 use crate::{
-    OMNIA, Scenario, ScriptedModel, correction, edit_files, routed, slice, slice_for, text,
-    write_files,
+    Edit, File, OMNIA, Scenario, ScriptedModel, correction, edit_files, routed, slice, slice_for,
+    text, write_files,
 };
 
 // A handler whose scenarios state a status other than `200` answers the
@@ -149,12 +149,12 @@ async fn settings_laid() {
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
-            [edit_files(&[
-                ("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, loaded),
-                ("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+            [edit_files([
+                Edit::new("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, loaded),
+                Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],
         )
-        .calling(1, [edit_files(&[("crates/orders/tests/reading.rs", seeds, seeded)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/tests/reading.rs", seeds, seeded)])]);
 
     OMNIA.build_slice(&project, &model, &slice).await.expect("the seeded tree is accepted");
     model.assert_exhausted();
@@ -231,8 +231,10 @@ async fn probe() {
     slice.requirements[0].scenarios[0].when = "GET /health/ready is called".to_owned();
     slice.requirements[0].scenarios[0].then = "the store's readiness is answered".to_owned();
     slice.name = "health".to_owned();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#])
-        .calling(0, [write_files(&[("crates/health/src/health.rs", "//! Written over.\n")])]);
+    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]).calling(
+        0,
+        [write_files([File::new("crates/health/src/health.rs", "//! Written over.\n")])],
+    );
 
     OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
     model.assert_exhausted();
@@ -294,7 +296,7 @@ async fn probe() {
         slice.requirements[0].trigger = Some(routed("GET", "/health/ready"));
         slice.name = "health".to_owned();
         let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#])
-            .calling(0, [write_files(&[("crates/health/Cargo.toml", &held)])]);
+            .calling(0, [write_files([File::new("crates/health/Cargo.toml", &held)])]);
 
         OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
         model.assert_exhausted();

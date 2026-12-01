@@ -1,8 +1,11 @@
 use super::{
-    PYTHON, ScriptedModel, answer, checked, claim, decision, declared, fixture, inlined, inventory,
-    modules, prompt, py_bulk, scratch, signature, surfaces, system, table_claim, tree, turn_for,
-    workspace,
+    Input, PYTHON, ScriptedModel, answer, checked, claim, decision, declared, fixture, inlined,
+    inventory, modules, padded, scratch, signature, surfaces, table_claim, tree, turn_for,
 };
+
+fn bulk(project: &super::Scratch, file: &str, head: &str) {
+    padded(project, file, head, "# padding\n");
+}
 
 // A FastAPI service the way one is written: the entry includes two routers
 // under a prefix, each router declares its routes under a package's
@@ -149,7 +152,7 @@ async fn stem() {
 async fn closure() {
     let project = scratch();
     modules(&project, &PY_APP);
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     let survey = py_app_inventory();
     let neutral = decision();
     let answer = answer();
@@ -1385,9 +1388,9 @@ async fn start_stem() {
     let seen = model.seen();
     assert_eq!(seen.len(), 4, "two survey rounds, one seam, one for the inline value");
     for request in &seen[..2] {
-        system(request, prompt::survey(emery_python::PROSE));
+        PYTHON.leads(request, "survey.md");
     }
-    system(&seen[2], prompt::extract(emery_python::PROSE));
+    PYTHON.leads(&seen[2], "extract.md");
     let exchanges = model.exchanges();
     let finding = exchanges[0].outcome.as_ref().expect_err("the `start` stem is refused");
     assert!(
@@ -1837,7 +1840,7 @@ async fn type_tables() {
     .to_string();
     let model = ScriptedModel::answering([&survey, &answered]);
 
-    let evidence = PYTHON.accepted(&workspace(&project), &model).await;
+    let evidence = PYTHON.accepted(Input::Workspace(&project), &model).await;
     model.assert_exhausted();
 
     assert_eq!(
@@ -2358,7 +2361,7 @@ async fn class_anchors() {
 async fn stated_tests() {
     let project = scratch();
     modules(&project, &PY_APP);
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     modules(
         &project,
         &[
@@ -2424,7 +2427,7 @@ async fn stated_tests() {
 async fn type_checking() {
     let project = scratch();
     modules(&project, &PY_APP);
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     modules(
         &project,
         &[
@@ -2475,7 +2478,7 @@ async fn type_checking() {
                 ("app/audit.py", "class Auditor:\n    pass\n"),
             ],
         );
-        py_bulk(
+        bulk(
             &project,
             "app/store/__init__.py",
             "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from ..audit import *\n\npool \
@@ -2513,7 +2516,7 @@ async fn type_checking() {
 async fn relative_typing() {
     let project = scratch();
     modules(&project, &PY_APP);
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     modules(
         &project,
         &[
@@ -2582,7 +2585,7 @@ async fn unresolved() {
     let project = scratch();
     modules(&project, &PY_APP);
     project.write("app/services/orders.py", ORDERS);
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     let survey = py_app_inventory();
     let neutral = decision();
     let answer = answer();
@@ -2968,7 +2971,7 @@ async fn dynamic() {
             ("app/plugins/urban.py", "ZONE = 0\n"),
         ],
     );
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     let survey = py_app_inventory();
     let neutral = decision();
     let answer = answer();
@@ -3024,7 +3027,7 @@ async fn skipped_import() {
     );
     project.write("tests/__init__.py", "");
     project.write("tests/factories.py", "def order_body() -> dict:\n    return {\"sku\": \"a\"}\n");
-    py_bulk(&project, "app/db.py", "pool = \"o-1\"\n");
+    bulk(&project, "app/db.py", "pool = \"o-1\"\n");
     let survey = py_app_inventory();
     let neutral = decision();
     let answer = answer();
@@ -3223,7 +3226,7 @@ async fn one_module() {
     ];
     let project = scratch();
     tree(&project, &REFUSED);
-    py_bulk(
+    bulk(
         &project,
         "src/orders.py",
         "class OrderService:\n    def create(self, body: dict) -> dict:\n        return {\"body\": \
@@ -3291,7 +3294,7 @@ async fn no_surface() {
                 ("src/helpers/util/format.py", "SEPARATOR = \", \"\n"),
             ],
         );
-        py_bulk(&project, "src/helpers/lib/db.py", "pool = 1\n");
+        bulk(&project, "src/helpers/lib/db.py", "pool = 1\n");
         let survey = inventory(
             &[],
             &[
