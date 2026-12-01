@@ -375,9 +375,9 @@ impl Stem {
             return;
         }
         if self.module.held {
-            let (next, unanchored) = self.extend_module(self.module.text());
-            self.module.extend(next);
-            self.unanchored_registrations = unanchored;
+            let extended = self.extend_module(self.module.text());
+            self.module.extend(extended.text);
+            self.unanchored_registrations = extended.unanchored;
         }
         if let Some(tests) = self.tests.as_ref().filter(|file| file.held) {
             let next = self.extend_tests(tests.text());
