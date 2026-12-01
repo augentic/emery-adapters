@@ -1,7 +1,6 @@
-//! Prepares what a build turn reads of the scaffold: the brief — each stem's
-//! files and lines, the design types laid, the markers to fill, the check —
-//! and, apart from it, the reference passages the slice's shapes need, with
-//! the guarded files and the laid design types beside them.
+//! Prepares what a build turn reads of the scaffold: the slice brief, the
+//! reference passages its shapes select, the guarded files, and the laid
+//! design types.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -12,18 +11,12 @@ use super::gate::{self, Gating};
 use super::lists::{Line, Placement};
 use super::names::escape;
 use super::reference::{self, Gate, Laid, Needs, Wire};
+use super::settings::Settings;
 use super::stem::{Consumer, Handler, Kind, Stem};
 use super::{Scaffold, registration, render, trigger};
 use crate::layout::{CHECK, ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
 
-const HELD: &str =
-    "The tree already held it, so nothing was written over it; read it for what stands.";
-
 impl Scaffold {
-    // The brief and, apart from it, the passages the slice's shapes select
-    // from the references, so the SDK renders the brief as the slice's own
-    // text and the passages after it as no text of the slice; the guarded
-    // files and the laid design types beside them.
     pub fn prepare(&self, docs: &[Doc]) -> target::Scaffold {
         let mut budget = Budget { left: INLINE_BYTES };
         let brief = self.brief(&mut budget);
@@ -48,23 +41,22 @@ impl Scaffold {
                 text,
                 "The design says the inbound stream's payload is {wire}: a consumer this slice \
                  registers goes through `.topic_with(topic::<NAME>, <handler>, decode)` over a \
-                 `fn decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of \
-                 the part that reads the payload through the format's `serde` reader{reader}, \
-                 since `.topic(..)` decodes JSON and refuses every delivery of another format.\n",
-                wire = wire.name(),
+                 `{decoder}` of the part that reads the payload through the format's `serde` \
+                 reader{reader}, since `.topic(..)` decodes JSON and refuses every delivery of \
+                 another format.\n",
+                decoder = Wire::decoder("<Input>"),
                 reader = wire.reader()
             );
         }
         self.brief_inbound(&mut text);
         if !self.plan.start.is_empty() {
-            let _ = write!(
+            let _ = writeln!(
                 text,
                 "The `start` stem ({}): the seed and the host are `start`, so nothing was \
                  scaffolded for it; cover what they satisfy and leave the rest out, as the \
-                 guardrails' table says.",
+                 guardrails' table says.\n",
                 self.plan.start.join(", ")
             );
-            text.push_str("\n\n");
         }
         self.brief_rules(&mut text);
         self.brief_gate(&mut text);
@@ -92,7 +84,10 @@ impl Scaffold {
     // Each table's data file the scaffold wrote or found for the stem, and
     // the fn compiling it in, so the rows are read and never typed again.
     fn brief_data(&self, stem: &Stem, text: &mut String) {
-        for data in stem.data.iter().filter(|_| stem.module.laid()) {
+        if !stem.module.laid() {
+            return;
+        }
+        for data in &stem.data {
             let origin = if self.written.contains(&data.path) { "scaffolded" } else { "held" };
             let _ = writeln!(
                 text,
@@ -158,12 +153,9 @@ impl Scaffold {
     }
 
     // The rules every route obeys, where the slice lays a handler and the
-    // design or the part's plan entry speaks of them: that they are this
-    // part's since no `start` crate applies them, the design's paragraphs on
-    // them, and the functions other stems export for them.
+    // design or the part's plan entry speaks of them.
     fn brief_rules(&self, text: &mut String) {
-        let lays_handlers = self.plan.stems.iter().any(|stem| !stem.handlers.is_empty());
-        if !lays_handlers || self.plan.rules.is_empty() {
+        if !self.lays_handlers() || self.plan.rules.is_empty() {
             return;
         }
         text.push_str(
@@ -214,11 +206,11 @@ impl Scaffold {
     // none applies.
     fn brief_gate(&self, text: &mut String) {
         let Some(gate) = &self.plan.gate else { return };
+        let prefix = escape(&gate.prefix);
         let mut gated = false;
         for stem in &self.plan.stems {
             let Some(gating) = &stem.gating else { continue };
             gated = true;
-            let prefix = escape(&gate.prefix);
             let calling = format!(
                 "every handler of this slice under `{prefix}` takes `headers: HeaderMap`, calls \
                  `{}(&headers).await?` before anything else, and answers \
@@ -231,13 +223,11 @@ impl Scaffold {
             match &gating.source {
                 gate::Source::Laid => {
                     let settings = gate.settings.as_ref().map_or_else(String::new, |settings| {
-                        let keys: Vec<String> =
-                            settings.keys().map(|key| format!("`{key}`")).collect();
                         format!(
                             " and `{}` over {}, which `backends()` seeds in every test file \
                              under `{prefix}`",
                             settings.name,
-                            listed(&keys)
+                            setting_keys(settings)
                         )
                     });
                     let _ = writeln!(
@@ -291,19 +281,19 @@ impl Scaffold {
                 }
             }
         }
-        if !gated && self.plan.stems.iter().any(|stem| !stem.handlers.is_empty()) {
+        if !gated && self.lays_handlers() {
             let _ = writeln!(
                 text,
-                "The gate under `{}` the design's rules spell guards none of this slice's \
+                "The gate under `{prefix}` the design's rules spell guards none of this slice's \
                  routes, so none is laid here and no handler of this slice calls one.\n",
-                escape(&gate.prefix)
             );
         }
     }
 
-    // The one shell command the turn checks the tree with: the slice's
-    // packages under clippy and their tests, then the guest check and the
-    // formatter over the workspace.
+    fn lays_handlers(&self) -> bool {
+        self.plan.stems.iter().any(|stem| !stem.handlers.is_empty())
+    }
+
     fn check(&self) -> String {
         let packages: Vec<String> =
             self.plan.stems.iter().map(|stem| format!("-p {}", stem.package())).collect();
@@ -347,12 +337,12 @@ impl Scaffold {
         }
         let needs = Needs {
             laid,
-            roles: self.plan.roles.clone(),
-            idioms: self.plan.idioms.clone(),
+            roles: &self.plan.roles,
+            idioms: &self.plan.idioms,
         };
         let mut quoted = String::new();
         for passage in reference::passages(docs, &needs) {
-            let body = if passage.code {
+            let body = if passage.is_code {
                 render::fenced("rust", &passage.text)
             } else {
                 format!("{}\n", passage.text)
@@ -402,6 +392,14 @@ fn listed(items: &[String]) -> String {
         [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
     }
 }
+
+fn setting_keys(settings: &Settings) -> String {
+    let keys: Vec<String> = settings.keys().map(|key| format!("`{key}`")).collect();
+    listed(&keys)
+}
+
+const HELD: &str =
+    "The tree already held it, so nothing was written over it; read it for what stands.";
 
 impl Stem {
     fn brief_files(&self, budget: &mut Budget, text: &mut String) {
@@ -483,9 +481,6 @@ impl Stem {
         self.brief_lines(text);
     }
 
-    // The clause after the manifest's origin naming the topic table's crate
-    // laid among its dependencies and what for, or nothing for a part that
-    // names no topic.
     // The stem's `[dependencies]` lines beyond the fixed four, each with how
     // the manifest came to hold it and what for.
     fn brief_dependencies(&self) -> String {
@@ -518,8 +513,7 @@ impl Stem {
         format!(", {}", listed(&spelled))
     }
 
-    // How many crates the manifest names as scaffolded, in words.
-    fn brief_dependency_count(&self) -> &'static str {
+    fn brief_dependency_count(&self) -> &str {
         match STEM_DEPENDENCIES.len() + self.dependencies().len() {
             4 => "four",
             5 => "five",
@@ -649,11 +643,8 @@ impl Stem {
         text.push('\n');
     }
 
-    // The settings struct laid from the keys the slice spells, what to load
-    // it with, and where its values are seeded.
     fn brief_settings(&self, text: &mut String) {
         let Some(settings) = &self.settings else { return };
-        let keys: Vec<String> = settings.keys().map(|key| format!("`{key}`")).collect();
         let _ = writeln!(
             text,
             "The settings `{}` in `{}` read {}, as the slice spells them: load them with \
@@ -663,7 +654,7 @@ impl Stem {
              tests' `backends()`.\n",
             settings.name,
             self.module.path,
-            listed(&keys),
+            setting_keys(settings),
             settings.name
         );
     }
@@ -792,30 +783,17 @@ impl Stem {
 }
 
 impl Consumer {
-    // The clause of the consumer's entry on its decoder: the format the
-    // design names with the reader for it, else the conditional.
     fn decoder_hint(&self, wire: Option<Wire>) -> String {
-        wire.map_or_else(
-            || {
-                format!(
-                    "Where the payload is not JSON, register it through `.topic_with(topic::{}, \
-                     {}, decode)` instead, over a `fn decode(delivery: &Delivery) -> \
-                     omnia_sdk::Result<{}>` of the part.",
-                    self.constant, self.name, self.input
-                )
-            },
-            |wire| {
-                format!(
-                    "The design says the payload is {}, so register it through \
-                     `.topic_with(topic::{}, {}, decode)` instead, over a `fn decode(delivery: \
-                     &Delivery) -> omnia_sdk::Result<{}>` of the part{}.",
-                    wire.name(),
-                    self.constant,
-                    self.name,
-                    self.input,
-                    wire.reader()
-                )
-            },
+        let (lead, reader) = wire.map_or_else(
+            || ("Where the payload is not JSON,".to_owned(), String::new()),
+            |wire| (format!("The design says the payload is {wire}, so"), wire.reader()),
+        );
+        format!(
+            "{lead} register it through `.topic_with(topic::{}, {}, decode)` instead, over a `{}` \
+             of the part{reader}.",
+            self.constant,
+            self.name,
+            Wire::decoder(&self.input),
         )
     }
 }
@@ -837,8 +815,6 @@ impl Handler {
         )
     }
 
-    // The types the turn fills with the wire's fields: the input where the
-    // method carries a body, and the output.
     fn filled(&self) -> String {
         self.input.as_ref().map_or_else(
             || format!("`{}`", self.output),
@@ -846,8 +822,6 @@ impl Handler {
         )
     }
 
-    // How the handler's `Ok` reaches the wire, and where another status is
-    // set.
     fn status_hint(&self) -> String {
         if self.status {
             format!(
@@ -867,7 +841,6 @@ impl Handler {
         }
     }
 
-    // How the path's parameters reach the body, where the route has any.
     fn params_hint(&self) -> String {
         if self.params.is_empty() {
             return String::new();
