@@ -1,26 +1,37 @@
 //! Compares `omnia` builds against a case's reference: a vendored guest with its
 //! replay fixtures, or the source's behaviour recorded as HTTP scenarios.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display, Formatter, Write as _};
+mod manifest;
+mod oracle;
+mod shape;
+mod spec;
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::fidelity::{HostCheck, files_under, host_check};
+use self::manifest::{HARNESS, HarnessKind, Manifest, StageError};
+use self::oracle::Oracle;
+use self::shape::{Measure, Shape, config_seed, inbound_candidates, read_or_empty};
+use self::spec::{Auth, SPEC, Spec, check_scenario};
+use crate::fidelity::host_check;
 
-// The reference a case names, located under the repository root.
+const GROUPS: [&str; 2] = ["static", "replay"];
+
 pub struct Reference {
     dir: PathBuf,
     name: String,
     kind: Kind,
 }
+
 impl Reference {
-    // The reference `named` relative to `root`, where its tree exists; one
-    // the root lacks is reported and left out, since a reference is
-    // vendored beside its fixture and may be absent.
+    // Missing reference directories are skipped with a warning because
+    // vendored references are optional alongside a case's fixture.
     pub fn locate(root: &Path, named: Option<&str>) -> Option<Self> {
         let name = named?;
         let dir = root.join(name);
@@ -45,16 +56,14 @@ impl Reference {
         })
     }
 
-    // The built tree at `export` measured against a reference guest, and
-    // the reference's fixtures or scenarios driven through the built guest.
     pub fn compare(&self, export: &Path) -> io::Result<Comparison> {
         let built = Shape::read(export)?;
         let (measures, staged) = match &self.kind {
             Kind::Guest => {
                 let reference = Shape::read(&self.dir)?;
-                (built.against(&reference), self.stage(export, &built)?)
+                (built.against(&reference), self.stage(export, &built))
             }
-            Kind::Scenarios(spec) => (Vec::new(), self.stage_scenarios(export, &built, spec)?),
+            Kind::Scenarios(spec) => (Vec::new(), self.stage_scenarios(export, &built, spec)),
         };
         let (oracle, log) = match staged {
             Ok(fixtures) => {
@@ -70,7 +79,8 @@ impl Reference {
                     (Oracle::read(&compiled, fixtures), compiled.output)
                 }
             }
-            Err(why) => (Oracle::not_run(why), String::new()),
+            Err(StageError::Unstaged(why)) => (Oracle::not_run(why), String::new()),
+            Err(StageError::Io(error)) => return Err(error),
         };
         Ok(Comparison {
             name: self.name.clone(),
@@ -80,177 +90,133 @@ impl Reference {
         })
     }
 
-    // Every recorded fixture of the reference, as `<group>/<name>` and its
-    // path, the groups being `static` and `replay` under any crate's `data/`.
-    fn fixtures(&self) -> io::Result<Vec<(String, PathBuf)>> {
+    fn fixtures(&self) -> io::Result<Vec<FixtureFile>> {
         let mut found = Vec::new();
         let crates = self.dir.join("crates");
         for entry in fs::read_dir(&crates).into_iter().flatten() {
             let data = entry?.path().join("data");
             for group in GROUPS {
-                let Ok(entries) = fs::read_dir(data.join(group)) else {
-                    continue;
-                };
-                for entry in entries {
-                    let path = entry?.path();
-                    if path.extension().is_some_and(|extension| extension == "json")
-                        && let Some(stem) = path.file_stem()
-                    {
-                        found.push((format!("{group}/{}", stem.to_string_lossy()), path));
-                    }
+                for file in json_files(&data.join(group))? {
+                    found.push(FixtureFile {
+                        name: format!("{group}/{}", file.stem),
+                        path: file.path,
+                    });
                 }
             }
         }
-        found.sort();
+        found.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(found)
     }
 
-    // The harness written into the export: the fixtures copied under
-    // `oracle/`, the settings the harness reads, the dev-dependencies it
-    // needs, and the test itself; `Err` names why it cannot run there.
-    fn stage(&self, export: &Path, built: &Shape) -> io::Result<Result<usize, String>> {
+    fn stage(&self, export: &Path, built: &Shape) -> Result<usize, StageError> {
         let fixtures = self.fixtures()?;
         if fixtures.is_empty() {
-            return Ok(Err(format!(
+            return Err(StageError::unstaged(format!(
                 "`{}` holds no fixtures under `crates/*/data/{{static,replay}}/`",
                 self.name
             )));
         }
-        let manifest = match Manifest::read(export, &[])? {
-            Ok(manifest) => manifest,
-            Err(why) => return Ok(Err(why)),
-        };
+        let manifest = Manifest::read(export, HarnessKind::Fixtures)?;
 
-        // the fixtures and the settings
+        // copy recorded fixtures and write oracle settings
         let oracle = export.join("oracle");
         for group in GROUPS {
             fs::create_dir_all(oracle.join(group))?;
         }
-        let mut loaded = Vec::with_capacity(fixtures.len());
-        for (name, path) in &fixtures {
-            fs::copy(path, oracle.join(format!("{name}.json")))?;
-            let fixture: Value = serde_json::from_str(&fs::read_to_string(path)?)
-                .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
-            loaded.push(serde_json::json!({
-                "name": name,
-                "fixture": fixture,
-            }));
+        let count = fixtures.len();
+        let mut loaded = Vec::with_capacity(count);
+        for file in fixtures {
+            fs::copy(&file.path, oracle.join(format!("{}.json", file.name)))?;
+            loaded.push(StagedFixture {
+                name: file.name,
+                fixture: read_json(&file.path)?,
+            });
         }
         let config = config_seed(&built.config);
-        let settings = serde_json::json!({
-            "inbound": inbound_candidates(&built.topics, &config),
-            "config": config,
-            "fixtures": loaded,
-        });
-        fs::write(oracle.join("oracle.json"), serde_json::to_string_pretty(&settings)?)?;
+        let settings = FixtureOracle {
+            inbound: inbound_candidates(&built.topics, &config),
+            config,
+            fixtures: loaded,
+        };
+        write_oracle_json(&oracle, &settings)?;
 
-        manifest.write_harness(export, FIXTURE_HARNESS)?;
-        Ok(Ok(fixtures.len()))
+        manifest.write_harness(export)?;
+        Ok(count)
     }
 
-    // Every recorded scenario of the reference, as `<group>/<name>` and its
-    // JSON, in path order: `scenarios/<group>/<name>.json`.
-    fn scenarios(&self) -> io::Result<Vec<(String, Value)>> {
+    fn scenarios(&self) -> io::Result<Vec<ScenarioFile>> {
         let mut found = Vec::new();
         for group in fs::read_dir(self.dir.join("scenarios")).into_iter().flatten() {
             let group = group?.path();
             if !group.is_dir() {
                 continue;
             }
-            let group_name = group.file_name().map(|name| name.to_string_lossy().into_owned());
-            for entry in fs::read_dir(&group)? {
-                let path = entry?.path();
-                if path.extension().is_some_and(|extension| extension == "json")
-                    && let Some(stem) = path.file_stem()
-                {
-                    let scenario: Value = serde_json::from_str(&fs::read_to_string(&path)?)
-                        .map_err(|error| {
-                            io::Error::other(format!("{}: {error}", path.display()))
-                        })?;
-                    found.push((
-                        format!(
-                            "{}/{}",
-                            group_name.clone().unwrap_or_default(),
-                            stem.to_string_lossy()
-                        ),
-                        scenario,
-                    ));
-                }
+            let group_name = group.file_name().map_or_default(|name| name.to_string_lossy());
+            for file in json_files(&group)? {
+                found.push(ScenarioFile {
+                    name: format!("{group_name}/{}", file.stem),
+                    value: read_json(&file.path)?,
+                });
             }
         }
-        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(found)
     }
 
-    // The scenario harness written into the export: `oracle/oracle.json`
-    // carrying the scenarios, the schema and seeds of the store, the
-    // upstream answers, and the configuration, with the dev-dependencies
-    // the harness reads and the test itself; `Err` names why it cannot run.
     fn stage_scenarios(
         &self, export: &Path, built: &Shape, spec: &Spec,
-    ) -> io::Result<Result<usize, String>> {
+    ) -> Result<usize, StageError> {
         let scenarios = self.scenarios()?;
         if scenarios.is_empty() {
-            return Ok(Err(format!(
+            return Err(StageError::unstaged(format!(
                 "`{}` holds no scenarios under `scenarios/<group>/`",
                 self.name
             )));
         }
-        for (name, scenario) in &scenarios {
-            if let Err(why) = check_scenario(scenario) {
-                return Ok(Err(format!("scenario `{name}` {why}")));
-            }
+        for scenario in &scenarios {
+            check_scenario(&scenario.value).map_err(|why| {
+                StageError::unstaged(format!("scenario `{}` {why}", scenario.name))
+            })?;
         }
-        let manifest = match Manifest::read(export, &SCENARIO_DEPENDENCIES)? {
-            Ok(manifest) => manifest,
-            Err(why) => return Ok(Err(why)),
-        };
+        let manifest = Manifest::read(export, HarnessKind::Scenarios)?;
 
-        // the store's schema and seeds, and the upstream's default answers
+        // store schema, seed tables, and default upstream responses
         let schema = read_or_empty(&self.dir.join("schema.sql"));
         let mut tables = serde_json::Map::new();
-        for entry in fs::read_dir(self.dir.join("seed/tables")).into_iter().flatten() {
-            let path = entry?.path();
-            if path.extension().is_some_and(|extension| extension == "json")
-                && let Some(table) = path.file_stem()
-            {
-                let rows: Value = serde_json::from_str(&fs::read_to_string(&path)?)
-                    .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
-                tables.insert(table.to_string_lossy().into_owned(), rows);
-            }
+        for file in json_files(&self.dir.join("seed/tables"))? {
+            tables.insert(file.stem, read_json(&file.path)?);
         }
-        let http: Value = match fs::read_to_string(self.dir.join("seed/http.json")) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|error| io::Error::other(format!("seed/http.json: {error}")))?,
-            Err(_) => Value::Object(serde_json::Map::new()),
-        };
+        let http_path = self.dir.join("seed/http.json");
+        let http =
+            if http_path.is_file() { read_json(&http_path)? } else { serde_json::Map::new() };
 
-        // the settings
+        // write oracle settings and harness
+        let count = scenarios.len();
+        let staged = scenarios
+            .into_iter()
+            .map(|mut scenario| StagedScenario {
+                name: scenario.name,
+                seed: scenario.value.get_mut("seed").map_or(Value::Null, Value::take),
+                steps: scenario.value["steps"].take(),
+            })
+            .collect();
         let oracle = export.join("oracle");
         fs::create_dir_all(&oracle)?;
-        let settings = serde_json::json!({
-            "config": scenario_config(&spec.config, &spec.auth.token, &built.config),
-            "auth": spec.auth,
-            "schema": schema,
-            "tables": tables,
-            "http": http,
-            "scenarios": scenarios
-                .iter()
-                .map(|(name, scenario)| {
-                    serde_json::json!({
-                        "name": name,
-                        "seed": scenario.get("seed").cloned().unwrap_or(Value::Null),
-                        "steps": scenario["steps"],
-                    })
-                })
-                .collect::<Vec<Value>>(),
-        });
-        fs::write(oracle.join("oracle.json"), serde_json::to_string_pretty(&settings)?)?;
+        let settings = ScenarioOracle {
+            config: spec.config_seed(&built.config),
+            auth: &spec.auth,
+            schema,
+            tables,
+            http,
+            scenarios: staged,
+        };
+        write_oracle_json(&oracle, &settings)?;
 
-        manifest.write_harness(export, SCENARIO_HARNESS)?;
-        Ok(Ok(scenarios.len()))
+        manifest.write_harness(export)?;
+        Ok(count)
     }
 }
+
 pub struct Comparison {
     name: String,
     measures: Vec<Measure>,
@@ -259,27 +225,17 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    // What `cargo test` printed as the harness ran, the guest's own events
-    // among it; empty where the harness could not run.
     pub fn log(&self) -> &str {
         &self.log
     }
 
-    // The one line the card's build findings carry.
     pub fn finding(&self) -> String {
         let measures: Vec<String> = self
             .measures
             .iter()
-            .filter(|measure| {
-                matches!(measure.name, "crates" | "Rust lines (non-blank)" | "dependencies")
-            })
-            .map(|measure| {
-                let name = if measure.name == "Rust lines (non-blank)" {
-                    "Rust lines"
-                } else {
-                    measure.name
-                };
-                format!("{name} {} vs {}", measure.built, measure.reference)
+            .filter_map(|measure| {
+                let label = measure.kind.finding_label()?;
+                Some(format!("{label} {} vs {}", measure.built, measure.reference))
             })
             .collect();
         let oracle = format!("reference oracle {}", self.oracle.cell());
@@ -313,7 +269,7 @@ impl Display for Comparison {
             writeln!(
                 f,
                 "| {} | {} | {} | {} | {} |",
-                measure.name,
+                measure.kind,
                 measure.built,
                 measure.reference,
                 spelled(&measure.only_built),
@@ -323,717 +279,85 @@ impl Display for Comparison {
         write!(f, "{}", self.oracle)
     }
 }
+
 enum Kind {
     Guest,
     Scenarios(Spec),
 }
 
-// What `oracle.toml` declares over a reference of recorded scenarios: the
-// bearer its guarded paths take, and the configuration the scenarios were
-// recorded under.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Spec {
-    kind: String,
-    auth: Auth,
-    #[serde(default)]
-    config: BTreeMap<String, String>,
-}
-
-impl Spec {
-    fn parse(text: &str) -> Result<Self, String> {
-        let spec: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        if spec.kind != "http" {
-            return Err(format!("declares `kind = \"{}\"`, and `http` is the one kind", spec.kind));
-        }
-        if !spec.auth.guarded.starts_with('/') {
-            return Err("declares a guarded prefix that is no path".to_owned());
-        }
-        Ok(spec)
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Auth {
-    header: String,
-    token: String,
-    guarded: String,
-}
-
-// What a scenario must hold to be driven: steps, each one request with its
-// expected status or one statement, and every `{name}` a step spells
-// captured by an earlier one or one of the harness's own placeholders.
-fn check_scenario(scenario: &Value) -> Result<(), String> {
-    const PLACEHOLDERS: [&str; 3] = ["uuid", "timestamp", "any"];
-    let Some(steps) = scenario["steps"].as_array().filter(|steps| !steps.is_empty()) else {
-        return Err("has no `steps`".to_owned());
-    };
-    for entry in scenario["seed"]["http"].as_array().into_iter().flatten() {
-        if entry["path"].as_str().is_none_or(|path| !path.starts_with('/')) {
-            return Err("seeds an upstream answer with no `path`".to_owned());
-        }
-    }
-    let mut captured: BTreeSet<String> =
-        PLACEHOLDERS.iter().map(|name| (*name).to_owned()).collect();
-    for (index, step) in steps.iter().enumerate() {
-        let at = index + 1;
-        match (step.get("request"), step.get("sql")) {
-            (Some(request), None) => {
-                if request["method"].as_str().is_none() {
-                    return Err(format!("step {at} has no `request.method`"));
-                }
-                if request["path"].as_str().is_none_or(|path| !path.starts_with('/')) {
-                    return Err(format!("step {at} has no `request.path`"));
-                }
-                if step["expect"]["status"].as_u64().is_none() {
-                    return Err(format!("step {at} has no `expect.status`"));
-                }
-                let mut spelled = BTreeSet::new();
-                placeholders(request, &mut spelled);
-                for (name, path) in step["capture"].as_object().into_iter().flatten() {
-                    if path.as_str().is_none() {
-                        return Err(format!("step {at} captures `{name}` from no path"));
-                    }
-                    captured.insert(name.clone());
-                }
-                placeholders(&step["expect"], &mut spelled);
-                if let Some(unknown) = spelled.iter().find(|name| !captured.contains(*name)) {
-                    return Err(format!(
-                        "step {at} spells `{{{unknown}}}`, which no earlier step captures"
-                    ));
-                }
-            }
-            (None, Some(sql)) => {
-                let Some(sql) = sql.as_str() else {
-                    return Err(format!("step {at} has a `sql` that is no string"));
-                };
-                let mut spelled = BTreeSet::new();
-                placeholders(&Value::String(sql.to_owned()), &mut spelled);
-                if let Some(unknown) = spelled.iter().find(|name| !captured.contains(*name)) {
-                    return Err(format!(
-                        "step {at} spells `{{{unknown}}}`, which no earlier step captures"
-                    ));
-                }
-            }
-            _ => {
-                return Err(format!(
-                    "step {at} has one of `request` and `sql`, not both or neither"
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-// Every `{name}` the strings of `value` spell, at any depth.
-fn placeholders(value: &Value, names: &mut BTreeSet<String>) {
-    match value {
-        Value::String(text) => {
-            let mut rest = text.as_str();
-            while let Some(open) = rest.find('{') {
-                let Some(close) = rest[open..].find('}') else { break };
-                let name = &rest[open + 1..open + close];
-                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    names.insert(name.to_owned());
-                }
-                rest = &rest[open + close + 1..];
-            }
-        }
-        Value::Array(items) => items.iter().for_each(|item| placeholders(item, names)),
-        Value::Object(fields) => fields.values().for_each(|field| placeholders(field, names)),
-        _ => {}
-    }
-}
-
-// The configuration a scenarios reference seeds the guest with: the
-// reference's table whole, then every key of the built tree's settings the
-// table lacks, by its longest `_`-suffix in the table (`ORDERS_GST_RATE`
-// from `GST_RATE`), else by the generic pattern its name holds; a key
-// neither reads is left unset so the guest's own reading of it shows.
-fn scenario_config(
-    table: &BTreeMap<String, String>, token: &str, keys: &BTreeSet<String>,
-) -> BTreeMap<String, String> {
-    let mut seed = table.clone();
-    for key in keys {
-        if seed.contains_key(key) {
-            continue;
-        }
-        let upper = key.to_uppercase();
-        let value = table
-            .get(&upper)
-            .cloned()
-            .or_else(|| {
-                upper.match_indices('_').find_map(|(at, _)| table.get(&upper[at + 1..]).cloned())
-            })
-            .or_else(|| generic_seed(&upper, token));
-        if let Some(value) = value {
-            seed.insert(key.clone(), value);
-        }
-    }
-    seed
-}
-
-// The value a key of no recorded name is seeded by the pattern its
-// upper-cased name holds: an endpoint reaches the harness's upstream, a
-// token is the bearer, and a window or a size is a plausible default.
-fn generic_seed(upper: &str, token: &str) -> Option<String> {
-    const PATTERNS: [(&[&str], &str); 8] = [
-        (&["URL", "HOST", "ENDPOINT", "BASE"], BASE_URL),
-        (&["API_KEY", "SECRET", "PASSWORD"], "secret"),
-        (&["TTL", "SECONDS", "TIMEOUT", "INTERVAL"], "60"),
-        (&["PAGE_SIZE", "LIMIT"], "20"),
-        (&["PORT"], "3000"),
-        (&["LEVEL"], "info"),
-        (&["PREFIX"], ""),
-        (&["ENV"], "dev"),
-    ];
-    if upper.contains("TOKEN") {
-        return Some(token.to_owned());
-    }
-    PATTERNS
-        .iter()
-        .find(|(patterns, _)| patterns.iter().any(|pattern| upper.contains(pattern)))
-        .map(|(_, value)| (*value).to_owned())
-}
-
-const GROUPS: [&str; 2] = ["static", "replay"];
-
-const HARNESS: &str = "reference_oracle";
-const HARNESS_SUPPORT: &str = include_str!("../harness/support.rs");
-const FIXTURE_HARNESS: &str = include_str!("../harness/fixtures.rs");
-const SCENARIO_HARNESS: &str = include_str!("../harness/scenarios.rs");
-
-const SPEC: &str = "oracle.toml";
-
-fn harness_path() -> String {
-    format!("tests/{HARNESS}.rs")
-}
-
-// The built tree's root manifest as the harness is staged into it: the
-// package whose router the harness drives, and the dev-dependencies to
-// append for the harness to compile.
-struct Manifest {
+struct JsonFile {
+    stem: String,
     path: PathBuf,
-    text: String,
-    package: String,
-    additions: String,
 }
 
-impl Manifest {
-    // The root manifest read with the additions `extra` and the shared list
-    // need; `Err` names why no harness can run over it.
-    fn read(export: &Path, extra: &[Dependency]) -> io::Result<Result<Self, String>> {
-        let path = export.join("Cargo.toml");
-        let text = fs::read_to_string(&path)?;
-        let table: toml::Table = text
-            .parse()
-            .map_err(|error| io::Error::other(format!("the built tree's Cargo.toml: {error}")))?;
-        let Some(package) = table
-            .get("package")
-            .and_then(|package| package.get("name"))
-            .and_then(toml::Value::as_str)
-        else {
-            return Ok(Err("the built tree's root `Cargo.toml` declares no package".to_owned()));
-        };
-        let additions = match dev_dependency_additions(&table, extra) {
-            Ok(additions) => additions,
-            Err(why) => return Ok(Err(why)),
-        };
-        Ok(Ok(Self {
-            path,
-            text,
-            package: package.to_owned(),
-            additions,
-        }))
+struct FixtureFile {
+    name: String,
+    path: PathBuf,
+}
+
+struct ScenarioFile {
+    name: String,
+    value: Value,
+}
+
+#[derive(Serialize)]
+struct FixtureOracle {
+    inbound: Vec<String>,
+    config: BTreeMap<String, String>,
+    fixtures: Vec<StagedFixture>,
+}
+
+#[derive(Serialize)]
+struct StagedFixture {
+    name: String,
+    fixture: Value,
+}
+
+#[derive(Serialize)]
+struct ScenarioOracle<'a> {
+    config: BTreeMap<String, String>,
+    auth: &'a Auth,
+    schema: String,
+    tables: serde_json::Map<String, Value>,
+    http: serde_json::Map<String, Value>,
+    scenarios: Vec<StagedScenario>,
+}
+
+#[derive(Serialize)]
+struct StagedScenario {
+    name: String,
+    seed: Value,
+    steps: Value,
+}
+
+fn json_files(dir: &Path) -> io::Result<Vec<JsonFile>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
     }
-
-    // The harness `source` written as the root package's test, over the
-    // dev-dependencies appended to the manifest.
-    fn write_harness(&self, export: &Path, source: &str) -> io::Result<()> {
-        if !self.additions.is_empty() {
-            fs::write(&self.path, format!("{}\n{}", self.text, self.additions))?;
-        }
-        let crate_name = self.package.replace('-', "_");
-        fs::create_dir_all(export.join("oracle"))?;
-        fs::write(
-            export.join("oracle/support.rs"),
-            HARNESS_SUPPORT.replace("__CRATE__", &crate_name),
-        )?;
-        fs::create_dir_all(export.join("tests"))?;
-        fs::write(export.join(harness_path()), source.replace("__CRATE__", &crate_name))
-    }
-}
-
-// A crate a harness reads: its name, the version taken where the workspace
-// pins none, and the features it needs.
-struct Dependency {
-    name: &'static str,
-    version: &'static str,
-    features: &'static [&'static str],
-}
-
-impl Dependency {
-    const fn plain(name: &'static str, version: &'static str) -> Self {
-        Self {
-            name,
-            version,
-            features: &[],
-        }
-    }
-}
-
-// What every harness reads.
-const SHARED_DEPENDENCIES: [Dependency; 18] = [
-    Dependency::plain("anyhow", "1"),
-    Dependency::plain("bytes", "1"),
-    Dependency::plain("http", "1"),
-    Dependency::plain("jiff", "1"),
-    Dependency::plain("omnia", "0.38.1"),
-    Dependency {
-        name: "omnia-test",
-        version: "0.38.1",
-        features: &["host"],
-    },
-    Dependency::plain("omnia-wasi-blobstore", "0.38.1"),
-    Dependency::plain("omnia-wasi-config", "0.38.1"),
-    Dependency::plain("omnia-wasi-docstore", "0.38.1"),
-    Dependency::plain("omnia-wasi-http", "0.38.1"),
-    Dependency::plain("omnia-wasi-identity", "0.38.1"),
-    Dependency::plain("omnia-wasi-keyvalue", "0.38.1"),
-    Dependency::plain("omnia-wasi-messaging", "0.38.1"),
-    Dependency::plain("omnia-wasi-otel", "0.38.1"),
-    Dependency::plain("omnia-wasi-sql", "0.38.1"),
-    Dependency::plain("omnia-wasi-vault", "0.38.1"),
-    Dependency::plain("omnia-wasi-websocket", "0.38.1"),
-    Dependency::plain("serde_json", "1"),
-];
-
-// What the scenario harness reads besides: the in-memory database its
-// table store runs the guest's statements against, the declared column
-// types read back through `column_decltype`, and `now()` registered
-// through `functions`.
-const SCENARIO_DEPENDENCIES: [Dependency; 1] = [Dependency {
-    name: "rusqlite",
-    version: "0.43",
-    features: &["bundled", "column_decltype", "functions"],
-}];
-
-// The TOML the harness's dev-dependencies are appended to the built tree's
-// root manifest as, one table per crate the root package depends on under
-// no table: the workspace's pin where it carries one, a version otherwise.
-// `omnia-sdk` and `tokio` are the layout's own and are never added, since
-// their versions and features are the tree's to pin.
-fn dev_dependency_additions(
-    manifest: &toml::Table, extra: &[Dependency],
-) -> Result<String, String> {
-    const NATIVE: &str = "target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies";
-
-    let present = package_dependency_names(manifest);
-    for (required, kind) in [("omnia-sdk", "dependency"), ("tokio", "dev-dependency")] {
-        if !present.contains(required) {
-            return Err(format!("the built tree's root package has no `{required}` {kind}"));
-        }
-    }
-    let workspace: BTreeSet<&str> = manifest
-        .get("workspace")
-        .and_then(|workspace| workspace.get("dependencies"))
-        .and_then(toml::Value::as_table)
-        .map_or_default(|table| table.keys().map(String::as_str).collect());
-    let mut additions = String::new();
-    for dependency in SHARED_DEPENDENCIES.iter().chain(extra) {
-        if present.contains(dependency.name) {
-            continue;
-        }
-        let mut entry = if workspace.contains(dependency.name) {
-            "workspace = true".to_owned()
-        } else {
-            format!("version = \"{}\"", dependency.version)
-        };
-        if !dependency.features.is_empty() {
-            let features: Vec<String> =
-                dependency.features.iter().map(|feature| format!("\"{feature}\"")).collect();
-            let _ = write!(entry, "\nfeatures = [{}]", features.join(", "));
-        }
-        let _ = write!(additions, "[{NATIVE}.{}]\n{entry}\n\n", dependency.name);
-    }
-    Ok(additions)
-}
-
-// Every crate the manifest's package unconditionally depends on, as a
-// non-optional dependency or a dev-dependency, under any target; optional
-// dependencies behind inactive features do not serve an integration test.
-fn package_dependency_names(manifest: &toml::Table) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = BTreeSet::new();
-    names.extend(non_optional_keys(manifest.get("dependencies")));
-    names.extend(table_keys(manifest.get("dev-dependencies")));
-    for target in manifest.get("target").and_then(toml::Value::as_table).into_iter().flatten() {
-        names.extend(non_optional_keys(target.1.get("dependencies")));
-        names.extend(table_keys(target.1.get("dev-dependencies")));
-    }
-    names
-}
-
-fn non_optional_keys(value: Option<&toml::Value>) -> BTreeSet<String> {
-    value.and_then(toml::Value::as_table).map_or_default(|table| {
-        table
-            .iter()
-            .filter(|(_, entry)| {
-                entry.as_table().and_then(|t| t.get("optional")).and_then(toml::Value::as_bool)
-                    != Some(true)
-            })
-            .map(|(name, _)| name.clone())
-            .collect()
-    })
-}
-
-fn table_keys(value: Option<&toml::Value>) -> BTreeSet<String> {
-    value.and_then(toml::Value::as_table).map_or_default(|table| table.keys().cloned().collect())
-}
-
-// What a guest's tree spells, measured alike on both sides: the crates
-// under `crates/`, its Rust files and their non-blank lines, the external
-// crates its manifests depend on, and the configuration keys and topic
-// suffixes of its `common` crate's catalogs.
-struct Shape {
-    crates: BTreeSet<String>,
-    files: usize,
-    lines: usize,
-    dependencies: BTreeSet<String>,
-    config: BTreeSet<String>,
-    topics: BTreeSet<String>,
-}
-
-impl Shape {
-    // The tree read less what an earlier comparison staged into it, so an
-    // export kept and compared again measures the same.
-    fn read(root: &Path) -> io::Result<Self> {
-        let mut paths = Vec::new();
-        files_under(root, root, "target", &mut paths)?;
-        paths.retain(|path| !path.starts_with("oracle/") && *path != harness_path());
-        paths.sort();
-
-        // the crates and the Rust sources
-        let crates = paths
-            .iter()
-            .filter_map(|path| path.strip_prefix("crates/"))
-            .filter_map(|rest| rest.split_once('/'))
-            .map(|(name, _)| name.to_owned())
-            .collect();
-        let rust: Vec<&String> = paths
-            .iter()
-            .filter(|path| {
-                Path::new(path)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
-            })
-            .collect();
-        let mut lines = 0;
-        for path in &rust {
-            lines += fs::read_to_string(root.join(path))?
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .count();
-        }
-
-        // the dependencies, less the tree's own packages
-        let mut packages = BTreeSet::new();
-        let mut named = BTreeSet::new();
-        for path in paths.iter().filter(|path| path.rsplit('/').next() == Some("Cargo.toml")) {
-            let table: toml::Table = fs::read_to_string(root.join(path))?
-                .parse()
-                .map_err(|error| io::Error::other(format!("{path}: {error}")))?;
-            if let Some(name) = table
-                .get("package")
-                .and_then(|package| package.get("name"))
-                .and_then(toml::Value::as_str)
-            {
-                packages.insert(name.to_owned());
-            }
-            named.extend(dependency_names(&table));
-        }
-        let dependencies = named.difference(&packages).cloned().collect();
-
-        // the settings: the catalog where a tree keeps one, the per-part
-        // constants spelled as their own names, and the keys of each part's
-        // settings struct
-        let common = root.join("crates/common/src");
-        let mut config = str_consts(&read_or_empty(&common.join("config.rs")));
-        for path in rust.iter().filter(|path| path.starts_with("crates/")) {
-            let text = fs::read_to_string(root.join(path))?;
-            config.extend(setting_consts(&text));
-            config.extend(setting_fields(&text));
-        }
-
-        // the topic table, wherever the tree's shape keeps it
-        let mut topics = str_consts(&read_or_empty(&common.join("topic.rs")));
-        if topics.is_empty() {
-            topics = str_consts(&read_or_empty(&common.join("routes/topic.rs")));
-        }
-        if topics.is_empty() {
-            topics = str_consts(&module_block(&read_or_empty(&common.join("routes.rs")), "topic"));
-        }
-
-        Ok(Self {
-            crates,
-            files: rust.len(),
-            lines,
-            dependencies,
-            config,
-            topics,
-        })
-    }
-
-    // Each measure of this tree beside the reference guest's.
-    fn against(&self, reference: &Self) -> Vec<Measure> {
-        vec![
-            Measure::names("crates", &self.crates, &reference.crates),
-            Measure::count("Rust files", self.files, reference.files),
-            Measure::count("Rust lines (non-blank)", self.lines, reference.lines),
-            Measure::names("dependencies", &self.dependencies, &reference.dependencies),
-            Measure::names("config keys", &self.config, &reference.config),
-            Measure::names("topics", &self.topics, &reference.topics),
-        ]
-    }
-}
-
-fn read_or_empty(path: &Path) -> String {
-    fs::read_to_string(path).unwrap_or_default()
-}
-
-// The crates a manifest depends on at run time: its `[dependencies]`, the
-// workspace's, and every target's.
-fn dependency_names(manifest: &toml::Table) -> BTreeSet<String> {
-    let mut names = table_keys(manifest.get("dependencies"));
-    names.extend(table_keys(
-        manifest.get("workspace").and_then(|workspace| workspace.get("dependencies")),
-    ));
-    for target in manifest.get("target").and_then(toml::Value::as_table).into_iter().flatten() {
-        names.extend(table_keys(target.1.get("dependencies")));
-    }
-    names
-}
-
-// The string literal of every `const NAME: &str = "..."` line of `text`.
-fn str_consts(text: &str) -> BTreeSet<String> {
-    text.lines()
-        .filter(|line| line.contains("const ") && line.contains("&str"))
-        .filter_map(|line| line.split_once("= \""))
-        .filter_map(|(_, rest)| rest.split_once('"'))
-        .map(|(literal, _)| literal.to_owned())
-        .collect()
-}
-
-// The name of every `const NAME: &str = "NAME";` line of `text`: a setting
-// as a part declares it, its value its own name.
-fn setting_consts(text: &str) -> BTreeSet<String> {
-    text.lines()
-        .filter_map(|line| line.split_once("const "))
-        .filter_map(|(_, rest)| rest.split_once(':'))
-        .filter_map(|(name, rest)| {
-            let literal = rest.split_once("= \"")?.1.split_once('"')?.0;
-            (literal == name.trim()).then(|| literal.to_owned())
-        })
-        .collect()
-}
-
-// The key of every field of a `#[derive(.., Settings)]` struct of `text`,
-// as the derive reads it: the field's name upper-cased behind the struct's
-// `#[setting(prefix = "..")]`, or the field's own `#[setting(key = "..")]`.
-fn setting_fields(text: &str) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    let mut from = 0;
-    while let Some(at) = text[from..].find("#[derive(") {
-        let start = from + at + "#[derive(".len();
-        let Some(close) = text[start..].find(")]") else { break };
-        from = start + close;
-        if !text[start..from].split(',').any(|name| name.trim() == "Settings") {
-            continue;
-        }
-        let Some(open) = text[from..].find('{') else { break };
-        let Some(end) = text[from + open..].find('}') else { break };
-        let prefix = setting_attribute(&text[from..from + open], "prefix").unwrap_or_default();
-        let mut explicit = None;
-        for line in text[from + open + 1..from + open + end].lines().map(str::trim) {
-            if let Some(key) = setting_attribute(line, "key") {
-                explicit = Some(key);
-            } else if !line.starts_with("//")
-                && !line.starts_with('#')
-                && let Some((field, _)) = line.split_once(':')
-            {
-                let field = field.rsplit(' ').next().unwrap_or(field);
-                keys.insert(
-                    explicit
-                        .take()
-                        .unwrap_or_else(|| format!("{prefix}{}", field.to_ascii_uppercase())),
-                );
-            }
-        }
-        from += open + end;
-    }
-    keys
-}
-
-// The string a `#[setting(<name> = "..")]` attribute in `text` spells.
-fn setting_attribute(text: &str, name: &str) -> Option<String> {
-    let lead = format!("{name} = \"");
-    let at = text.find(&lead)? + lead.len();
-    text[at..].split_once('"').map(|(value, _)| value.to_owned())
-}
-
-// The body of `mod <name> { ... }` in `text`, braces balanced; empty where
-// the text declares no such module.
-fn module_block(text: &str, name: &str) -> String {
-    let Some(start) = text.find(&format!("mod {name}")) else {
-        return String::new();
-    };
-    let Some(open) = text[start..].find('{') else {
-        return String::new();
-    };
-    let body = &text[start + open + 1..];
-    let mut depth = 1usize;
-    for (offset, c) in body.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return body[..offset].to_owned();
-                }
-            }
-            _ => {}
-        }
-    }
-    body.to_owned()
-}
-
-// Every outbound URL the fixtures record is relative to this base; every
-// endpoint the guest reads from its configuration is seeded to it.
-const BASE_URL: &str = "http://api.test";
-
-// The configuration the fixtures were recorded under: the reference's keys
-// and the TypeScript source's, then every key of the built tree's catalog a
-// pattern reads a value into, so a guest that spelled its own keys still
-// finds its endpoints, identity, and window set.
-fn config_seed(keys: &BTreeSet<String>) -> BTreeMap<String, String> {
-    const FIXED: [(&str, &str); 11] = [
-        ("ENV", "dev"),
-        ("CC_STATIC_URL", BASE_URL),
-        ("GTFS_CC_STATIC_URL", BASE_URL),
-        ("BLOCK_MGT_URL", BASE_URL),
-        ("BLOCK_MANAGEMENT_URL", BASE_URL),
-        ("AZURE_IDENTITY", "block-mgt"),
-        ("APP_MANIFEST_CLIENT_ID", "block-mgt"),
-        ("IS_LOCAL", "true"),
-        ("STATIONS", "0,19,40"),
-        ("TIMEZONE", "Pacific/Auckland"),
-        ("MAX_MESSAGE_DELAY_IN_SECONDS", "60"),
-    ];
-    let mut seed: BTreeMap<String, String> =
-        FIXED.into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())).collect();
-    seed.insert("MIN_MESSAGE_DELAY_IN_SECONDS".to_owned(), "-30".to_owned());
-    for key in keys {
-        if !seed.contains_key(key)
-            && let Some(value) = seed_for(key)
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension() == Some("json".as_ref())
+            && let Some(stem) = path.file_stem()
         {
-            seed.insert(key.clone(), value.to_owned());
+            files.push(JsonFile {
+                stem: stem.to_string_lossy().into_owned(),
+                path,
+            });
         }
     }
-    seed
+    Ok(files)
 }
 
-// The value a configuration key is seeded by its spelling: the first
-// pattern its upper-cased name holds decides, a key no pattern reads left
-// unset so the guest's own reading of a missing key shows.
-fn seed_for(key: &str) -> Option<&'static str> {
-    const PATTERNS: [(&[&str], &str); 13] = [
-        (&["MAX_MESSAGE_DELAY", "MAX_DELAY"], "60"),
-        (&["MIN_MESSAGE_DELAY", "MIN_DELAY"], "-30"),
-        (&["SOURCE_TOPIC", "TOPIC_IN", "INBOUND_TOPIC", "CONSUME_TOPIC"], "realtime-train.v1"),
-        (
-            &["DEST_TOPIC", "DEST_VP_TOPIC", "TOPIC_OUT", "OUTBOUND_TOPIC", "PUBLISH_TOPIC"],
-            "realtime-train-positions.v1",
-        ),
-        (&["URL", "HOST", "ENDPOINT", "BASE"], BASE_URL),
-        (&["IDENTITY", "CLIENT_ID"], "block-mgt"),
-        (&["STATION"], "0,19,40"),
-        (&["TIMEZONE", "TIME_ZONE"], "Pacific/Auckland"),
-        (&["DATE_FORMAT"], "DD/MM/YYYY"),
-        (&["PREFIX"], ""),
-        (&["DORMANT"], "false"),
-        (&["LOCAL"], "true"),
-        (&["KEY_VAULT", "VAULT"], "kv-test"),
-    ];
-    let upper = key.to_uppercase();
-    if upper == "ENV" || upper == "ENVIRONMENT" {
-        return Some("dev");
-    }
-    PATTERNS
-        .iter()
-        .find(|(patterns, _)| patterns.iter().any(|pattern| upper.contains(pattern)))
-        .map(|(_, value)| *value)
+fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let text = fs::read_to_string(path)?;
+    serde_json::from_str(&text)
+        .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))
 }
 
-// The topics the built guest may consume a fixture's message under, the
-// likeliest first: every topic constant of its table and every topic its
-// configuration was seeded with, bare and under the `dev-` prefix the
-// layout's `topic_for` puts, then the TypeScript source's defaults.
-fn inbound_candidates(topics: &BTreeSet<String>, config: &BTreeMap<String, String>) -> Vec<String> {
-    let seeded = config
-        .iter()
-        .filter(|(key, _)| key.to_uppercase().contains("TOPIC"))
-        .map(|(_, value)| value.as_str());
-    let mut candidates: Vec<String> = Vec::new();
-    for suffix in topics.iter().map(String::as_str).chain(seeded).chain(["realtime-train.v1"]) {
-        if suffix.is_empty() {
-            continue;
-        }
-        for candidate in [format!("dev-{suffix}"), suffix.to_owned()] {
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
-        }
-    }
-    // the consumer's topic names the source before the destination
-    let (train, rest): (Vec<String>, Vec<String>) = candidates
-        .into_iter()
-        .partition(|topic| topic.contains("train") && !topic.contains("position"));
-    train.into_iter().chain(rest).collect()
-}
-
-// The built tree beside the reference: each measure on both sides, what
-// the oracle found, and everything the harness printed as it ran.
-
-// One measure on both sides: its count on each, and the names one side
-// alone spells where the measure is of names.
-struct Measure {
-    name: &'static str,
-    built: usize,
-    reference: usize,
-    only_built: Vec<String>,
-    only_reference: Vec<String>,
-}
-
-impl Measure {
-    const fn count(name: &'static str, built: usize, reference: usize) -> Self {
-        Self {
-            name,
-            built,
-            reference,
-            only_built: Vec::new(),
-            only_reference: Vec::new(),
-        }
-    }
-
-    fn names(name: &'static str, built: &BTreeSet<String>, reference: &BTreeSet<String>) -> Self {
-        Self {
-            name,
-            built: built.len(),
-            reference: reference.len(),
-            only_built: built.difference(reference).cloned().collect(),
-            only_reference: reference.difference(built).cloned().collect(),
-        }
-    }
+fn write_oracle_json(oracle_dir: &Path, settings: &impl Serialize) -> io::Result<()> {
+    let json = serde_json::to_string_pretty(settings)?;
+    fs::write(oracle_dir.join("oracle.json"), json)
 }
 
 fn spelled(names: &[String]) -> String {
@@ -1041,212 +365,18 @@ fn spelled(names: &[String]) -> String {
     spelled.join(", ")
 }
 
-// What the harness answered: each fixture's or scenario's outcome, the topic
-// the guest consumed the messages under, the topics it published to, the
-// table paths a fixture read that another fixture's recording answered, or
-// why it ran nothing.
-struct Oracle {
-    outcomes: Vec<Outcome>,
-    // `scenarios` where the harness drove recorded requests, else fixtures
-    kind: Option<String>,
-    inbound: Option<String>,
-    outbound: Vec<String>,
-    shared: Vec<String>,
-    note: Option<String>,
-}
-
-impl Oracle {
-    const fn not_run(why: String) -> Self {
-        Self {
-            outcomes: Vec::new(),
-            kind: None,
-            inbound: None,
-            outbound: Vec::new(),
-            shared: Vec::new(),
-            note: Some(why),
-        }
-    }
-
-    // The harness's answer read from what `cargo test` printed; a run that
-    // printed no outcome and named no cause, a compile failure, is noted
-    // with the check's tail.
-    fn read(check: &HostCheck, fixtures: usize) -> Self {
-        let mut oracle = Self::parse(&check.output);
-        if oracle.outcomes.is_empty() && oracle.note.is_none() {
-            let exit =
-                check.exit.map_or_else(|| "killed".to_owned(), |code| format!("exit {code}"));
-            let tail = check.note.lines().last().unwrap_or("").trim();
-            oracle.note = Some(format!("the harness answered nothing ({exit}): {tail}"));
-        } else if oracle.outcomes.len() < fixtures && oracle.note.is_none() {
-            oracle.note = Some(format!(
-                "the harness answered {} of {fixtures} fixtures",
-                oracle.outcomes.len()
-            ));
-        }
-        oracle
-    }
-
-    // The lines the harness prints: `oracle <fixture> | <expected> | pass`,
-    // `oracle <fixture> | <expected> | fail: <reason>; <reason>`,
-    // `oracle-kind scenarios`, `oracle-inbound <topic>`,
-    // `oracle-outbound <topic>, <topic>`, `oracle-shared <path>, <path>`,
-    // and `oracle-none <why>`.
-    fn parse(output: &str) -> Self {
-        let mut oracle = Self {
-            outcomes: Vec::new(),
-            kind: None,
-            inbound: None,
-            outbound: Vec::new(),
-            shared: Vec::new(),
-            note: None,
-        };
-        for line in output.lines().map(str::trim) {
-            if let Some(rest) = marked(line, "oracle-kind ") {
-                oracle.kind = Some(rest.to_owned());
-            } else if let Some(rest) = marked(line, "oracle-inbound ") {
-                oracle.inbound = Some(rest.to_owned());
-            } else if let Some(rest) = marked(line, "oracle-outbound ") {
-                oracle.outbound =
-                    rest.split(", ").filter(|topic| !topic.is_empty()).map(str::to_owned).collect();
-            } else if let Some(rest) = marked(line, "oracle-shared ") {
-                oracle.shared =
-                    rest.split(", ").filter(|path| !path.is_empty()).map(str::to_owned).collect();
-            } else if let Some(rest) = marked(line, "oracle-none ") {
-                oracle.note = Some(rest.to_owned());
-            } else if let Some(rest) = marked(line, "oracle ") {
-                let mut parts = rest.splitn(3, " | ");
-                let (Some(fixture), Some(expected), Some(verdict)) =
-                    (parts.next(), parts.next(), parts.next())
-                else {
-                    continue;
-                };
-                let reasons = verdict.strip_prefix("fail: ").map_or_else(Vec::new, |reasons| {
-                    reasons.split("; ").map(str::to_owned).collect()
-                });
-                oracle.outcomes.push(Outcome {
-                    fixture: fixture.to_owned(),
-                    expected: expected.to_owned(),
-                    reasons,
-                });
-            }
-        }
-        oracle
-    }
-
-    fn passed(&self) -> usize {
-        self.outcomes.iter().filter(|outcome| outcome.reasons.is_empty()).count()
-    }
-
-    // The passes over the total per group, in the groups' order.
-    fn groups(&self) -> Vec<(String, usize, usize)> {
-        let mut groups: Vec<(String, usize, usize)> = Vec::new();
-        for outcome in &self.outcomes {
-            let group = outcome.fixture.split('/').next().unwrap_or("");
-            let index = groups.iter().position(|(name, _, _)| name == group).unwrap_or_else(|| {
-                groups.push((group.to_owned(), 0, 0));
-                groups.len() - 1
-            });
-            groups[index].1 += usize::from(outcome.reasons.is_empty());
-            groups[index].2 += 1;
-        }
-        groups
-    }
-
-    // The passes over the total, `not run` where the harness answered
-    // nothing.
-    fn cell(&self) -> String {
-        if self.outcomes.is_empty() {
-            return "not run".to_owned();
-        }
-        format!("{}/{}", self.passed(), self.outcomes.len())
-    }
-}
-
-impl Display for Oracle {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        writeln!(f, "\n### Oracle\n")?;
-        if self.outcomes.is_empty() {
-            return writeln!(
-                f,
-                "- not run: {}",
-                self.note.as_deref().unwrap_or("the reference records no fixtures")
-            );
-        }
-        let groups: Vec<String> = self
-            .groups()
-            .into_iter()
-            .map(|(group, passed, total)| format!("{passed}/{total} {group}"))
-            .collect();
-        let scenarios = self.kind.as_deref() == Some("scenarios");
-        if scenarios {
-            writeln!(
-                f,
-                "- {}/{} scenarios pass: {}.",
-                self.passed(),
-                self.outcomes.len(),
-                groups.join(", ")
-            )?;
-        } else {
-            let inbound = self.inbound.as_deref().unwrap_or("none");
-            let outbound = if self.outbound.is_empty() {
-                "nothing".to_owned()
-            } else {
-                spelled(&self.outbound)
-            };
-            writeln!(
-                f,
-                "- {}/{} fixtures pass: {}; consumed under `{inbound}`, published to {outbound}.",
-                self.passed(),
-                self.outcomes.len(),
-                groups.join(", ")
-            )?;
-        }
-        if let Some(note) = &self.note {
-            writeln!(f, "- {note}")?;
-        }
-        if !self.shared.is_empty() {
-            writeln!(
-                f,
-                "- {} answered from another fixture's recording where the fixture driven \
-                 recorded no such read: a table read cache-aside on a miss.",
-                spelled(&self.shared)
-            )?;
-        }
-        if scenarios {
-            writeln!(f, "\n| scenario | steps | outcome |\n| --- | --- | --- |")?;
-        } else {
-            writeln!(f, "\n| fixture | recorded | outcome |\n| --- | --- | --- |")?;
-        }
-        for outcome in &self.outcomes {
-            let verdict = if outcome.reasons.is_empty() {
-                "pass".to_owned()
-            } else {
-                format!("fail: {}", outcome.reasons.join("; "))
-            };
-            writeln!(f, "| `{}` | {} | {verdict} |", outcome.fixture, outcome.expected)?;
-        }
-        Ok(())
-    }
-}
-
-// The text after `marker` where the line opens with it, or where the test
-// runner's `test <name> ... ` opened the line the harness printed first.
-fn marked<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
-    line.strip_prefix(marker)
-        .or_else(|| line.split_once("... ").and_then(|(_, rest)| rest.strip_prefix(marker)))
-}
-
-// One fixture or scenario driven through the guest: what it recorded, and
-// every way the guest's answer differed, none for a pass.
-struct Outcome {
-    fixture: String,
-    expected: String,
-    reasons: Vec<String>,
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use super::manifest::{dev_dependency_additions, package_dependency_names};
+    use super::oracle::{GroupSummary, OracleKind};
+    use super::shape::{
+        BASE_URL, Metric, module_block, setting_consts, setting_fields, str_consts,
+    };
+    use super::spec::scenario_config;
     use super::*;
+    use crate::fidelity::HostCheck;
 
     #[test]
     fn oracle_output() {
@@ -1264,7 +394,10 @@ test reference_fixtures ... ok
         assert_eq!(oracle.outbound, ["dev-realtime-train-positions.v1"]);
         assert_eq!(oracle.passed(), 1);
         assert_eq!(oracle.cell(), "1/3");
-        assert_eq!(oracle.groups(), [("static".to_owned(), 1, 2), ("replay".to_owned(), 0, 1)]);
+        assert_eq!(
+            oracle.groups(),
+            [GroupSummary::new("static", 1, 2), GroupSummary::new("replay", 0, 1)]
+        );
         assert_eq!(oracle.outcomes[2].reasons.len(), 2);
         assert_eq!(oracle.outcomes[1].expected, "a refusal");
         let text = oracle.to_string();
@@ -1317,9 +450,12 @@ test reference_fixtures ... ok
         oracle start/missing-bearer | 1 steps to 401 | fail: step 1 of 1: status 201, 401 expected
         ";
         let oracle = Oracle::parse(output);
-        assert_eq!(oracle.kind.as_deref(), Some("scenarios"));
+        assert_eq!(oracle.kind, OracleKind::Scenarios);
         assert_eq!(oracle.cell(), "1/3");
-        assert_eq!(oracle.groups(), [("orders".to_owned(), 1, 2), ("start".to_owned(), 0, 1)]);
+        assert_eq!(
+            oracle.groups(),
+            [GroupSummary::new("orders", 1, 2), GroupSummary::new("start", 0, 1)]
+        );
         assert_eq!(oracle.outcomes[1].reasons.len(), 2);
         let text = oracle.to_string();
         assert!(text.contains("- 1/3 scenarios pass: 1/2 orders, 0/1 start."), "{text}");
@@ -1416,10 +552,6 @@ test reference_fixtures ... ok
         assert!(!seed.contains_key("HEALTH_DEADLINE_MS"));
     }
 
-    // A prefixed struct's fields read under its prefix, a field's own key
-    // over it, an unprefixed struct's bare; a struct deriving no `Settings`
-    // and a field comment spelling a colon add nothing.
-
     #[test]
     fn dev_dependencies() {
         let manifest: toml::Table = "\
@@ -1441,7 +573,7 @@ serde_json.workspace = true
 "
         .parse()
         .unwrap();
-        let additions = dev_dependency_additions(&manifest, &[]).unwrap();
+        let additions = dev_dependency_additions(&manifest, HarnessKind::Fixtures).unwrap();
         assert!(additions.contains(".dev-dependencies.jiff]\nworkspace = true"), "{additions}");
         assert!(
             additions.contains(".dev-dependencies.omnia]\nworkspace = true"),
@@ -1461,10 +593,13 @@ serde_json.workspace = true
         let appended: toml::Table =
             format!("{}\n{additions}", toml::to_string(&manifest).unwrap()).parse().unwrap();
         assert_eq!(package_dependency_names(&appended).len(), 20);
-        assert!(dev_dependency_additions(&appended, &[]).unwrap().is_empty(), "added once");
+        assert!(
+            dev_dependency_additions(&appended, HarnessKind::Fixtures).unwrap().is_empty(),
+            "added once"
+        );
 
-        // the scenario harness adds its database with the features it reads
-        let scenario = dev_dependency_additions(&manifest, &SCENARIO_DEPENDENCIES).unwrap();
+        // scenario harness adds its database crate and features
+        let scenario = dev_dependency_additions(&manifest, HarnessKind::Scenarios).unwrap();
         assert!(
             scenario.contains(
                 ".dev-dependencies.rusqlite]\nversion = \"0.43\"\nfeatures = [\"bundled\", \
@@ -1473,7 +608,7 @@ serde_json.workspace = true
             "{scenario}"
         );
 
-        // a crate the package unconditionally depends on already serves its tests
+        // unconditional package dependencies already serve integration tests
         let depending: toml::Table = "\
 [package]
 name = \"guest\"
@@ -1485,11 +620,15 @@ tokio = \"1\"
 "
         .parse()
         .unwrap();
-        assert!(!dev_dependency_additions(&depending, &[]).unwrap().contains("anyhow"));
+        assert!(
+            !dev_dependency_additions(&depending, HarnessKind::Fixtures)
+                .unwrap()
+                .contains("anyhow")
+        );
 
         let bare: toml::Table = "[package]\nname = \"guest\"\n".parse().unwrap();
         assert_eq!(
-            dev_dependency_additions(&bare, &[]).unwrap_err(),
+            dev_dependency_additions(&bare, HarnessKind::Fixtures).unwrap_err(),
             "the built tree's root package has no `omnia-sdk` dependency"
         );
     }
@@ -1560,10 +699,6 @@ tokio = \"1\"
         assert!(check_scenario(&seed).unwrap_err().contains("no `path`"));
     }
 
-    // The table's own keys stand; a built key the table lacks takes the
-    // value of its longest suffix in the table, else the pattern seed, and
-    // is left unset where neither reads it.
-
     #[test]
     fn comparison_summary() {
         let comparison = Comparison {
@@ -1586,9 +721,9 @@ tokio = \"1\"
         let comparison = Comparison {
             name: "evals/cases/train/reference".to_owned(),
             measures: vec![
-                Measure::names("crates", &built, &reference),
-                Measure::count("Rust lines (non-blank)", 900, 1200),
-                Measure::names("dependencies", &built, &built),
+                Measure::names(Metric::Crates, &built, &reference),
+                Measure::count(Metric::Lines, 900, 1200),
+                Measure::names(Metric::Dependencies, &built, &built),
             ],
             oracle: Oracle::parse("oracle static/0001 | 2 events | pass\n"),
             log: String::new(),
