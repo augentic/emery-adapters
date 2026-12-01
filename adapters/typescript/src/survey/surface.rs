@@ -283,8 +283,8 @@ fn at_decorated_class(tree: &Tree<TypeScript>, module: &Module, class: &Decorate
         module
             .decorated
             .iter()
-            .filter(|d| d.class == class.class && d.registering(&DIALECT))
-            .filter_map(|d| Some((d.member.clone()?, d.lines))),
+            .filter(|decorated| decorated.class == class.class && decorated.registering(&DIALECT))
+            .filter_map(|decorated| Some((decorated.member.clone()?, decorated.lines))),
     );
     let mut detail = vec![format!("class `{name}` {} under `@{}`", class.lines, spelled(class))];
     detail.extend(through(module, class));
@@ -335,14 +335,7 @@ fn at_export(tree: &Tree<TypeScript>, module: &Module, export: &Export, stem: &s
     let mut parts = vec![display];
     parts.extend(file_routed(&module.path, stem));
     let (what, methods, class) = match export.kind {
-        ExportKind::Class => (
-            "class",
-            methods(module, local)
-                .into_iter()
-                .map(|(name, lines)| (name.to_owned(), lines))
-                .collect(),
-            Some(local),
-        ),
+        ExportKind::Class => ("class", methods(module, local), Some(local)),
         ExportKind::Function => ("function", Vec::new(), None),
         ExportKind::Value | ExportKind::Type | ExportKind::Unknown => ("value", Vec::new(), None),
     };
@@ -361,7 +354,7 @@ fn at_export(tree: &Tree<TypeScript>, module: &Module, export: &Export, stem: &s
 }
 
 fn spelled(decorated: &Decorated) -> String {
-    let argument = decorated.literal.as_ref().map_or_default(|l| format!("(\"{l}\")"));
+    let argument = decorated.literal.as_ref().map_or_default(|literal| format!("(\"{literal}\")"));
     format!("{}{argument}", decorated.name.join("."))
 }
 
@@ -379,12 +372,17 @@ fn noted(methods: &[(String, Lines)]) -> Option<String> {
     Some(format!("methods {}", listed.join(", ")))
 }
 
-fn class_prefix<'m>(module: &'m Module, class: Option<&str>) -> Option<&'m Decorated> {
+fn class_prefix<'m>(module: &'m Module, class: Option<&str>) -> Option<&'m str> {
+    let class = class?;
     module
         .decorated
         .iter()
-        .filter(|d| d.class.as_deref() == class && d.member.is_none() && d.literal.is_some())
-        .find(|d| d.registering(&DIALECT))
+        .filter(|decorated| {
+            decorated.class.as_deref() == Some(class)
+                && decorated.member.is_none()
+                && decorated.registering(&DIALECT)
+        })
+        .find_map(|decorated| decorated.literal.as_deref())
 }
 
 // The verb and the path a method's decorator registers under its class's
@@ -395,9 +393,8 @@ fn decorated_route(module: &Module, decorated: &Decorated) -> Option<(String, St
     if !VERBS.contains(&verb.as_str()) {
         return None;
     }
-    let prefix =
-        class_prefix(module, decorated.class.as_deref()).and_then(|d| d.literal.as_deref());
-    let route = route::join(prefix.unwrap_or(""), decorated.literal.as_deref().unwrap_or(""));
+    let prefix = class_prefix(module, decorated.class.as_deref()).unwrap_or("");
+    let route = route::join(prefix, decorated.literal.as_deref().unwrap_or(""));
     Some((verb, route))
 }
 
@@ -405,20 +402,23 @@ fn decorated_class_at(module: &Module, lines: Lines) -> Option<&Decorated> {
     module
         .decorated
         .iter()
-        .filter(|d| d.member.is_none() && d.registering(&DIALECT))
-        .find(|d| lines.holds(d.lines.start))
+        .filter(|decorated| decorated.member.is_none() && decorated.registering(&DIALECT))
+        .find(|decorated| lines.holds(decorated.lines.start))
 }
 
 fn decorated_at(module: &Module, lines: Lines) -> Option<&Decorated> {
-    registering_methods(module).find(|d| lines.holds(d.lines.start))
+    registering_methods(module).find(|decorated| lines.holds(decorated.lines.start))
 }
 
 fn decorated_enclosing(module: &Module, lines: Lines) -> Option<&Decorated> {
-    registering_methods(module).find(|d| d.lines.holds(lines.start))
+    registering_methods(module).find(|decorated| decorated.lines.holds(lines.start))
 }
 
 fn registering_methods(module: &Module) -> impl Iterator<Item = &Decorated> {
-    module.decorated.iter().filter(|d| d.member.is_some() && d.registering(&DIALECT))
+    module
+        .decorated
+        .iter()
+        .filter(|decorated| decorated.member.is_some() && decorated.registering(&DIALECT))
 }
 
 fn export_at(module: &Module, lines: Lines) -> Option<&Export> {
@@ -451,18 +451,20 @@ fn file_routed(path: &str, stem: &str) -> Vec<String> {
     dirs[at + 1..]
         .iter()
         .filter(|segment| !(segment.starts_with('(') && segment.ends_with(')')))
-        .map(|segment| segment.trim_matches(|c| matches!(c, '[' | ']' | ':' | '.')).to_owned())
+        .map(|segment| segment.trim_matches(['[', ']', ':', '.']).to_owned())
         .filter(|segment| !segment.is_empty())
         .collect()
 }
 
-fn methods<'m>(module: &'m Module, name: &str) -> Vec<(&'m str, Lines)> {
+fn methods(module: &Module, name: &str) -> Vec<(String, Lines)> {
     module.class(name).map_or_default(|class| {
         class
             .members
             .iter()
-            .filter(|m| !m.private && matches!(m.kind, MemberKind::Method | MemberKind::Getter))
-            .map(|m| (m.name.as_str(), m.lines))
+            .filter(|member| {
+                !member.private && matches!(member.kind, MemberKind::Method | MemberKind::Getter)
+            })
+            .map(|member| (member.name.clone(), member.lines))
             .collect()
     })
 }

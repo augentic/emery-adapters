@@ -19,7 +19,8 @@ use oxc_ast::ast::{
     MethodDefinitionKind, NewExpression, ObjectExpression, ObjectPropertyKind, PropertyDefinition,
     PropertyKey, ReturnStatement, StaticMemberExpression, SwitchStatement, TSAccessibility,
     TSEnumDeclaration, TSInterfaceDeclaration, TSType, TSTypeAliasDeclaration, TSTypeAnnotation,
-    TSTypeName, ThrowStatement, UnaryOperator, VariableDeclaration, VariableDeclarator,
+    TSTypeName, ThrowStatement, UnaryOperator, VariableDeclaration, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -38,7 +39,8 @@ pub fn read(path: &str, text: &str) -> Module {
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, text, source_type).parse();
     if parsed.diagnostics.has_errors() {
-        let first = parsed.diagnostics.errors().next().map(|d| d.message.to_string());
+        let first =
+            parsed.diagnostics.errors().next().map(|diagnostic| diagnostic.message.to_string());
         emery_sdk::tracing::warn!(
             path,
             error = first.as_deref().unwrap_or("unknown"),
@@ -80,7 +82,7 @@ struct Walker<'s> {
     chained: Vec<Span>,
     pending_name: Option<String>,
     constructor: bool,
-    keyword: Option<&'static str>,
+    keyword: Option<VariableDeclarationKind>,
 }
 
 impl<'s> Walker<'s> {
@@ -114,6 +116,14 @@ impl<'s> Walker<'s> {
         self.frames.last().map_or(Scope::Module, |frame| Scope::Function(frame.id))
     }
 
+    fn function_name(&self) -> Option<String> {
+        self.frames.iter().rev().find_map(|frame| frame.name.clone())
+    }
+
+    fn class_name(&self) -> Option<String> {
+        self.classes.last().cloned()
+    }
+
     fn bind(&mut self, name: String, scope: Scope, kind: BindingKind, span: Span) {
         let lines = self.lines(span);
         self.module.bindings.push(Binding {
@@ -126,10 +136,12 @@ impl<'s> Walker<'s> {
 
     fn decide(&mut self, span: Span, text: String) {
         let lines = self.lines(span);
+        let function = self.function_name();
+        let class = self.class_name();
         self.module.decisions.push(Decision {
             lines,
-            function: self.frames.iter().rev().find_map(|frame| frame.name.clone()),
-            class: self.classes.last().cloned(),
+            function,
+            class,
             text,
         });
     }
@@ -140,7 +152,7 @@ impl<'s> Walker<'s> {
         let id = self.next_frame;
         self.next_frame += 1;
 
-        let class = self.classes.last().cloned();
+        let class = self.class_name();
         for param in &params.items {
             let Some(name) = pattern_name(&param.pattern) else { continue };
             let type_path = typed(param.type_annotation.as_deref());
@@ -202,79 +214,16 @@ impl<'s> Walker<'s> {
         }
 
         let header = self.slice(class.span.start, class.body.span.start).trim_end().to_owned();
-        let mut members = Vec::new();
-        for element in &class.body.body {
-            match element {
-                ClassElement::MethodDefinition(method) => {
-                    let Some(key) = key_name(&method.key) else { continue };
-                    let end =
-                        method.value.body.as_ref().map_or(method.span.end, |body| body.span.start);
-                    let member_lines = self.lines(method.span);
-                    members.push(Member {
-                        name: key.clone(),
-                        kind: match method.kind {
-                            MethodDefinitionKind::Constructor => MemberKind::Constructor,
-                            MethodDefinitionKind::Method => MemberKind::Method,
-                            MethodDefinitionKind::Get => MemberKind::Getter,
-                            MethodDefinitionKind::Set => MemberKind::Setter,
-                        },
-                        private: hidden(method.accessibility, &key),
-                        lines: member_lines,
-                        signature: self.slice(method.span.start, end).trim_end().to_owned(),
-                        table: None,
-                    });
-                    let head = self.lines(Span::new(
-                        method.decorators.first().map_or(method.span.start, |d| d.span.start),
-                        end,
-                    ));
-                    for decorator in &method.decorators {
-                        self.decorate(&name, Some(&key), decorator, head, member_lines);
-                    }
-                }
-                ClassElement::PropertyDefinition(property) => {
-                    let Some(key) = key_name(&property.key) else { continue };
-                    let end = property
-                        .value
-                        .as_ref()
-                        .map_or(property.span.end, |value| value.span().start);
-                    let signature = self
-                        .slice(property.span.start, end)
-                        .trim_end()
-                        .trim_end_matches(['=', ';'])
-                        .trim_end()
-                        .to_owned();
-                    let value = property.value.as_ref();
-                    let (init, head) = self.initializer(value);
-                    let table = value.filter(|value| table(value) && !empty(value)).map(|_| {
-                        self.slice(property.span.start, property.span.end)
-                            .trim_end()
-                            .trim_end_matches(';')
-                            .trim_end()
-                            .to_owned()
-                    });
-                    members.push(Member {
-                        name: key.clone(),
-                        kind: MemberKind::Field,
-                        private: hidden(property.accessibility, &key),
-                        lines: self.lines(property.span),
-                        signature,
-                        table,
-                    });
-                    self.bind(
-                        key,
-                        Scope::Class(name.clone()),
-                        BindingKind::Field {
-                            type_path: typed(property.type_annotation.as_deref()),
-                            root: property.value.as_ref().and_then(head_path),
-                            init,
-                            head,
-                        },
-                        property.span,
-                    );
-                }
-                _ => {}
-            }
-        }
+        let members = class
+            .body
+            .body
+            .iter()
+            .filter_map(|element| match element {
+                ClassElement::MethodDefinition(method) => self.class_method(&name, method),
+                ClassElement::PropertyDefinition(property) => self.class_property(&name, property),
+                _ => None,
+            })
+            .collect();
 
         self.module.classes.push(ClassDecl {
             name: name.clone(),
@@ -285,6 +234,72 @@ impl<'s> Walker<'s> {
             members,
         });
         self.classes.push(name);
+    }
+
+    fn class_method(&mut self, class: &str, method: &MethodDefinition<'_>) -> Option<Member> {
+        let key = key_name(&method.key)?;
+        let end = method.value.body.as_ref().map_or(method.span.end, |body| body.span.start);
+        let lines = self.lines(method.span);
+        let head = self.lines(Span::new(
+            method.decorators.first().map_or(method.span.start, |decorator| decorator.span.start),
+            end,
+        ));
+        for decorator in &method.decorators {
+            self.decorate(class, Some(&key), decorator, head, lines);
+        }
+        Some(Member {
+            name: key.clone(),
+            kind: match method.kind {
+                MethodDefinitionKind::Constructor => MemberKind::Constructor,
+                MethodDefinitionKind::Method => MemberKind::Method,
+                MethodDefinitionKind::Get => MemberKind::Getter,
+                MethodDefinitionKind::Set => MemberKind::Setter,
+            },
+            private: hidden(method.accessibility, &key),
+            lines,
+            signature: self.slice(method.span.start, end).trim_end().to_owned(),
+            table: None,
+        })
+    }
+
+    fn class_property(&mut self, class: &str, property: &PropertyDefinition<'_>) -> Option<Member> {
+        let key = key_name(&property.key)?;
+        let end = property.value.as_ref().map_or(property.span.end, |value| value.span().start);
+        let signature = self
+            .slice(property.span.start, end)
+            .trim_end()
+            .trim_end_matches(['=', ';'])
+            .trim_end()
+            .to_owned();
+        let value = property.value.as_ref();
+        let (init, head) = self.initializer(value);
+        let table = value.filter(|value| table(value) && !empty(value)).map(|_| {
+            self.slice(property.span.start, property.span.end)
+                .trim_end()
+                .trim_end_matches(';')
+                .trim_end()
+                .to_owned()
+        });
+        let member = Member {
+            name: key.clone(),
+            kind: MemberKind::Field,
+            private: hidden(property.accessibility, &key),
+            lines: self.lines(property.span),
+            signature,
+            table,
+        };
+        self.bind(
+            key,
+            Scope::Class(class.to_owned()),
+            BindingKind::Field {
+                type_path: typed(property.type_annotation.as_deref()),
+                root: property.value.as_ref().and_then(head_path),
+                init,
+                head,
+            },
+            property.span,
+        );
+        Some(member)
     }
 
     fn decorate(
@@ -315,7 +330,7 @@ impl<'s> Walker<'s> {
         span: Span,
     ) -> Option<&Call> {
         let callee = callee(callee_expr)?;
-        let literal = arguments.first().and_then(|a| a.as_expression()).and_then(string_value);
+        let literal = first_string(arguments);
         if !callee.structural(literal.as_deref(), &DIALECT)
             && let Some(inner) = inner_call(callee_expr)
         {
@@ -327,6 +342,8 @@ impl<'s> Walker<'s> {
             let text = self.excerpt(span);
             self.decide(span, text);
         }
+        let function = self.function_name();
+        let class = self.class_name();
         self.module.calls.push(Call {
             callee,
             constructs,
@@ -343,8 +360,8 @@ impl<'s> Walker<'s> {
             },
             inner: self.chained.contains(&span),
             frames: self.frames.iter().map(|frame| frame.id).collect(),
-            function: self.frames.iter().rev().find_map(|frame| frame.name.clone()),
-            class: self.classes.last().cloned(),
+            function,
+            class,
             lines,
         });
         self.module.calls.last()
@@ -370,7 +387,7 @@ impl<'s> Walker<'s> {
             keyword: None,
             literal: string_value(expr),
             root: head_path(expr),
-            called: matches!(core(expr), Core::Call(_) | Core::New(_)),
+            called: call_span(expr).is_some(),
             inner: inner(expr),
             function: fn_valued(expr),
             properties: properties(expr),
@@ -499,7 +516,7 @@ impl<'a> Visit<'a> for Walker<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if is_require(&it.callee) {
-            let argument = it.arguments.first().and_then(|a| a.as_expression());
+            let argument = it.arguments.first().and_then(Argument::as_expression);
             if argument.and_then(string_value).is_none() {
                 self.dynamic(argument, it.span);
             }
@@ -539,20 +556,12 @@ impl<'a> Visit<'a> for Walker<'_> {
     }
 
     fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
-        self.discarded = match core(&it.expression) {
-            Core::Call(call) => Some(call.span),
-            Core::New(new) => Some(new.span),
-            Core::Other(_) => None,
-        };
+        self.discarded = call_span(&it.expression);
         walk::walk_expression_statement(self, it);
     }
 
     fn visit_await_expression(&mut self, it: &AwaitExpression<'a>) {
-        self.awaited = match core(&it.argument) {
-            Core::Call(call) => Some(call.span),
-            Core::New(new) => Some(new.span),
-            Core::Other(_) => None,
-        };
+        self.awaited = call_span(&it.argument);
         walk::walk_await_expression(self, it);
     }
 
@@ -598,24 +607,21 @@ impl<'a> Visit<'a> for Walker<'_> {
     }
 
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-        let outer = self.keyword.replace(it.kind.as_str());
+        let outer = self.keyword.replace(it.kind);
         walk::walk_variable_declaration(self, it);
         self.keyword = outer;
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let init = it.init.as_ref();
-        let call = init
-            .is_some_and(|init| matches!(core(init), Core::Call(_) | Core::New(_)))
-            .then_some(self.module.calls.len());
+        let call =
+            init.is_some_and(|init| call_span(init).is_some()).then_some(self.module.calls.len());
         let root = init.and_then(head_path);
         let string = init.and_then(string_value);
         let type_path = typed(it.type_annotation.as_deref());
         let (kind, head) = self.initializer(init);
         let required = init.and_then(|init| match core(init) {
-            Core::Call(call) if is_require(&call.callee) => {
-                call.arguments.first().and_then(|a| a.as_expression()).and_then(string_value)
-            }
+            Core::Call(call) if is_require(&call.callee) => first_string(&call.arguments),
             _ => None,
         });
         if kind == Init::Function {
@@ -629,7 +635,7 @@ impl<'a> Visit<'a> for Walker<'_> {
                     self.import(&id.name, specifier, Imported::Whole, false);
                 }
                 let table = init.filter(|init| table(init) && !empty(init)).map(|_| {
-                    let keyword = self.keyword.unwrap_or("const");
+                    let keyword = self.keyword.map_or("const", VariableDeclarationKind::as_str);
                     format!("{keyword} {}", self.slice(it.span.start, it.span.end))
                 });
                 self.bind(
@@ -677,11 +683,7 @@ impl<'a> Visit<'a> for Walker<'_> {
             }
             _ => {}
         }
-        self.bound = init.and_then(|init| match core(init) {
-            Core::Call(call) => Some(call.span),
-            Core::New(new) => Some(new.span),
-            Core::Other(_) => None,
-        });
+        self.bound = init.and_then(call_span);
         walk::walk_variable_declarator(self, it);
     }
 
@@ -726,24 +728,34 @@ impl<'a> Visit<'a> for Walker<'_> {
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
-        if let Some(specifier) = it.source.value.as_str() {
+        if let Some(source) = it.source.value.as_str() {
             let type_only = it.import_kind == ImportOrExportKind::Type;
             match &it.specifiers {
-                None => self.import("", specifier, Imported::Effect, false),
+                None => self.import("", source, Imported::Effect, false),
                 Some(specifiers) => {
-                    for specifier_node in specifiers {
-                        match specifier_node {
-                            ImportDeclarationSpecifier::ImportSpecifier(s) => self.import(
-                                &s.local.name,
-                                specifier,
-                                Imported::Named(s.imported.name().to_string()),
-                                type_only || s.import_kind == ImportOrExportKind::Type,
+                    for specifier in specifiers {
+                        match specifier {
+                            ImportDeclarationSpecifier::ImportSpecifier(specifier) => self.import(
+                                &specifier.local.name,
+                                source,
+                                Imported::Named(specifier.imported.name().to_string()),
+                                type_only || specifier.import_kind == ImportOrExportKind::Type,
                             ),
-                            ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                                self.import(&s.local.name, specifier, Imported::Default, type_only);
+                            ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
+                                self.import(
+                                    &specifier.local.name,
+                                    source,
+                                    Imported::Default,
+                                    type_only,
+                                );
                             }
-                            ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
-                                self.import(&s.local.name, specifier, Imported::Whole, type_only);
+                            ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
+                                self.import(
+                                    &specifier.local.name,
+                                    source,
+                                    Imported::Whole,
+                                    type_only,
+                                );
                             }
                         }
                     }
@@ -786,7 +798,9 @@ impl<'a> Visit<'a> for Walker<'_> {
             let names = it
                 .specifiers
                 .iter()
-                .map(|s| (s.local.name().to_string(), s.exported.name().to_string()))
+                .map(|specifier| {
+                    (specifier.local.name().to_string(), specifier.exported.name().to_string())
+                })
                 .collect();
             self.module.reexports.push(Reexport {
                 specifier: specifier.to_owned(),
@@ -872,15 +886,14 @@ fn bases(class: &Class<'_>) -> Vec<String> {
 }
 
 fn inner(expr: &Expression<'_>) -> Option<String> {
-    let leading = |arguments: &[Argument<'_>]| {
-        arguments.first().and_then(|a| a.as_expression()).and_then(string_value)
-    };
     match core(expr) {
-        Core::Call(call) => leading(&call.arguments),
-        Core::New(new) => leading(&new.arguments),
-        Core::Other(Expression::ArrayExpression(array)) => {
-            array.elements.first().and_then(|e| e.as_expression()).and_then(string_value)
-        }
+        Core::Call(call) => first_string(&call.arguments),
+        Core::New(new) => first_string(&new.arguments),
+        Core::Other(Expression::ArrayExpression(array)) => array
+            .elements
+            .first()
+            .and_then(|element| element.as_expression())
+            .and_then(string_value),
         Core::Other(_) => None,
     }
 }
@@ -891,14 +904,14 @@ fn typed(annotation: Option<&TSTypeAnnotation<'_>>) -> Option<Vec<String>> {
 
 fn bare<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
     match expr {
-        Expression::ParenthesizedExpression(e) => bare(&e.expression),
-        Expression::TSAsExpression(e) => bare(&e.expression),
-        Expression::TSSatisfiesExpression(e) => bare(&e.expression),
-        Expression::TSNonNullExpression(e) => bare(&e.expression),
-        Expression::TSTypeAssertion(e) => bare(&e.expression),
-        Expression::TSInstantiationExpression(e) => bare(&e.expression),
+        Expression::ParenthesizedExpression(inner) => bare(&inner.expression),
+        Expression::TSAsExpression(inner) => bare(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => bare(&inner.expression),
+        Expression::TSNonNullExpression(inner) => bare(&inner.expression),
+        Expression::TSTypeAssertion(inner) => bare(&inner.expression),
+        Expression::TSInstantiationExpression(inner) => bare(&inner.expression),
         Expression::ChainExpression(chain) => match &chain.expression {
-            ChainElement::TSNonNullExpression(e) => bare(&e.expression),
+            ChainElement::TSNonNullExpression(inner) => bare(&inner.expression),
             _ => expr,
         },
         other => other,
@@ -914,11 +927,11 @@ enum Core<'a, 'b> {
 fn core<'a, 'b>(expr: &'b Expression<'a>) -> Core<'a, 'b> {
     let expr = bare(expr);
     match expr {
-        Expression::AwaitExpression(e) => core(&e.argument),
-        Expression::UnaryExpression(e)
-            if matches!(e.operator, UnaryOperator::Void | UnaryOperator::LogicalNot) =>
+        Expression::AwaitExpression(awaited) => core(&awaited.argument),
+        Expression::UnaryExpression(unary)
+            if matches!(unary.operator, UnaryOperator::Void | UnaryOperator::LogicalNot) =>
         {
-            core(&e.argument)
+            core(&unary.argument)
         }
         Expression::ChainExpression(chain) => match &chain.expression {
             ChainElement::CallExpression(call) => Core::Call(call),
@@ -927,6 +940,14 @@ fn core<'a, 'b>(expr: &'b Expression<'a>) -> Core<'a, 'b> {
         Expression::CallExpression(call) => Core::Call(call),
         Expression::NewExpression(new) => Core::New(new),
         other => Core::Other(other),
+    }
+}
+
+fn call_span(expr: &Expression<'_>) -> Option<Span> {
+    match core(expr) {
+        Core::Call(call) => Some(call.span),
+        Core::New(new) => Some(new.span),
+        Core::Other(_) => None,
     }
 }
 
@@ -978,7 +999,7 @@ fn literal(expr: &Expression<'_>) -> bool {
         }
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => literal(&p.value),
+                ObjectPropertyKind::ObjectProperty(property) => literal(&property.value),
                 ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
                     false
                 }
@@ -1055,9 +1076,9 @@ fn settings(expr: &Expression<'_>) -> bool {
         Expression::ObjectExpression(object) => {
             for property in &object.properties {
                 match property {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        any |= literal(&p.value);
-                        all &= plain(&p.value);
+                    ObjectPropertyKind::ObjectProperty(property) => {
+                        any |= literal(&property.value);
+                        all &= plain(&property.value);
                     }
                     ObjectPropertyKind::MethodProperty(_) => {}
                     ObjectPropertyKind::SpreadProperty(_) => all = false,
@@ -1090,7 +1111,7 @@ fn table(expr: &Expression<'_>) -> bool {
     match bare(expr) {
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => datum(&p.value),
+                ObjectPropertyKind::ObjectProperty(property) => datum(&property.value),
                 ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
                     false
                 }
@@ -1177,11 +1198,7 @@ fn inner_call(callee_expr: &Expression<'_>) -> Option<Span> {
         },
         _ => return None,
     };
-    match core(object) {
-        Core::Call(call) => Some(call.span),
-        Core::New(new) => Some(new.span),
-        Core::Other(_) => None,
-    }
+    call_span(object)
 }
 
 fn callee(expr: &Expression<'_>) -> Option<Callee> {
@@ -1212,13 +1229,13 @@ fn callee(expr: &Expression<'_>) -> Option<Callee> {
             }
             other => callee(other.as_member_expression()?.as_expression()),
         },
-        Expression::AwaitExpression(e) => callee(&e.argument),
+        Expression::AwaitExpression(awaited) => callee(&awaited.argument),
         _ => None,
     }
 }
 
 fn called(mut callee: Callee, arguments: &[Argument<'_>]) -> Callee {
-    let literal = arguments.first().and_then(|a| a.as_expression()).and_then(string_value);
+    let literal = first_string(arguments);
     let invocation = Invocation { literal };
     match callee.links.last_mut() {
         Some(link) => link.call = Some(invocation),
@@ -1229,6 +1246,10 @@ fn called(mut callee: Callee, arguments: &[Argument<'_>]) -> Callee {
 
 fn head_path(expr: &Expression<'_>) -> Option<Vec<String>> {
     callee(expr).map(Callee::path)
+}
+
+fn first_string(arguments: &[Argument<'_>]) -> Option<String> {
+    arguments.first().and_then(Argument::as_expression).and_then(string_value)
 }
 
 fn string_value(expr: &Expression<'_>) -> Option<String> {
@@ -1248,8 +1269,10 @@ fn object_path(expr: &Expression<'_>) -> Option<String> {
         return None;
     };
     object.properties.iter().find_map(|property| match property {
-        ObjectPropertyKind::ObjectProperty(p) if key_name(&p.key).as_deref() == Some("path") => {
-            string_value(&p.value)
+        ObjectPropertyKind::ObjectProperty(property)
+            if key_name(&property.key).as_deref() == Some("path") =>
+        {
+            string_value(&property.value)
         }
         _ => None,
     })
@@ -1258,10 +1281,10 @@ fn object_path(expr: &Expression<'_>) -> Option<String> {
 fn properties(expr: &Expression<'_>) -> Vec<Property> {
     fn collect(object: &ObjectExpression<'_>, prefix: &str, out: &mut Vec<Property>) {
         for property in &object.properties {
-            let ObjectPropertyKind::ObjectProperty(p) = property else { continue };
-            let Some(name) = key_name(&p.key) else { continue };
+            let ObjectPropertyKind::ObjectProperty(property) = property else { continue };
+            let Some(name) = key_name(&property.key) else { continue };
             let key = if prefix.is_empty() { name } else { format!("{prefix}.{name}") };
-            match bare(&p.value) {
+            match bare(&property.value) {
                 Expression::ObjectExpression(nested) => collect(nested, &key, out),
                 value => {
                     if let Some(literal) = string_value(value) {
@@ -1348,16 +1371,19 @@ fn fn_valued(expr: &Expression<'_>) -> bool {
         Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => true,
         Expression::ObjectExpression(object) => {
             object.properties.iter().any(|property| match property {
-                ObjectPropertyKind::ObjectProperty(p) => fn_valued(&p.value),
+                ObjectPropertyKind::ObjectProperty(property) => fn_valued(&property.value),
                 ObjectPropertyKind::MethodProperty(_) => true,
                 ObjectPropertyKind::SpreadProperty(_) => false,
             })
         }
         Expression::CallExpression(call) => {
             callee(&call.callee).is_some_and(|callee| !callee.structural(None, &DIALECT))
-                && call.arguments.iter().any(|a| a.as_expression().is_some_and(fn_valued))
+                && call
+                    .arguments
+                    .iter()
+                    .any(|argument| argument.as_expression().is_some_and(fn_valued))
         }
-        Expression::AwaitExpression(e) => fn_valued(&e.argument),
+        Expression::AwaitExpression(awaited) => fn_valued(&awaited.argument),
         _ => false,
     }
 }
