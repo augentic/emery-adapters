@@ -16,12 +16,11 @@ mod topics;
 mod types;
 
 use super::{
-    DesignType, Edit, OMNIA, Scenario, Scratch, ScriptedModel, Slice, edit_files, routed, scratch,
-    slice_for, text,
+    DesignType, Edit, OMNIA, Scenario, Scratch, ScriptedModel, Slice, routed, scratch, slice_for,
+    text,
 };
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
-const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs", "crates/common/src/topic.rs"]}"#;
 const OMNIA_FUNCTION_MARKER: &str =
     "    todo!(\"REQ-001 orders.get-id.return-order: the behaviour\")\n";
 const OMNIA_FUNCTION_FILLED: &str = "    Ok(())\n";
@@ -68,25 +67,8 @@ const OMNIA_ROOT_LINE: &str = r"    Handlers::from([
 ";
 const OMNIA_PATH_CRATE_ANCHOR: &str = "omnia-sdk.workspace = true\n";
 const OMNIA_PATH_CRATE_LINE: &str = "orders = { path = \"crates/orders\" }\n";
-const OMNIA_FAILED: &str = r#"{"passed": false, "failures": ["check 2 (cargo test --workspace): crates/orders/tests/reading.rs — `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"]}"#;
 const OMNIA_PIN: &str = "omnia-sdk = \"0.38.1\"\n";
-const OMNIA_PIN_EDITED: &str = "omnia-sdk = \"0.39.0\"\n";
 
-const OMNIA_PLACED_CONSUMER: &str = r#"/// A delivery of `order-placed`.
-#[derive(Debug, Deserialize)]
-pub struct OnPlacedInput {
-    /// The order's id.
-    pub id: String,
-}
-
-pub(crate) async fn on_placed(input: OnPlacedInput) -> Result<()> {
-    omnia_sdk::keyvalue::default()
-        .await?
-        .write(&format!("orders.{}", input.id), b"placed", None)
-        .await?;
-    Ok(())
-}
-"#;
 const OMNIA_MANIFEST: &str = r#"[package]
 name = "orders"
 description = "The `orders` stem"
@@ -212,7 +194,6 @@ where
         .expect("runtime boots")
 }
 "#;
-const OMNIA_TOPIC_DEPENDENCY: &str = "common.workspace = true\n";
 const OMNIA_ENTRY: &str = r"//! # orders
 //!
 //! The `orders` stem.
@@ -328,28 +309,6 @@ pub fn get_id_return_order() -> Result<()> {
     todo!("REQ-001 orders.get-id.return-order: the behaviour")
 }
 "#;
-const OMNIA_PART: &str = r#"//! Reads orders.
-
-use axum::Json;
-use axum::extract::Path;
-use axum::routing::get;
-use common::topic;
-use omnia_sdk::{Handlers, Result};
-
-pub(crate) const ORDER: &str = "/orders/{id}";
-
-pub(crate) fn handlers() -> Handlers {
-    Handlers::new().route(ORDER, get(get_order)).topic(topic::ORDER_PLACED, on_placed)
-}
-
-pub(crate) async fn get_order(Path(id): Path<String>) -> Result<Json<Order>> {
-    todo!()
-}
-
-pub(crate) async fn on_placed(input: Order) -> Result<()> {
-    todo!()
-}
-"#;
 
 // Typed route unmentioned in the statement, proving routes come from the typed trigger alone.
 fn omnia_slice() -> Slice {
@@ -394,14 +353,6 @@ async fn scaffold_slice(project: &Scratch, slice: &Slice) -> String {
 
 fn fill_function() -> Edit {
     Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED)
-}
-
-fn declare_module(stem: &str, part: &str, module: &str) -> (String, String) {
-    edit_files([Edit::new(
-        format!("crates/{stem}/src/lib.rs"),
-        format!("pub mod {part};\n"),
-        format!("pub mod {module};\npub mod {part};\n"),
-    )])
 }
 
 async fn omnia_tree() -> Scratch {

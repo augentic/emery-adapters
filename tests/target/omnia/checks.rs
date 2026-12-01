@@ -1,18 +1,69 @@
 use super::{
-    OMNIA_ENTRY, OMNIA_FAILED, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER,
-    OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PART, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE,
-    OMNIA_PIN, OMNIA_PIN_EDITED, OMNIA_ROOT_ANCHOR, OMNIA_TABLE_LINE, OMNIA_TEST_FILLED,
-    OMNIA_TEST_MARKER, OMNIA_TESTS, declare_module, fill_function, line_of,
+    OMNIA_ENTRY, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST,
+    OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE, OMNIA_PIN, OMNIA_ROOT_ANCHOR,
+    OMNIA_TABLE_LINE, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS, fill_function, line_of,
     omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed, omnia_slice, omnia_tree,
+    scaffold_slice,
 };
 use crate::{
     Edit, File, OMNIA, PASSED, Scratch, ScriptedModel, correction, delete_files, edit_files,
     files_under, slice_for, text, write_files,
 };
 
-// A turn that covers a requirement whose marker still stands is refused
-// with the marker's line named, fills it, and is accepted; a requirement
-// left out of `covered` keeps its marker unrefused.
+const FAILED: &str = r#"{"passed": false, "failures": ["check 2 (cargo test --workspace): crates/orders/tests/reading.rs — `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"]}"#;
+const PIN_EDITED: &str = "omnia-sdk = \"0.39.0\"\n";
+const PART: &str = r#"//! Reads orders.
+
+use axum::Json;
+use axum::extract::Path;
+use axum::routing::get;
+use common::topic;
+use omnia_sdk::{Handlers, Result};
+
+pub(crate) const ORDER: &str = "/orders/{id}";
+
+pub(crate) fn handlers() -> Handlers {
+    Handlers::new().route(ORDER, get(get_order)).topic(topic::ORDER_PLACED, on_placed)
+}
+
+pub(crate) async fn get_order(Path(id): Path<String>) -> Result<Json<Order>> {
+    todo!()
+}
+
+pub(crate) async fn on_placed(input: Order) -> Result<()> {
+    todo!()
+}
+"#;
+
+fn declare_module(stem: &str, part: &str, module: &str) -> (String, String) {
+    edit_files([Edit::new(
+        format!("crates/{stem}/src/lib.rs"),
+        format!("pub mod {part};\n"),
+        format!("pub mod {module};\npub mod {part};\n"),
+    )])
+}
+
+fn corrections(model: &ScriptedModel) -> Vec<String> {
+    model
+        .exchanges()
+        .into_iter()
+        .filter(|exchange| exchange.tool == "check")
+        .filter_map(|exchange| exchange.outcome.err())
+        .collect()
+}
+
+async fn verify_repaired(
+    project: &Scratch, repair: impl IntoIterator<Item = (String, String)>,
+) -> String {
+    let model = ScriptedModel::answering([PASSED, PASSED]).calling(1, repair);
+    let verdict = OMNIA.verify(project, &model).await.expect("the repaired tree is accepted");
+    model.assert_exhausted();
+    assert!(verdict.passed);
+    correction(&model)
+}
+
+// Covering a requirement whose `todo!` marker still stands is refused; an
+// uncovered requirement keeps its marker without refusal.
 #[tokio::test]
 async fn marker_left() {
     let project = omnia_tree().await;
@@ -41,18 +92,16 @@ async fn marker_left() {
     );
 }
 
-// A turn that covers a requirement whose scenario's test is still ignored,
-// or still holds its marker, is refused with the test named, fills it and
-// drops the `#[ignore]` line, and is accepted.
+// Covered requirements must have runnable, attributed scenario tests with no
+// remaining markers or path-parameter placeholders.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "untested_scenarios refusals are exercised in consecutive rounds"
-)]
 async fn scenario_check() {
     let project = omnia_tree().await;
-    let half_filled = "#[ignore = \"REQ-001 An order is returned by its id: unfilled\"]\nasync fn \
-                       an_order_is_returned_by_its_id() {\n    assert_eq!(1 + 1, 2);\n}\n";
+    let half_filled = r#"#[ignore = "REQ-001 An order is returned by its id: unfilled"]
+async fn an_order_is_returned_by_its_id() {
+    assert_eq!(1 + 1, 2);
+}
+"#;
     let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
     let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
     let model = ScriptedModel::answering([first, first, repaired])
@@ -87,12 +136,7 @@ async fn scenario_check() {
         .expect("the filled tree is accepted");
     model.assert_exhausted();
 
-    let refused: Vec<String> = model
-        .exchanges()
-        .into_iter()
-        .filter(|exchange| exchange.tool == "check")
-        .filter_map(|exchange| exchange.outcome.err())
-        .collect();
+    let refused = corrections(&model);
     let [scaffolded, half] = refused.as_slice() else {
         panic!("two candidates are refused: {refused:?}");
     };
@@ -118,125 +162,76 @@ async fn scenario_check() {
         "the test runs"
     );
 
-    {
-        let project = omnia_tree().await;
-        let attributed_marker = format!("#[tokio::test]\n{OMNIA_TEST_MARKER}");
-        let attributed_filled = format!("#[tokio::test]\n{OMNIA_TEST_FILLED}");
-        let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(
-                0,
-                [edit_files([
-                    Edit::new(
-                        "crates/orders/src/reading.rs",
-                        OMNIA_HANDLER_MARKER,
-                        OMNIA_HANDLER_FILLED,
-                    ),
-                    Edit::new(
-                        "crates/orders/tests/reading.rs",
-                        &attributed_marker,
-                        OMNIA_TEST_FILLED,
-                    ),
-                ])],
-            )
-            .calling(
-                1,
-                [edit_files([Edit::new(
-                    "crates/orders/tests/reading.rs",
-                    OMNIA_TEST_FILLED,
-                    &attributed_filled,
-                )])],
-            );
+    // missing #[tokio::test] attribute
+    let attributed_marker = format!("#[tokio::test]\n{OMNIA_TEST_MARKER}");
+    let attributed_filled = format!("#[tokio::test]\n{OMNIA_TEST_FILLED}");
+    let fix = repair_scenario_test(&attributed_marker, OMNIA_TEST_FILLED, &attributed_filled).await;
+    let unattributed = "crates/orders/tests/reading.rs:39: REQ-001 is covered and the test \
+                        `an_order_is_returned_by_its_id` of its scenario `An order is returned \
+                        by its id` carries no `#[tokio::test]`";
+    assert!(fix.contains(unattributed), "the correction carries `{unattributed}`: {fix}");
+    assert!(!fix.contains("is ignored"), "the filled test is not ignored: {fix}");
+    assert!(!fix.contains("holds its marker"), "the filled test holds none: {fix}");
 
-        let report = OMNIA
-            .build_slice(&project, &model, &omnia_slice())
-            .await
-            .expect("the attributed tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        let unattributed = "crates/orders/tests/reading.rs:39: REQ-001 is covered and the test \
-                            `an_order_is_returned_by_its_id` of its scenario `An order is returned \
-                            by its id` carries no `#[tokio::test]`";
-        assert!(
-            fix.contains("a covered requirement's scenarios are tests that run and pass")
-                && fix.contains(unattributed),
-            "the correction carries `{unattributed}`: {fix}"
-        );
-        assert!(!fix.contains("is ignored"), "the filled test is not ignored: {fix}");
-        assert!(!fix.contains("holds its marker"), "the filled test holds none: {fix}");
-        assert_eq!(report.covered, ["REQ-001"]);
-        assert_eq!(
-            text(&project, "crates/orders/tests/reading.rs"),
-            OMNIA_TESTS.replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
-            "the test runs under its attribute"
-        );
-    }
-
-    {
-        let project = omnia_tree().await;
-        let with_placeholder = "async fn an_order_is_returned_by_its_id() {\n    let id = \"<id>\";\n    \
-                                let runtime = boot(backends().await).await;\n    let request = \
-                                Request::get(format!(\"/orders/{id}\"))\n        \
-                                .body(Bytes::new())\n        .expect(\"request\");\n    let (status, \
-                                body) = call(&runtime, request).await;\n    runtime.shutdown();\n    \
-                                assert_eq!(status, StatusCode::OK);\n    assert_eq!(body[\"id\"], \
-                                \"42\");\n}\n";
-        let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(
-                0,
-                [edit_files([
-                    Edit::new(
-                        "crates/orders/src/reading.rs",
-                        OMNIA_HANDLER_MARKER,
-                        OMNIA_HANDLER_FILLED,
-                    ),
-                    Edit::new(
-                        "crates/orders/tests/reading.rs",
-                        OMNIA_TEST_MARKER,
-                        with_placeholder,
-                    ),
-                ])],
-            )
-            .calling(
-                1,
-                [edit_files([Edit::new(
-                    "crates/orders/tests/reading.rs",
-                    with_placeholder,
-                    OMNIA_TEST_FILLED,
-                )])],
-            );
-
-        let report = OMNIA
-            .build_slice(&project, &model, &omnia_slice())
-            .await
-            .expect("the concrete-id test is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        let placeholder = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
-                           `an_order_is_returned_by_its_id` of its scenario `An order is returned by \
-                           its id` leaves the placeholder `\"<id>\"` unfilled";
-        assert!(
-            fix.contains("a covered requirement's scenarios are tests that run and pass")
-                && fix.contains(placeholder),
-            "the correction carries `{placeholder}`: {fix}"
-        );
-        assert_eq!(report.covered, ["REQ-001"]);
-        assert_eq!(
-            text(&project, "crates/orders/tests/reading.rs"),
-            OMNIA_TESTS.replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
-            "the placeholder is replaced"
-        );
-    }
+    // unfilled path-parameter placeholder
+    let with_placeholder = r#"async fn an_order_is_returned_by_its_id() {
+    let id = "<id>";
+    let runtime = boot(backends().await).await;
+    let request = Request::get(format!("/orders/{id}"))
+        .body(Bytes::new())
+        .expect("request");
+    let (status, body) = call(&runtime, request).await;
+    runtime.shutdown();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["id"], "42");
+}
+"#;
+    let fix = repair_scenario_test(OMNIA_TEST_MARKER, with_placeholder, OMNIA_TEST_FILLED).await;
+    let placeholder = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
+                       `an_order_is_returned_by_its_id` of its scenario `An order is returned by \
+                       its id` leaves the placeholder `\"<id>\"` unfilled";
+    assert!(fix.contains(placeholder), "the correction carries `{placeholder}`: {fix}");
 }
 
-// A file the turn writes outside the slice's crates — a note at the root, a
-// module under the seed's `common` — is a stray refused with its path, while
-// a second module under the slice's own stem, declared in its entry, and the
-// lockfile the checks write pass; the turn removes the strays and is
-// accepted.
+async fn repair_scenario_test(find: &str, bad: &str, good: &str) -> String {
+    let project = omnia_tree().await;
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
+    let model = ScriptedModel::answering([report, report])
+        .calling(
+            0,
+            [edit_files([
+                Edit::new(
+                    "crates/orders/src/reading.rs",
+                    OMNIA_HANDLER_MARKER,
+                    OMNIA_HANDLER_FILLED,
+                ),
+                Edit::new("crates/orders/tests/reading.rs", find, bad),
+            ])],
+        )
+        .calling(1, [edit_files([Edit::new("crates/orders/tests/reading.rs", bad, good)])]);
+
+    let report = OMNIA
+        .build_slice(&project, &model, &omnia_slice())
+        .await
+        .expect("the repaired test is accepted");
+    model.assert_exhausted();
+
+    let fix = correction(&model);
+    assert!(
+        fix.contains("a covered requirement's scenarios are tests that run and pass"),
+        "the correction carries the scenario check header: {fix}"
+    );
+    assert_eq!(report.covered, ["REQ-001"]);
+    assert_eq!(
+        text(&project, "crates/orders/tests/reading.rs"),
+        OMNIA_TESTS.replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+        "the test stands filled under its attribute"
+    );
+    fix
+}
+
+// Files written outside the slice's crates and lists are refused as strays,
+// while declared sibling modules and `Cargo.lock` pass.
 #[tokio::test]
 async fn stray_files() {
     let project = omnia_tree().await;
@@ -288,9 +283,8 @@ async fn stray_files() {
     );
 }
 
-// A slice of `start` requirements alone, none carrying a route, lays no stem
-// and opens no turn: the seed and the host are the program's start, so the
-// build answers an empty report over the tree as the init left it.
+// A slice of `start` requirements carrying no route lays nothing and opens no
+// build turn, answering an empty report.
 #[tokio::test]
 async fn start_only() {
     let project = omnia_tree().await;
@@ -314,14 +308,11 @@ async fn start_only() {
 
 #[tokio::test]
 async fn verify() {
-    OMNIA.failed(&omnia_tree().await, OMNIA_FAILED).await;
+    OMNIA.failed(&omnia_tree().await, FAILED).await;
 }
 
-// A verify whose repair changed a static file, over a tree that lacks
-// another, is refused with each named: the lines to put back for the one,
-// the template's body whole for the other, since the turn has no other way
-// to write it. The repair puts both back and the verdict is accepted over the
-// tree as the template spells it.
+// Verify refuses modified or missing static template files with a diff for
+// edits and the full body for deletions.
 #[tokio::test]
 async fn static_drift() {
     let project = omnia_tree().await;
@@ -367,33 +358,27 @@ async fn static_drift() {
     }
 }
 
-// The root manifest is held to the seed outside its stem list by the
-// adapter, not by the merge: a slice that edits a pin beside the stem's
-// line the adapter added is refused with the pin's lines named, puts it
-// back, and its accepted report carries the manifest with the stem's line
-// kept.
+// Editing a workspace pin in the root `Cargo.toml` is refused as drift outside
+// the stem list, while the scaffolded stem entry stands.
 #[tokio::test]
 async fn root_manifest() {
     let project = omnia_tree().await;
     let report =
         r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "Cargo.toml"]}"#;
     let model = ScriptedModel::answering([report, report])
-        .calling(
-            0,
-            [edit_files([fill_function(), Edit::new("Cargo.toml", OMNIA_PIN, OMNIA_PIN_EDITED)])],
-        )
-        .calling(1, [edit_files([Edit::new("Cargo.toml", OMNIA_PIN_EDITED, OMNIA_PIN)])]);
+        .calling(0, [edit_files([fill_function(), Edit::new("Cargo.toml", OMNIA_PIN, PIN_EDITED)])])
+        .calling(1, [edit_files([Edit::new("Cargo.toml", PIN_EDITED, OMNIA_PIN)])]);
 
     let report = OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
 
     let correction = correction(&model);
     for line in [
-        "the root `Cargo.toml` changed outside its stem list".to_owned(),
-        format!("- {}", OMNIA_PIN.trim_end()),
-        format!("+ {}", OMNIA_PIN_EDITED.trim_end()),
+        "the root `Cargo.toml` changed outside its stem list",
+        &format!("- {}", OMNIA_PIN.trim_end()),
+        &format!("+ {}", PIN_EDITED.trim_end()),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert!(
         !correction.contains(OMNIA_PATH_CRATE_LINE.trim_end()),
@@ -407,11 +392,8 @@ async fn root_manifest() {
     );
 }
 
-// A `crates/start/` crate and a stem's module that runs the process are
-// refused at a wave's verify with every line named, whatever the checks
-// answered, a stem's tests unread, and the crate and the module removed are
-// the repair. What a module reaches past the host is the workspace's lints'
-// to refuse, in the loop, and no rule of the adapter's.
+// Verify refuses `crates/start/` and lifecycle fns (`fn run`) in stem modules,
+// leaving test files and host-boundary lints to clippy.
 #[tokio::test]
 async fn verify_process() {
     let project = omnia_tree().await;
@@ -420,7 +402,17 @@ async fn verify_process() {
     project.write("crates/orders/Cargo.toml", OMNIA_MANIFEST);
     project.write(
         "crates/orders/src/consuming.rs",
-        "#![allow(clippy::pedantic)]\n//! Consumes orders.\n\nuse std::env;\n\npub fn consume() {\n    let _ = env::var(\"PORT\");\n    tokio::spawn(async {});\n    std::thread::sleep(std::time::Duration::from_secs(1));\n}\n",
+        r#"#![allow(clippy::pedantic)]
+//! Consumes orders.
+
+use std::env;
+
+pub fn consume() {
+    let _ = env::var("PORT");
+    tokio::spawn(async {});
+    std::thread::sleep(std::time::Duration::from_secs(1));
+}
+"#,
     );
     project.write(
         "crates/orders/src/main_loop.rs",
@@ -429,13 +421,9 @@ async fn verify_process() {
     project.write("crates/orders/tests/runner.rs", "#[test]\nfn run() {}\n");
     let removed =
         ["crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/orders/src/main_loop.rs"];
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(1, [delete_files(removed)]);
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+    let correction = verify_repaired(&project, [delete_files(removed)]).await;
 
-    assert!(verdict.passed);
-    let correction = correction(&model);
     for line in [
         "`crates/start/` is written for `start`, which the seed and the host are and no crate of \
          the tree ever is",
@@ -453,10 +441,8 @@ async fn verify_process() {
     }
 }
 
-// A root-manifest entry naming a crate the tree lacks, which the template's
-// drift rule keeps by its shape, is refused at a wave's verify with its line
-// named; the turn drops it, and the manifest stands as the seed spells it.
-// An entry whose crate stands is no finding.
+// Root `[dependencies]` path entries whose crate directory lacks a manifest are
+// refused at verify until removed.
 #[tokio::test]
 async fn dangling_crate() {
     let project = omnia_tree().await;
@@ -467,23 +453,17 @@ async fn dangling_crate() {
         OMNIA_PATH_CRATE_ANCHOR,
         &format!("{OMNIA_PATH_CRATE_ANCHOR}{OMNIA_PATH_CRATE_LINE}{start_path}"),
     );
-    let number =
-        manifest.lines().position(|line| line == start_path.trim_end()).expect("the line") + 1;
+    let number = line_of(&manifest, start_path.trim_end());
     project.write("Cargo.toml", &manifest);
-    let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files([Edit::new("Cargo.toml", start_path, "")])]);
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+    let correction =
+        verify_repaired(&project, [edit_files([Edit::new("Cargo.toml", start_path, "")])]).await;
 
-    assert!(verdict.passed);
-    let correction = correction(&model);
     for line in [
-        "the root manifest's stem list names a crate the tree holds for each stem, and no other"
-            .to_owned(),
-        format!("Cargo.toml:{number}: `start` names `crates/start`, which the tree lacks"),
+        "the root manifest's stem list names a crate the tree holds for each stem, and no other",
+        &format!("Cargo.toml:{number}: `start` names `crates/start`, which the tree lacks"),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["`orders` names", "`common` names", "changed outside its stem list"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
@@ -495,39 +475,45 @@ async fn dangling_crate() {
     );
 }
 
-// A required setting read through `config::require` or `config::get` under a
-// `pub(crate) const` key, or under a key spelled at the read, is refused at a
-// wave's verify with each read's line named, while a read whose failure the
-// body handles is an optional setting and no finding; declaring the part's
-// settings struct and loading it once is the repair.
+// Required settings read directly via `config::require` or `config::get` +
+// error are refused in favour of `#[derive(Settings)]`, while optional
+// `config::get` reads pass.
 #[tokio::test]
 async fn old_settings() {
     let project = omnia_tree().await;
-    let scaffold = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &scaffold, &omnia_slice()).await.expect("a turn filling nothing");
-    scaffold.assert_exhausted();
+    scaffold_slice(&project, &omnia_slice()).await;
     let path_constant = "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n";
     let key = "pub(crate) const ORDERS_RATE_URL: &str = \"ORDERS_RATE_URL\";\n";
-    let reads = "    let rate_url: String = config::require(ORDERS_RATE_URL).await?;\n    let \
-                 token = config::get(\"ORDERS_TOKEN\")\n        .await?\n        .ok_or_else(|| \
-                 bad_request!(\"missing ORDERS_TOKEN\"))?;\n    let region = \
-                 config::get(\"ORDERS_REGION\").await?;\n    let _ = (&id, &rate_url, &token, \
-                 &region);\n    Ok(Json(ReadOutput {}))\n";
+    let reads = r#"    let rate_url: String = config::require(ORDERS_RATE_URL).await?;
+    let token = config::get("ORDERS_TOKEN")
+        .await?
+        .ok_or_else(|| bad_request!("missing ORDERS_TOKEN"))?;
+    let region = config::get("ORDERS_REGION").await?;
+    let _ = (&id, &rate_url, &token, &region);
+    Ok(Json(ReadOutput {}))
+"#;
     let imported = "use omnia_sdk::{Handlers, Result, bad_request, config};\n";
     let module = text(&project, "crates/orders/src/reading.rs")
         .replace(path_constant, &format!("{path_constant}\n{key}"))
         .replace(OMNIA_HANDLER_MARKER, reads)
         .replace("use omnia_sdk::{Handlers, Result};\n", imported);
     project.write("crates/orders/src/reading.rs", &module);
-    let settings = "// The settings the part reads: `ORDERS_RATE_URL`, \
-                    `ORDERS_TOKEN`.\n#[derive(Debug, Settings)]\n#[setting(prefix = \
-                    \"ORDERS_\")]\npub(crate) struct ReadingSettings {\n    rate_url: String,\n    \
-                    token: String,\n}\n";
-    let loaded = "    let settings = ReadingSettings::load().await?;\n    let region = \
-                  config::get(\"ORDERS_REGION\").await?;\n    let _ = (&id, &settings.rate_url, \
-                  &settings.token, &region);\n    Ok(Json(ReadOutput {}))\n";
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
+    let settings = r#"// The settings the part reads: `ORDERS_RATE_URL`, `ORDERS_TOKEN`.
+#[derive(Debug, Settings)]
+#[setting(prefix = "ORDERS_")]
+pub(crate) struct ReadingSettings {
+    rate_url: String,
+    token: String,
+}
+"#;
+    let loaded = r#"    let settings = ReadingSettings::load().await?;
+    let region = config::get("ORDERS_REGION").await?;
+    let _ = (&id, &settings.rate_url, &settings.token, &region);
+    Ok(Json(ReadOutput {}))
+"#;
+
+    let correction = verify_repaired(
+        &project,
         [edit_files([
             Edit::new("crates/orders/src/reading.rs", key, settings),
             Edit::new("crates/orders/src/reading.rs", reads, loaded),
@@ -537,29 +523,24 @@ async fn old_settings() {
                 "use omnia_sdk::{Handlers, Result, Settings, config};\n",
             ),
         ])],
-    );
+    )
+    .await;
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the declared tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
     let constant_at = line_of(&module, "config::require(ORDERS_RATE_URL)");
     let spelled_at = line_of(&module, "config::get(\"ORDERS_TOKEN\")");
     for line in [
         "a deployment setting a part requires is a field of its `#[derive(Settings)]` struct, \
-         loaded once with `<Part>Settings::load().await?`"
-            .to_owned(),
-        format!(
+         loaded once with `<Part>Settings::load().await?`",
+        &format!(
             "crates/orders/src/reading.rs:{constant_at}: a required setting is read under the \
              `pub(crate) const ORDERS_RATE_URL` key"
         ),
-        format!(
+        &format!(
             "crates/orders/src/reading.rs:{spelled_at}: a required setting is read under \
              `\"ORDERS_TOKEN\"` spelled at the read"
         ),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert!(!correction.contains("ORDERS_REGION"), "an optional read is no finding: {correction}");
     let repaired = text(&project, "crates/orders/src/reading.rs");
@@ -571,21 +552,20 @@ async fn old_settings() {
     );
 }
 
-// A module under a stem's `src/` that runs the process is refused at the
-// build rather than left to a wave's verify, the module to remove named
-// once; the slice's own turn deletes it, and the accepted report names what
-// the tree still holds.
+// Build refuses simulated process modules under a stem's `src/` and any crate
+// under `crates/start*`, removing them during the slice's own turn.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "simulated_process refuses stem modules and start crates in one scenario"
-)]
 async fn build_process() {
     let project = omnia_tree().await;
     let written = [File::new(
         "crates/orders/src/runner.rs",
-        "//! Runs the process (`fn start` in `struct App`).\n\n/// Run it.\npub fn run() {\n    \
-         loop {}\n}\n",
+        r"//! Runs the process (`fn start` in `struct App`).
+
+/// Run it.
+pub fn run() {
+    loop {}
+}
+",
     )];
     let listed = Edit::new(
         "crates/orders/src/lib.rs",
@@ -624,104 +604,123 @@ async fn build_process() {
         report.written
     );
 
-    {
-        let project = omnia_tree().await;
-        let start_path = "start = { path = \"crates/start\" }\n";
-        let written = [
-            File::new("crates/start/Cargo.toml", "[package]\nname = \"start\"\n"),
-            File::new(
-                "crates/start/src/lib.rs",
-                "//! The `start` stem.\n\npub mod start;\n\n/// The stem's handlers.\npub fn \
-                 handlers() -> omnia_sdk::Handlers {\n    \
-                 omnia_sdk::Handlers::from([start::handlers()])\n}\n",
-            ),
-            File::new(
-                "crates/start/src/start.rs",
-                "//! Startup helper.\n\nuse omnia_sdk::{config, keyvalue};\n\npub const \
-                 START_BROKER_URL: &str = \"START_BROKER_URL\";\npub const TABLE_KEY: &str = \
-                 \"start.table\";\n\n/// Probe readiness.\npub async fn ready() -> \
-                 omnia_sdk::Result<Vec<String>> {\n    let _: Option<String> = \
-                 config::get(START_BROKER_URL).await?;\n    match \
-                 keyvalue::default().await?.read(TABLE_KEY).await? {\n        Some(_) => \
-                 Ok(Vec::new()),\n        None => Ok(Vec::new()),\n    }\n}\n",
-            ),
-            File::new(
-                "crates/start-prefetch/src/lib.rs",
-                "//! Prefetches stops.\n\nuse omnia_sdk::{identity, keyvalue};\n\n/// Load the \
-                 stops into the store.\npub async fn load_stops(stops: &[u8]) -> \
-                 omnia_sdk::Result<()> {\n    let _ = identity::access_token(\"orders\").await?;\n    \
-                 keyvalue::default().await?.write(\"orders.stops\", stops, None).await\n}\n",
-            ),
-        ];
-        let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/start/src/start.rs", "crates/start-prefetch/src/lib.rs", "Cargo.toml"]}"#;
-        let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
-        let model = ScriptedModel::answering([first, repaired])
-            .calling(
-                0,
-                [
-                    write_files(written),
-                    edit_files([
-                        fill_function(),
-                        Edit::new(
-                            "Cargo.toml",
-                            OMNIA_PATH_CRATE_ANCHOR,
-                            format!("{OMNIA_PATH_CRATE_ANCHOR}{start_path}"),
-                        ),
-                    ]),
-                ],
-            )
-            .calling(
-                1,
-                [
-                    edit_files([Edit::new("Cargo.toml", start_path, "")]),
-                    delete_files([
-                        "crates/start/Cargo.toml",
-                        "crates/start/src/lib.rs",
-                        "crates/start/src/start.rs",
-                        "crates/start-prefetch/src/lib.rs",
-                    ]),
-                ],
-            );
-
-        let report = OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        for line in [
-            "`crates/start/` is written for `start`, which the seed and the host are and no crate of \
-             the tree ever is",
-            "crates/start-prefetch/src/lib.rs\ncrates/start/Cargo.toml\ncrates/start/src/lib.rs\n\
-             crates/start/src/start.rs",
-        ] {
-            assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
-        }
-        for absent in [
-            "`start::handlers()`",
-            "crates/start/src/lib.rs:",
-            "crates/start/src/start.rs:",
-            "crates/start-prefetch/src/lib.rs:",
-        ] {
-            assert!(!fix.contains(absent), "`{absent}` is no finding: {fix}");
-        }
-        assert!(project.read("crates/start/src/start.rs").is_none(), "`crates/start/` is removed");
-        assert!(
-            project.read("crates/start-prefetch/src/lib.rs").is_none(),
-            "`crates/start-prefetch/` is removed"
-        );
-        assert!(
-            !report.written.iter().any(|path| path.starts_with("crates/start")),
-            "removed `crates/start*` files are not reported: {:?}",
-            report.written
-        );
-    }
+    assert_start_crates_refused().await;
 }
 
-// A stem's manifest that does not inherit the workspace's lints, as one the
-// turn edited from the `[lints]` table the adapter scaffolded to a
-// `lints.workspace = true` key under `[package]`, is refused at the build
-// with the manifest named, since the lints are the host boundary and reach a
-// crate through `[lints]` alone. The turn puts the `[lints]` table back and
-// the report is accepted.
+async fn assert_start_crates_refused() {
+    let project = omnia_tree().await;
+    let start_path = "start = { path = \"crates/start\" }\n";
+    let written = [
+        File::new("crates/start/Cargo.toml", "[package]\nname = \"start\"\n"),
+        File::new(
+            "crates/start/src/lib.rs",
+            r"//! The `start` stem.
+
+pub mod start;
+
+/// The stem's handlers.
+pub fn handlers() -> omnia_sdk::Handlers {
+    omnia_sdk::Handlers::from([start::handlers()])
+}
+",
+        ),
+        File::new(
+            "crates/start/src/start.rs",
+            r#"//! Startup helper.
+
+use omnia_sdk::{config, keyvalue};
+
+pub const START_BROKER_URL: &str = "START_BROKER_URL";
+pub const TABLE_KEY: &str = "start.table";
+
+/// Probe readiness.
+pub async fn ready() -> omnia_sdk::Result<Vec<String>> {
+    let _: Option<String> = config::get(START_BROKER_URL).await?;
+    match keyvalue::default().await?.read(TABLE_KEY).await? {
+        Some(_) => Ok(Vec::new()),
+        None => Ok(Vec::new()),
+    }
+}
+"#,
+        ),
+        File::new(
+            "crates/start-prefetch/src/lib.rs",
+            r#"//! Prefetches stops.
+
+use omnia_sdk::{identity, keyvalue};
+
+/// Load the stops into the store.
+pub async fn load_stops(stops: &[u8]) -> omnia_sdk::Result<()> {
+    let _ = identity::access_token("orders").await?;
+    keyvalue::default().await?.write("orders.stops", stops, None).await
+}
+"#,
+        ),
+    ];
+    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/start/src/start.rs", "crates/start-prefetch/src/lib.rs", "Cargo.toml"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
+    let model = ScriptedModel::answering([first, repaired])
+        .calling(
+            0,
+            [
+                write_files(written),
+                edit_files([
+                    fill_function(),
+                    Edit::new(
+                        "Cargo.toml",
+                        OMNIA_PATH_CRATE_ANCHOR,
+                        format!("{OMNIA_PATH_CRATE_ANCHOR}{start_path}"),
+                    ),
+                ]),
+            ],
+        )
+        .calling(
+            1,
+            [
+                edit_files([Edit::new("Cargo.toml", start_path, "")]),
+                delete_files([
+                    "crates/start/Cargo.toml",
+                    "crates/start/src/lib.rs",
+                    "crates/start/src/start.rs",
+                    "crates/start-prefetch/src/lib.rs",
+                ]),
+            ],
+        );
+
+    let report = OMNIA.build(&project, &model).await.expect("the repaired tree is accepted");
+    model.assert_exhausted();
+
+    let fix = correction(&model);
+    for line in [
+        "`crates/start/` is written for `start`, which the seed and the host are and no crate of \
+         the tree ever is",
+        "crates/start-prefetch/src/lib.rs\ncrates/start/Cargo.toml\ncrates/start/src/lib.rs\n\
+         crates/start/src/start.rs",
+    ] {
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
+    }
+    for absent in [
+        "`start::handlers()`",
+        "crates/start/src/lib.rs:",
+        "crates/start/src/start.rs:",
+        "crates/start-prefetch/src/lib.rs:",
+    ] {
+        assert!(!fix.contains(absent), "`{absent}` is no finding: {fix}");
+    }
+    assert!(project.read("crates/start/src/start.rs").is_none(), "`crates/start/` is removed");
+    assert!(
+        project.read("crates/start-prefetch/src/lib.rs").is_none(),
+        "`crates/start-prefetch/` is removed"
+    );
+    assert!(
+        !report.written.iter().any(|path| path.starts_with("crates/start")),
+        "removed `crates/start*` files are not reported: {:?}",
+        report.written
+    );
+}
+
+// Stem manifests may change only inside `[dependencies]`: altering `[lints]` or
+// appending to `[dev-dependencies]` is refused with a diff.
 #[tokio::test]
 async fn stem_manifest() {
     let project = omnia_tree().await;
@@ -757,78 +756,102 @@ async fn stem_manifest() {
         "the manifest inherits the lints as the adapter scaffolded it"
     );
 
-    {
-        let project = omnia_tree().await;
-        let doubles = "tokio.workspace = true\n";
-        let widened = "tokio.workspace = true\nhttp.workspace = true\n";
-        let fixed = "serde_json.workspace = true\n";
-        let moved = "serde_json.workspace = true\nhttp.workspace = true\n";
-        let using = "    let _ = http::StatusCode::OK;\n    Ok(())\n";
-        let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/Cargo.toml", "crates/orders/src/reading.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(
-                0,
-                [edit_files([
-                    Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, using),
-                    Edit::new("crates/orders/Cargo.toml", doubles, widened),
-                ])],
-            )
-            .calling(
-                1,
-                [edit_files([
-                    Edit::new("crates/orders/Cargo.toml", widened, doubles),
-                    Edit::new("crates/orders/Cargo.toml", fixed, moved),
-                ])],
-            );
-
-        OMNIA.build(&project, &model).await.expect("the moved line is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        for line in [
-            "a stem's manifest changes only inside `[dependencies]`: `[package]`, `[lints]` with \
-             `workspace = true`, `[[example]]`, `[build-dependencies]`, and \
-             `[target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]` stand as the \
-             adapter scaffolded them",
-            "a crate a test alone needs (`http`, `jiff`, `uuid`) is never an extra dev-dependency",
-            "`crates/orders/Cargo.toml`:\n+ http.workspace = true",
-        ] {
-            assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
-        }
-        assert_eq!(
-            text(&project, "crates/orders/Cargo.toml"),
-            format!("{OMNIA_MANIFEST}http.workspace = true\n"),
-            "the test's crate is the last `[dependencies]` line"
+    // extra dev-dependency moved to [dependencies]
+    let project = omnia_tree().await;
+    let dev_deps = "tokio.workspace = true\n";
+    let widened = "tokio.workspace = true\nhttp.workspace = true\n";
+    let fixed = "serde_json.workspace = true\n";
+    let moved = "serde_json.workspace = true\nhttp.workspace = true\n";
+    let using = "    let _ = http::StatusCode::OK;\n    Ok(())\n";
+    let model = ScriptedModel::answering([report, report])
+        .calling(
+            0,
+            [edit_files([
+                Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, using),
+                Edit::new("crates/orders/Cargo.toml", dev_deps, widened),
+            ])],
+        )
+        .calling(
+            1,
+            [edit_files([
+                Edit::new("crates/orders/Cargo.toml", widened, dev_deps),
+                Edit::new("crates/orders/Cargo.toml", fixed, moved),
+            ])],
         );
+
+    OMNIA.build(&project, &model).await.expect("the moved line is accepted");
+    model.assert_exhausted();
+
+    let fix = correction(&model);
+    for line in [
+        "a stem's manifest changes only inside `[dependencies]`: `[package]`, `[lints]` with \
+         `workspace = true`, `[[example]]`, `[build-dependencies]`, and \
+         `[target.'cfg(not(target_arch = \"wasm32\"))'.dev-dependencies]` stand as the \
+         adapter scaffolded them",
+        "a crate a test alone needs (`http`, `jiff`, `uuid`) is never an extra dev-dependency",
+        "`crates/orders/Cargo.toml`:\n+ http.workspace = true",
+    ] {
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
+    assert_eq!(
+        text(&project, "crates/orders/Cargo.toml"),
+        format!("{OMNIA_MANIFEST}http.workspace = true\n"),
+        "the test's crate is the last `[dependencies]` line"
+    );
 }
 
-// A `Deserialize` struct under a stem's `src/` whose body holds a single
-// `data` field — wrapping an HTTP response in the source client's
-// `response.data` property — is refused at the build with its path and line
-// named, while a multi-field `Deserialize` struct and a struct without
-// `Deserialize` pass. The slice's own turn removes the wrapper structs, and
-// the accepted report names the module.
+// Single-`data`-field `Deserialize` wrapper structs are refused at build, while
+// multi-field and non-`Deserialize` structs pass.
 #[tokio::test]
 async fn data_wrapper() {
     let project = omnia_tree().await;
-    let wrapped = "#[derive(Debug, Clone, Deserialize)]\npub struct StopsResponse {\n    \
-                   #[serde(default)]\n    pub data: Vec<Stop>,\n}\n\n#[derive(Deserialize)]\n\
-                   struct AllocationsResponse {\n    data: Allocations,\n}\n";
-    let direct = "/// Vehicles allocated to a trip.\n#[derive(Debug, Clone, Deserialize)]\npub \
-                  struct Allocations {\n    /// All vehicle allocations.\n    #[serde(default)]\n    \
-                  pub all: Vec<String>,\n}\n\n#[derive(Deserialize)]\nstruct Published {\n    \
-                  pubdata: String,\n}\n";
-    let module = |body: &str| {
-        format!(
-            "//! Fetches stops and allocations.\n\nuse serde::Deserialize;\n\n/// A GTFS \
-             stop.\n#[derive(Debug, Clone, Deserialize)]\npub struct Stop {{\n    /// The stop \
-             code.\n    pub stop_code: String,\n    /// The stop latitude.\n    pub stop_lat: \
-             f64,\n}}\n\n/// Raw bytes held in memory.\npub struct Holder {{\n    /// The \
-             bytes.\n    pub data: Vec<u8>,\n}}\n\n{body}"
-        )
-    };
-    let first_tree = module(&format!("{wrapped}\n{direct}"));
+    let wrapped = r"#[derive(Debug, Clone, Deserialize)]
+pub struct StopsResponse {
+    #[serde(default)]
+    pub data: Vec<Stop>,
+}
+
+#[derive(Deserialize)]
+struct AllocationsResponse {
+    data: Allocations,
+}
+";
+    let direct = r"/// Vehicles allocated to a trip.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Allocations {
+    /// All vehicle allocations.
+    #[serde(default)]
+    pub all: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Published {
+    pubdata: String,
+}
+";
+    let first_tree = format!(
+        r"//! Fetches stops and allocations.
+
+use serde::Deserialize;
+
+/// A GTFS stop.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Stop {{
+    /// The stop code.
+    pub stop_code: String,
+    /// The stop latitude.
+    pub stop_lat: f64,
+}}
+
+/// Raw bytes held in memory.
+pub struct Holder {{
+    /// The bytes.
+    pub data: Vec<u8>,
+}}
+
+{wrapped}
+{direct}"
+    );
     let written = [File::new("crates/stops/src/client.rs", &first_tree)];
     let report = r#"{"covered": [], "written": ["crates/stops/src/client.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
@@ -867,63 +890,73 @@ async fn data_wrapper() {
     );
 }
 
-// A read of the store under a constant key whose miss is answered empty
-// anywhere in the function that reads — a `None` arm answered as an empty
-// map seven lines below it — is refused at the build with the answer named
-// at its line and the read's beside it, while a read under a key built from
-// the input, one whose miss fetches and stores the table, and a default on
-// the hit's own arm, which decodes what the store held, pass. The slice's
-// own turn writes the fetch into the read, and the accepted report names the
-// module.
+// Answering an empty collection on a cache miss under a constant `SCREAMING_CASE`
+// key is refused until the miss fetches and writes the table; dynamic keys and
+// defaults on the hit arm pass.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "empty_misses spellings are verified across consecutive build turns"
-)]
 async fn empty_miss() {
-    let project = omnia_tree().await;
-    let empty = "    let cached = keyvalue::default().await?.read(RATES_KEY).await?;\n    let \
-                 table = match cached {\n        Some(bytes) => {\n            let decoded: \
-                 HashMap<String, u32> = serde_json::from_slice(&bytes).unwrap_or_default();\n            \
-                 tracing::debug!(entries = decoded.len(), \"rates read from the store\");\n            \
-                 decoded\n        }\n        None => HashMap::new(),\n    };\n    Ok(table)\n";
-    let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
-                   bucket.read(RATES_KEY).await? {\n        return \
-                   Ok(serde_json::from_slice(&bytes).unwrap_or_default());\n    }\n    let bytes = \
-                   fetch_rates().await?;\n    bucket.write(RATES_KEY, &bytes, \
-                   Some(Duration::from_secs(3600))).await?;\n    decode(&bytes)\n";
-    let module = |rates: &str| {
-        format!(
-            "//! Rates by region.\n\nuse std::collections::HashMap;\nuse std::time::Duration;\n\n\
-             use omnia_sdk::keyvalue;\n\n/// The store key the rate table sits under.\npub const \
-             RATES_KEY: &str = \"rates.table\";\n\n/// The rate table, fetched when the store \
-             holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the upstream \
-             refuses.\npub async fn rates() -> omnia_sdk::Result<HashMap<String, u32>> \
-             {{\n{rates}}}\n\n/// The regions a customer chose, none when none yet.\n///\n/// # \
-             Errors\n///\n/// `server_error` when the store refuses.\npub async fn \
-             chosen(customer: &str) -> omnia_sdk::Result<Vec<String>> {{\n    let key = \
-             format!(\"rates.chosen.{{customer}}\");\n    let Some(bytes) = \
-             keyvalue::default().await?.read(&key).await? else {{\n        return \
-             Ok(Vec::new());\n    }};\n    \
-             Ok(serde_json::from_slice(&bytes).unwrap_or_default())\n}}\n\nasync fn fetch_rates() \
-             -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n\nfn decode(bytes: &[u8]) \
-             -> omnia_sdk::Result<HashMap<String, u32>> {{\n    \
-             Ok(serde_json::from_slice(bytes).unwrap_or_default())\n}}\n"
-        )
+    let empty = r#"    let cached = keyvalue::default().await?.read(RATES_KEY).await?;
+    let table = match cached {
+        Some(bytes) => {
+            let decoded: HashMap<String, u32> = serde_json::from_slice(&bytes).unwrap_or_default();
+            tracing::debug!(entries = decoded.len(), "rates read from the store");
+            decoded
+        }
+        None => HashMap::new(),
     };
-    let first_tree = module(empty);
-    let written = [File::new("crates/rates/src/cache.rs", &first_tree)];
-    let report = r#"{"covered": [], "written": ["crates/rates/src/cache.rs"]}"#;
-    let model = ScriptedModel::answering([report, report])
-        .calling(0, [write_files(written), declare_module("rates", "table", "cache")])
-        .calling(1, [edit_files([Edit::new("crates/rates/src/cache.rs", empty, fetched)])]);
+    Ok(table)
+"#;
+    let fetched = r"    let bucket = keyvalue::default().await?;
+    if let Some(bytes) = bucket.read(RATES_KEY).await? {
+        return Ok(serde_json::from_slice(&bytes).unwrap_or_default());
+    }
+    let bytes = fetch_rates().await?;
+    bucket.write(RATES_KEY, &bytes, Some(Duration::from_secs(3600))).await?;
+    decode(&bytes)
+";
+    let first_tree = format!(
+        r#"//! Rates by region.
 
-    let slice = slice_for("rates-table", &["rates.table"]);
-    let accepted =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+use std::collections::HashMap;
+use std::time::Duration;
 
-    let fix = correction(&model);
+use omnia_sdk::keyvalue;
+
+/// The store key the rate table sits under.
+pub const RATES_KEY: &str = "rates.table";
+
+/// The rate table, fetched when the store holds none.
+///
+/// # Errors
+///
+/// `bad_gateway` when the upstream refuses.
+pub async fn rates() -> omnia_sdk::Result<HashMap<String, u32>> {{
+{empty}}}
+
+/// The regions a customer chose, none when none yet.
+///
+/// # Errors
+///
+/// `server_error` when the store refuses.
+pub async fn chosen(customer: &str) -> omnia_sdk::Result<Vec<String>> {{
+    let key = format!("rates.chosen.{{customer}}");
+    let Some(bytes) = keyvalue::default().await?.read(&key).await? else {{
+        return Ok(Vec::new());
+    }};
+    Ok(serde_json::from_slice(&bytes).unwrap_or_default())
+}}
+
+async fn fetch_rates() -> omnia_sdk::Result<Vec<u8>> {{
+    Ok(Vec::new())
+}}
+
+fn decode(bytes: &[u8]) -> omnia_sdk::Result<HashMap<String, u32>> {{
+    Ok(serde_json::from_slice(bytes).unwrap_or_default())
+}}
+"#
+    );
+
+    let (project, fix) = repair_cache_miss("rates", &first_tree, &[(empty, fetched)]).await;
     for line in [
         "a table read from the store under one key answers empty on a miss",
         "crates/rates/src/cache.rs:24: a miss answered as no entries (`None => HashMap::new()`) \
@@ -941,270 +974,304 @@ async fn empty_miss() {
         text(&project, "crates/rates/src/cache.rs").contains("bucket.write(RATES_KEY"),
         "the miss fetches and stores the table"
     );
+
+    assert_zoned_cache_misses().await;
+    assert_tail_cache_misses().await;
+    assert_multiline_call_miss().await;
+}
+
+async fn assert_zoned_cache_misses() {
+    // get_json miss arm past the immediate read line
+    let empty = r#"    let cached: Option<Vec<String>> = keyvalue::default().await?.get_json(ZONES_KEY).await?;
+    let table = match cached {
+        Some(decoded) => {
+            tracing::debug!(entries = decoded.len(), "zones read from the store");
+            decoded
+        }
+        None => Vec::new(),
+    };
+    Ok(table)
+"#;
+    let fetched = r"    let bucket = keyvalue::default().await?;
+    if let Some(zones) = bucket.get_json(ZONES_KEY).await? {
+        return Ok(zones);
+    }
+    let zones = fetch_zones().await?;
+    bucket.set_json(ZONES_KEY, &zones, Some(Duration::from_secs(3600))).await?;
+    Ok(zones)
+";
+    let first_tree = format!(
+        r#"//! Zones by region.
+
+use std::time::Duration;
+
+use omnia_sdk::keyvalue;
+
+/// The store key the zone table sits under.
+pub const ZONES_KEY: &str = "zones.table";
+
+pub(crate) async fn zones() -> omnia_sdk::Result<Vec<String>> {{
+{empty}}}
+
+async fn fetch_zones() -> omnia_sdk::Result<Vec<String>> {{
+    Ok(Vec::new())
+}}
+"#
+    );
+
+    let (_, fix) = repair_cache_miss("zones", &first_tree, &[(empty, fetched)]).await;
     assert!(
-        accepted.written.iter().any(|path| path == "crates/rates/src/cache.rs"),
+        fix.contains(
+            "crates/zones/src/cache.rs:17: a miss answered as no entries (`None => Vec::new()`) \
+             after the read at line 11"
+        ),
+        "the arm past the window is named: {fix}"
+    );
+    assert_eq!(
+        fix.matches("crates/zones/src/cache.rs:").count(),
+        1,
+        "the fetch helper's own empty answer is no finding: {fix}"
+    );
+
+    // second read's miss named after an earlier read's refusing let-else
+    let empty = r"    let cached = keyvalue::default().await?.read(ZONES_KEY).await?;
+    let zones = match cached {
+        Some(bytes) => serde_json::from_slice(&bytes)?,
+        None => Vec::new(),
+    };
+    Ok(zones)
+";
+    let fetched = r"    let bucket = keyvalue::default().await?;
+    if let Some(bytes) = bucket.read(ZONES_KEY).await? {
+        return Ok(serde_json::from_slice(&bytes)?);
+    }
+    let bytes = fetch_zones().await?;
+    bucket.write(ZONES_KEY, &bytes, Some(Duration::from_secs(3600))).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+";
+    let first_tree = format!(
+        r#"//! Zones priced by the cached rates.
+
+use std::time::Duration;
+
+use omnia_sdk::keyvalue;
+
+/// The store key the rate table sits under.
+pub const RATES_KEY: &str = "rates.table";
+/// The store key the zone table sits under.
+pub const ZONES_KEY: &str = "zones.table";
+
+/// The zones priced, once the rates are cached.
+///
+/// # Errors
+///
+/// `not_found` until the rates are cached.
+pub async fn priced() -> omnia_sdk::Result<Vec<String>> {{
+    let Some(rates) = keyvalue::default().await?.read(RATES_KEY).await? else {{
+        return Err(omnia_sdk::not_found!("the rate table is not cached yet"));
+    }};
+    let _ = rates;
+{empty}}}
+
+async fn fetch_zones() -> omnia_sdk::Result<Vec<u8>> {{
+    Ok(Vec::new())
+}}
+"#
+    );
+
+    let (_, fix) = repair_cache_miss("zones", &first_tree, &[(empty, fetched)]).await;
+    assert!(
+        fix.contains(
+            "crates/zones/src/cache.rs:25: a miss answered as no entries (`None => Vec::new()`) \
+             after the read at line 22"
+        ),
+        "the second read's miss is named after the first read's `else`: {fix}"
+    );
+    assert_eq!(
+        fix.matches("crates/zones/src/cache.rs:").count(),
+        1,
+        "the refusing `else` and the fetch helper's own empty answer are no finding: {fix}"
+    );
+}
+
+async fn assert_tail_cache_misses() {
+    let tail = r"    if let Some(bytes) = keyvalue::default().await?.read(FEES_KEY).await? {
+        return Ok(serde_json::from_slice(&bytes)?);
+    }
+    Ok(HashMap::new())
+";
+    let fetched = r"    let bucket = keyvalue::default().await?;
+    if let Some(bytes) = bucket.read(FEES_KEY).await? {
+        return Ok(serde_json::from_slice(&bytes)?);
+    }
+    let bytes = fetch_fees().await?;
+    bucket.write(FEES_KEY, &bytes, Some(Duration::from_secs(3600))).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+";
+    let arm = "        Ok(None) | Err(_) => Ok(BTreeMap::new()),\n";
+    let loaded = r"        Ok(None) => {
+            let bytes = fetch_fees().await?;
+            bucket.write(SURCHARGES_KEY, &bytes, Some(Duration::from_secs(3600))).await?;
+            Ok(serde_json::from_slice(&bytes)?)
+        }
+        Err(error) => Err(error),
+";
+    let first_tree = format!(
+        r#"//! Fees by region.
+
+use std::collections::{{BTreeMap, HashMap}};
+use std::time::Duration;
+
+use omnia_sdk::keyvalue::{{self, Bucket}};
+
+/// The store key the fee table sits under.
+pub const FEES_KEY: &str = "fees.table";
+
+/// The store key the surcharge table sits under.
+pub const SURCHARGES_KEY: &str = "fees.surcharges";
+
+/// The fee table, fetched when the store holds none.
+///
+/// # Errors
+///
+/// `bad_gateway` when the upstream refuses.
+pub async fn fees() -> omnia_sdk::Result<HashMap<String, u32>> {{
+{tail}}}
+
+/// The surcharge table, fetched when the store holds none.
+///
+/// # Errors
+///
+/// `bad_gateway` when the upstream refuses.
+pub async fn surcharges() -> omnia_sdk::Result<BTreeMap<String, u32>> {{
+    let bucket = keyvalue::default().await?;
+    match Bucket::read(&bucket, SURCHARGES_KEY).await {{
+        Ok(Some(bytes)) => Ok(serde_json::from_slice(&bytes)?),
+{arm}    }}
+}}
+
+async fn fetch_fees() -> omnia_sdk::Result<Vec<u8>> {{
+    Ok(Vec::new())
+}}
+"#
+    );
+
+    let (project, fix) =
+        repair_cache_miss("fees", &first_tree, &[(tail, fetched), (arm, loaded)]).await;
+    for line in [
+        "crates/fees/src/cache.rs:23: a miss answered as no entries (`Ok(HashMap::new())`) after \
+         the read at line 20",
+        "crates/fees/src/cache.rs:35: a miss answered as no entries (`Ok(None) | Err(_) => \
+         Ok(BTreeMap::new())`) after the read at line 33",
+    ] {
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
+    }
+    assert_eq!(
+        fix.matches("crates/fees/src/cache.rs:").count(),
+        2,
+        "the fetch helper's own empty tail is no finding: {fix}"
+    );
+    assert_eq!(
+        text(&project, "crates/fees/src/cache.rs").matches("bucket.write(").count(),
+        2,
+        "both misses fetch and store the table"
+    );
+}
+
+async fn assert_multiline_call_miss() {
+    let empty = r"    let bucket = keyvalue::default().await?;
+    let cached = Bucket::read(
+        &bucket,
+        RATES_KEY,
+    )
+    .await?;
+    let table = match cached {
+        Some(bytes) => serde_json::from_slice(&bytes)?,
+        None => HashMap::new(),
+    };
+    Ok(table)
+";
+    let fetched = r"    let bucket = keyvalue::default().await?;
+    if let Some(bytes) = bucket.read(RATES_KEY).await? {
+        return Ok(serde_json::from_slice(&bytes)?);
+    }
+    let bytes = fetch_rates().await?;
+    bucket.write(RATES_KEY, &bytes, Some(Duration::from_secs(3600))).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+";
+    let first_tree = format!(
+        r#"//! Rates by region.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use omnia_sdk::keyvalue::{{self, Bucket}};
+
+/// The store key the rate table sits under.
+pub const RATES_KEY: &str = "rates.table";
+
+/// The rate table, fetched when the store holds none.
+///
+/// # Errors
+///
+/// `bad_gateway` when the upstream refuses.
+pub async fn rates() -> omnia_sdk::Result<HashMap<String, u32>> {{
+{empty}}}
+
+async fn fetch_rates() -> omnia_sdk::Result<Vec<u8>> {{
+    Ok(Vec::new())
+}}
+"#
+    );
+
+    let (project, fix) = repair_cache_miss("rates", &first_tree, &[(empty, fetched)]).await;
+    let expected = format!(
+        "crates/rates/src/cache.rs:{}: a miss answered as no entries (`None => \
+         HashMap::new()`) after the read at line {}",
+        line_of(&first_tree, "None => HashMap::new()"),
+        line_of(&first_tree, "Bucket::read(")
+    );
+    assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
+    assert_eq!(
+        fix.matches("crates/rates/src/cache.rs:").count(),
+        1,
+        "the fetch helper's own empty answer is no finding: {fix}"
+    );
+    assert!(
+        text(&project, "crates/rates/src/cache.rs").contains("bucket.write(RATES_KEY"),
+        "the miss fetches and stores the table"
+    );
+}
+
+async fn repair_cache_miss(
+    stem: &str, first_tree: &str, repairs: &[(&str, &str)],
+) -> (Scratch, String) {
+    let project = omnia_tree().await;
+    let path = format!("crates/{stem}/src/cache.rs");
+    let report = format!(r#"{{"covered": [], "written": ["{path}"]}}"#);
+    let edits = repairs.iter().map(|&(find, replace)| Edit::new(&path, find, replace));
+    let model = ScriptedModel::answering([report.as_str(), report.as_str()])
+        .calling(
+            0,
+            [write_files([File::new(&path, first_tree)]), declare_module(stem, "table", "cache")],
+        )
+        .calling(1, [edit_files(edits)]);
+
+    let slice = slice_for(&format!("{stem}-table"), &[&format!("{stem}.table")]);
+    let accepted =
+        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
+    model.assert_exhausted();
+    assert!(
+        accepted.written.iter().any(|written| written == &path),
         "the module is reported: {:?}",
         accepted.written
     );
-
-    {
-        let project = omnia_tree().await;
-        let empty = "    let cached: Option<Vec<String>> = \
-                     keyvalue::default().await?.get_json(ZONES_KEY).await?;\n    let table = \
-                     match cached {\n        Some(decoded) => {\n            \
-                     tracing::debug!(entries = decoded.len(), \"zones read from the store\");\n            \
-                     decoded\n        }\n        None => Vec::new(),\n    };\n    Ok(table)\n";
-        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(zones) = \
-                       bucket.get_json(ZONES_KEY).await? {\n        return Ok(zones);\n    }\n    \
-                       let zones = fetch_zones().await?;\n    bucket.set_json(ZONES_KEY, &zones, \
-                       Some(Duration::from_secs(3600))).await?;\n    Ok(zones)\n";
-        let module = |zones: &str| {
-            format!(
-                "//! Zones by region.\n\nuse std::time::Duration;\n\nuse omnia_sdk::keyvalue;\n\n\
-                 /// The store key the zone table sits under.\npub const ZONES_KEY: &str = \
-                 \"zones.table\";\n\npub(crate) async fn zones() -> \
-                 omnia_sdk::Result<Vec<String>> {{\n{zones}}}\n\nasync fn fetch_zones() -> \
-                 omnia_sdk::Result<Vec<String>> {{\n    Ok(Vec::new())\n}}\n"
-            )
-        };
-        let first_tree = module(empty);
-        let written = [File::new("crates/zones/src/cache.rs", &first_tree)];
-        let report = r#"{"covered": [], "written": ["crates/zones/src/cache.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(written), declare_module("zones", "table", "cache")])
-            .calling(1, [edit_files([Edit::new("crates/zones/src/cache.rs", empty, fetched)])]);
-
-        let slice = slice_for("zones-table", &["zones.table"]);
-        let accepted = OMNIA
-            .build_slice(&project, &model, &slice)
-            .await
-            .expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        assert!(
-            fix.contains(
-                "crates/zones/src/cache.rs:17: a miss answered as no entries (`None => Vec::new()`) \
-                 after the read at line 11"
-            ),
-            "the arm past the window is named: {fix}"
-        );
-        assert_eq!(
-            fix.matches("crates/zones/src/cache.rs:").count(),
-            1,
-            "the fetch helper's own empty answer is no finding: {fix}"
-        );
-        assert!(
-            accepted.written.iter().any(|path| path == "crates/zones/src/cache.rs"),
-            "the module is reported: {:?}",
-            accepted.written
-        );
-    }
-
-    {
-        let project = omnia_tree().await;
-        let empty = "    let cached = keyvalue::default().await?.read(ZONES_KEY).await?;\n    let \
-                     zones = match cached {\n        Some(bytes) => \
-                     serde_json::from_slice(&bytes)?,\n        None => Vec::new(),\n    };\n    \
-                     Ok(zones)\n";
-        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
-                       bucket.read(ZONES_KEY).await? {\n        return \
-                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_zones().await?;\n    bucket.write(ZONES_KEY, &bytes, \
-                       Some(Duration::from_secs(3600))).await?;\n    \
-                       Ok(serde_json::from_slice(&bytes)?)\n";
-        let module = |zones: &str| {
-            format!(
-                "//! Zones priced by the cached rates.\n\nuse std::time::Duration;\n\nuse \
-                 omnia_sdk::keyvalue;\n\n/// The store key the rate table sits under.\npub const \
-                 RATES_KEY: &str = \"rates.table\";\n/// The store key the zone table sits \
-                 under.\npub const ZONES_KEY: &str = \"zones.table\";\n\n/// The zones priced, \
-                 once the rates are cached.\n///\n/// # Errors\n///\n/// `not_found` until the \
-                 rates are cached.\npub async fn priced() -> omnia_sdk::Result<Vec<String>> {{\n    \
-                 let Some(rates) = keyvalue::default().await?.read(RATES_KEY).await? else {{\n        \
-                 return Err(omnia_sdk::not_found!(\"the rate table is not cached yet\"));\n    \
-                 }};\n    let _ = rates;\n{zones}}}\n\nasync fn fetch_zones() -> \
-                 omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
-            )
-        };
-        let first_tree = module(empty);
-        let written = [File::new("crates/zones/src/cache.rs", &first_tree)];
-        let report = r#"{"covered": [], "written": ["crates/zones/src/cache.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(written), declare_module("zones", "table", "cache")])
-            .calling(1, [edit_files([Edit::new("crates/zones/src/cache.rs", empty, fetched)])]);
-
-        let slice = slice_for("zones-table", &["zones.table"]);
-        let accepted = OMNIA
-            .build_slice(&project, &model, &slice)
-            .await
-            .expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        assert!(
-            fix.contains(
-                "crates/zones/src/cache.rs:25: a miss answered as no entries (`None => Vec::new()`) \
-                 after the read at line 22"
-            ),
-            "the second read's miss is named after the first read's `else`: {fix}"
-        );
-        assert_eq!(
-            fix.matches("crates/zones/src/cache.rs:").count(),
-            1,
-            "the refusing `else` and the fetch helper's own empty answer are no finding: \
-             {fix}"
-        );
-        assert!(
-            accepted.written.iter().any(|path| path == "crates/zones/src/cache.rs"),
-            "the module is reported: {:?}",
-            accepted.written
-        );
-    }
-
-    {
-        let project = omnia_tree().await;
-        let tail = "    if let Some(bytes) = keyvalue::default().await?.read(FEES_KEY).await? {\n        \
-                    return Ok(serde_json::from_slice(&bytes)?);\n    }\n    Ok(HashMap::new())\n";
-        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
-                       bucket.read(FEES_KEY).await? {\n        return \
-                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_fees().await?;\n    bucket.write(FEES_KEY, &bytes, \
-                       Some(Duration::from_secs(3600))).await?;\n    \
-                       Ok(serde_json::from_slice(&bytes)?)\n";
-        let arm = "        Ok(None) | Err(_) => Ok(BTreeMap::new()),\n";
-        let loaded = "        Ok(None) => {\n            let bytes = fetch_fees().await?;\n            \
-                      bucket.write(SURCHARGES_KEY, &bytes, \
-                      Some(Duration::from_secs(3600))).await?;\n            \
-                      Ok(serde_json::from_slice(&bytes)?)\n        }\n        Err(error) => \
-                      Err(error),\n";
-        let module = |fees: &str, none: &str| {
-            format!(
-                "//! Fees by region.\n\nuse std::collections::{{BTreeMap, HashMap}};\nuse \
-                 std::time::Duration;\n\nuse omnia_sdk::keyvalue::{{self, Bucket}};\n\n/// The \
-                 store key the fee table sits under.\npub const FEES_KEY: &str = \
-                 \"fees.table\";\n\n/// The store key the surcharge table sits under.\npub const \
-                 SURCHARGES_KEY: &str = \"fees.surcharges\";\n\n/// The fee table, fetched when \
-                 the store holds none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the \
-                 upstream refuses.\npub async fn fees() -> omnia_sdk::Result<HashMap<String, u32>> \
-                 {{\n{fees}}}\n\n/// The surcharge table, fetched when the store holds \
-                 none.\n///\n/// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub \
-                 async fn surcharges() -> omnia_sdk::Result<BTreeMap<String, u32>> {{\n    let \
-                 bucket = keyvalue::default().await?;\n    match Bucket::read(&bucket, \
-                 SURCHARGES_KEY).await {{\n        Ok(Some(bytes)) => \
-                 Ok(serde_json::from_slice(&bytes)?),\n{none}    }}\n}}\n\nasync fn fetch_fees() \
-                 -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
-            )
-        };
-        let first_tree = module(tail, arm);
-        let written = [File::new("crates/fees/src/cache.rs", &first_tree)];
-        let report = r#"{"covered": [], "written": ["crates/fees/src/cache.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(written), declare_module("fees", "table", "cache")])
-            .calling(
-                1,
-                [edit_files([
-                    Edit::new("crates/fees/src/cache.rs", tail, fetched),
-                    Edit::new("crates/fees/src/cache.rs", arm, loaded),
-                ])],
-            );
-
-        let slice = slice_for("fees-table", &["fees.table"]);
-        let accepted = OMNIA
-            .build_slice(&project, &model, &slice)
-            .await
-            .expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        for line in [
-            "crates/fees/src/cache.rs:23: a miss answered as no entries (`Ok(HashMap::new())`) after \
-             the read at line 20",
-            "crates/fees/src/cache.rs:35: a miss answered as no entries (`Ok(None) | Err(_) => \
-             Ok(BTreeMap::new())`) after the read at line 33",
-        ] {
-            assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
-        }
-        assert_eq!(
-            fix.matches("crates/fees/src/cache.rs:").count(),
-            2,
-            "the fetch helper's own empty tail is no finding: {fix}"
-        );
-        assert_eq!(
-            text(&project, "crates/fees/src/cache.rs").matches("bucket.write(").count(),
-            2,
-            "both misses fetch and store the table"
-        );
-        assert!(
-            accepted.written.iter().any(|path| path == "crates/fees/src/cache.rs"),
-            "the module is reported: {:?}",
-            accepted.written
-        );
-    }
-
-    {
-        let project = omnia_tree().await;
-        let empty = "    let bucket = keyvalue::default().await?;\n    let cached = \
-                     Bucket::read(\n        &bucket,\n        RATES_KEY,\n    )\n    .await?;\n    \
-                     let table = match cached {\n        Some(bytes) => \
-                     serde_json::from_slice(&bytes)?,\n        None => HashMap::new(),\n    };\n    \
-                     Ok(table)\n";
-        let fetched = "    let bucket = keyvalue::default().await?;\n    if let Some(bytes) = \
-                       bucket.read(RATES_KEY).await? {\n        return \
-                       Ok(serde_json::from_slice(&bytes)?);\n    }\n    let bytes = \
-                       fetch_rates().await?;\n    bucket.write(RATES_KEY, &bytes, \
-                       Some(Duration::from_secs(3600))).await?;\n    \
-                       Ok(serde_json::from_slice(&bytes)?)\n";
-        let module = |rates: &str| {
-            format!(
-                "//! Rates by region.\n\nuse std::collections::HashMap;\nuse \
-                 std::time::Duration;\n\nuse omnia_sdk::keyvalue::{{self, Bucket}};\n\n/// The \
-                 store key the rate table sits under.\npub const RATES_KEY: &str = \
-                 \"rates.table\";\n\n/// The rate table, fetched when the store holds none.\n///\n\
-                 /// # Errors\n///\n/// `bad_gateway` when the upstream refuses.\npub async fn \
-                 rates() -> omnia_sdk::Result<HashMap<String, u32>> {{\n{rates}}}\n\nasync fn \
-                 fetch_rates() -> omnia_sdk::Result<Vec<u8>> {{\n    Ok(Vec::new())\n}}\n"
-            )
-        };
-        let first_tree = module(empty);
-        let written = [File::new("crates/rates/src/cache.rs", &first_tree)];
-        let report = r#"{"covered": [], "written": ["crates/rates/src/cache.rs"]}"#;
-        let model = ScriptedModel::answering([report, report])
-            .calling(0, [write_files(written), declare_module("rates", "table", "cache")])
-            .calling(1, [edit_files([Edit::new("crates/rates/src/cache.rs", empty, fetched)])]);
-
-        let slice = slice_for("rates-table", &["rates.table"]);
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        let fix = correction(&model);
-        let expected = format!(
-            "crates/rates/src/cache.rs:{}: a miss answered as no entries (`None => \
-             HashMap::new()`) after the read at line {}",
-            line_of(&first_tree, "None => HashMap::new()"),
-            line_of(&first_tree, "Bucket::read(")
-        );
-        assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
-        assert_eq!(
-            fix.matches("crates/rates/src/cache.rs:").count(),
-            1,
-            "the fetch helper's own empty answer is no finding: {fix}"
-        );
-        assert!(
-            text(&project, "crates/rates/src/cache.rs").contains("bucket.write(RATES_KEY"),
-            "the miss fetches and stores the table"
-        );
-    }
+    (project, correction(&model))
 }
 
-// A stem is one word, so a crate the turn writes under the head of a
-// hyphenated stem of the slice, `crates/order/` holding the rest as a part
-// of `order-items`, is refused at the build with the directory named beside
-// the stem's crate the adapter scaffolded, while `common`, the slice's own stems,
-// and a crate the tree held before the turn pass, the head of another of
-// the slice's stems among them. The slice's own turn empties the split
-// crate and drops its lines from the root manifest, and the accepted report
-// names what the tree holds.
+// Splitting a hyphenated stem (`order-items`) into its head crate (`crates/order/`)
+// during a build is refused, while crates already in the tree before the turn
+// pass.
 #[tokio::test]
 async fn split_stem() {
     let project = omnia_tree().await;
@@ -1215,8 +1282,14 @@ async fn split_stem() {
         "order-items",
         &["order-items.add.reject-unknown-sku", "shipment-notes.record.keep-latest"],
     );
-    let module = "//! Order items.\n\n/// How many lines an order holds.\n#[must_use]\npub fn \
-                  count(items: &[u32]) -> usize {\n    items.len()\n}\n";
+    let module = r"//! Order items.
+
+/// How many lines an order holds.
+#[must_use]
+pub fn count(items: &[u32]) -> usize {
+    items.len()
+}
+";
     let order_manifest = OMNIA_MANIFEST.replace("orders", "order");
     let split = [
         File::new("crates/order/Cargo.toml", &order_manifest),
@@ -1285,33 +1358,49 @@ async fn split_stem() {
     assert_eq!(report.written, ["Cargo.toml"], "a removed file is not reported");
 }
 
-// A stem whose entry exposes a `handlers()` that no entry of the root's
-// array lists compiles clean and serves nothing, so the verdict is refused
-// with the entry named at the line of each unlisted `handlers()`, whatever
-// the checks answered, a hyphenated stem read as the path it spells and a
-// `pub(crate)` fold, or a stem exposing none, being the compiler's. The
-// entry added is the repair.
+// Stems exposing `pub fn handlers()` that `src/lib.rs` omits are refused at
+// verify; hyphenated stems, `pub(crate)` folds, and library stems pass.
 #[tokio::test]
 async fn stem_unmerged() {
     let project = omnia_tree().await;
     project.write("crates/orders/src/lib.rs", OMNIA_ENTRY);
-    project.write("crates/orders/src/reading.rs", OMNIA_PART);
+    project.write("crates/orders/src/reading.rs", PART);
     project.write(
         "crates/order-items/src/lib.rs",
-        "//! The `order-items` stem.\n\npub mod adding;\n\n/// The stem's handlers.\npub fn \
-         handlers() -> omnia_sdk::Handlers {\n    \
-         omnia_sdk::Handlers::from([adding::handlers()])\n}\n",
+        r"//! The `order-items` stem.
+
+pub mod adding;
+
+/// The stem's handlers.
+pub fn handlers() -> omnia_sdk::Handlers {
+    omnia_sdk::Handlers::from([adding::handlers()])
+}
+",
     );
     project.write(
         "crates/billing/src/lib.rs",
-        "//! The `billing` stem.\n\nmod charging;\n\npub(crate) fn handlers() -> \
-         omnia_sdk::Handlers {\n    omnia_sdk::Handlers::from([charging::handlers()])\n}\n",
+        r"//! The `billing` stem.
+
+mod charging;
+
+pub(crate) fn handlers() -> omnia_sdk::Handlers {
+    omnia_sdk::Handlers::from([charging::handlers()])
+}
+",
     );
     project.write(
         "crates/auth/src/lib.rs",
-        "//! The `auth` stem: the rule every guarded handler calls first.\n\n/// Admit a \
-         bearer.\n///\n/// # Errors\n///\n/// `unauthorized` for a bearer the deployment does \
-         not know.\npub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {\n    todo!()\n}\n",
+        r"//! The `auth` stem: the rule every guarded handler calls first.
+
+/// Admit a bearer.
+///
+/// # Errors
+///
+/// `unauthorized` for a bearer the deployment does not know.
+pub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {
+    todo!()
+}
+",
     );
     project.write(
         "src/lib.rs",
@@ -1320,29 +1409,26 @@ async fn stem_unmerged() {
             "    Handlers::from([order_items::handlers()]).into_router()\n",
         ),
     );
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
+
+    let correction = verify_repaired(
+        &project,
         [edit_files([Edit::new(
             "src/lib.rs",
             "Handlers::from([order_items::handlers()])",
             "Handlers::from([order_items::handlers(), orders::handlers()])",
         )])],
-    );
+    )
+    .await;
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the merged tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
     let handlers_at = line_of(OMNIA_ENTRY, "pub fn handlers");
     for line in [
-        "a stem's `handlers()` is reached through the root list alone".to_owned(),
-        format!(
+        "a stem's `handlers()` is reached through the root list alone",
+        &format!(
             "crates/orders/src/lib.rs:{handlers_at}: `orders::handlers()` is listed by no entry \
              of `src/lib.rs`"
         ),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["order_items", "billing", "auth"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
@@ -1353,43 +1439,66 @@ async fn stem_unmerged() {
     );
 }
 
-// A module under a stem's `src/` its entry declares by no `mod` line is
-// compiled by nothing, and a handler, a type, or an inline module in an
-// entry that composes parts is a part folded into it, as a verify's shell
-// leaves a tree when it moves a file, so the verdict is refused with each
-// named at its line, whatever the checks answered, while the parts the
-// entry declares, its `use` lines and fold, a plain library entry exposing
-// no fold, and `common`'s own entry pass. Declaring the module and putting
-// the items back in a part is the repair.
+// Verify refuses undeclared `src/<part>.rs` files and stray items folded into a
+// composing `src/lib.rs`, while library stems and `common` pass.
 #[tokio::test]
 async fn undeclared_part() {
     let project = omnia_tree().await;
-    let folded = "\n/// A quote for an order.\n#[derive(serde::Serialize)]\npub struct Quote {\n    \
-                  /// The total in cents.\n    pub total_cents: i64,\n}\n\npub(crate) async fn \
-                  price(context: Context, input: pricing::PriceInput) -> omnia_sdk::Result<Quote> \
-                  {\n    let _ = (&context, &input);\n    todo!()\n}\n\nmod helpers {\n    \
-                  pub(crate) fn cents(total: f64) -> i64 {\n        (total * 100.0) as i64\n    \
-                  }\n}\n";
+    let folded = r"
+/// A quote for an order.
+#[derive(serde::Serialize)]
+pub struct Quote {
+    /// The total in cents.
+    pub total_cents: i64,
+}
+
+pub(crate) async fn price(context: Context, input: pricing::PriceInput) -> omnia_sdk::Result<Quote> {
+    let _ = (&context, &input);
+    todo!()
+}
+
+mod helpers {
+    pub(crate) fn cents(total: f64) -> i64 {
+        (total * 100.0) as i64
+    }
+}
+";
     let entry = format!(
         "{}{folded}",
         OMNIA_ENTRY.replace("use omnia_sdk::Handlers;\n", "use omnia_sdk::{Context, Handlers};\n")
     );
     project.write("crates/orders/src/lib.rs", &entry);
-    project.write("crates/orders/src/reading.rs", OMNIA_PART);
+    project.write("crates/orders/src/reading.rs", PART);
     project.write(
         "crates/orders/src/pricing.rs",
-        "//! Prices an order.\n\n/// The input of a price.\n#[derive(serde::Deserialize)]\npub \
-         struct PriceInput {\n    /// The order's id.\n    pub id: String,\n}\n",
+        r"//! Prices an order.
+
+/// The input of a price.
+#[derive(serde::Deserialize)]
+pub struct PriceInput {
+    /// The order's id.
+    pub id: String,
+}
+",
     );
     project.write(
         "crates/auth/src/lib.rs",
-        "//! The `auth` stem: the rule every guarded handler calls first.\n\n/// Admit a \
-         bearer.\n///\n/// # Errors\n///\n/// `unauthorized` for a bearer the deployment does \
-         not know.\npub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {\n    todo!()\n}\n",
+        r"//! The `auth` stem: the rule every guarded handler calls first.
+
+/// Admit a bearer.
+///
+/// # Errors
+///
+/// `unauthorized` for a bearer the deployment does not know.
+pub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {
+    todo!()
+}
+",
     );
     project.write("src/lib.rs", omnia_root_with_orders());
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
+
+    let correction = verify_repaired(
+        &project,
         [edit_files([
             Edit::new("crates/orders/src/lib.rs", folded, ""),
             Edit::new(
@@ -1399,33 +1508,28 @@ async fn undeclared_part() {
             ),
             Edit::new("crates/orders/src/lib.rs", "{Context, Handlers}", "Handlers"),
         ])],
-    );
+    )
+    .await;
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
     for line in [
-        "a stem's entry declares its parts and holds nothing of its own".to_owned(),
+        "a stem's entry declares its parts and holds nothing of its own",
         "crates/orders/src/pricing.rs: declared by no `pub mod pricing;` line of \
-         `crates/orders/src/lib.rs`"
-            .to_owned(),
-        format!(
+         `crates/orders/src/lib.rs`",
+        &format!(
             "crates/orders/src/lib.rs:{}: `struct Quote` stands in the entry, which composes its \
              parts and holds nothing of its own",
             line_of(&entry, "pub struct Quote")
         ),
-        format!(
+        &format!(
             "crates/orders/src/lib.rs:{}: `fn price` stands in the entry",
             line_of(&entry, "pub(crate) async fn price")
         ),
-        format!(
+        &format!(
             "crates/orders/src/lib.rs:{}: `mod helpers` stands in the entry",
             line_of(&entry, "mod helpers {")
         ),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["reading.rs:", "`fn handlers`", "`use", "auth", "common/src/lib.rs"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
@@ -1437,10 +1541,8 @@ async fn undeclared_part() {
     );
 }
 
-// A topic of the shared table no module outside `common` names is published
-// and consumed by nothing, so the verdict is refused with the constant named
-// at its line, a mention in a comment counting for nothing, while a topic a
-// part names passes. Removing the constant is the repair.
+// Shared `topic.rs` constants unreferenced in syntax outside `common` (comment
+// mentions ignored) are refused at verify.
 #[tokio::test]
 async fn topic_unnamed() {
     let project = omnia_tree().await;
@@ -1451,35 +1553,32 @@ async fn topic_unnamed() {
     project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
     project.write(
         "crates/orders/src/reading.rs",
-        format!("{OMNIA_PART}\n// A return lands on `topic::ORDER_RETURNED` once stated.\n"),
+        format!("{PART}\n// A return lands on `topic::ORDER_RETURNED` once stated.\n"),
     );
-    let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files([Edit::new("crates/common/src/topic.rs", returned, "")])]);
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+    let correction = verify_repaired(
+        &project,
+        [edit_files([Edit::new("crates/common/src/topic.rs", returned, "")])],
+    )
+    .await;
 
-    assert!(verdict.passed);
-    let correction = correction(&model);
     let returned_at = line_of(&table, "pub const ORDER_RETURNED");
     for line in [
-        "a topic of the shared table is named by no module".to_owned(),
-        format!(
+        "a topic of the shared table is named by no module",
+        &format!(
             "crates/common/src/topic.rs:{returned_at}: topic `ORDER_RETURNED` is named by no module"
         ),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert!(!correction.contains("ORDER_PLACED"), "`ORDER_PLACED` is no finding: {correction}");
     let table = text(&project, "crates/common/src/topic.rs");
     assert!(table.contains("ORDER_PLACED") && !table.contains("ORDER_RETURNED"), "{table}");
 }
 
-// A crate a stem's manifest names that no module or test of the stem spells
-// is compiled for nothing, so the verdict is refused with the dependency
-// named at its line, while a crate a module uses, one a test alone uses, and
-// one of the layout's fixed lines pass, and a mention in a comment counts for
-// nothing. Removing the line is the repair.
+// Stem dependencies beyond the four fixed lines must be referenced in syntax or
+// macro arguments of a module or scenario test, never only in comments or
+// string literals.
 #[tokio::test]
 async fn unused_dep() {
     let project = omnia_tree().await;
@@ -1492,38 +1591,59 @@ async fn unused_dep() {
     project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
     project.write(
         "crates/orders/src/reading.rs",
-        "//! Reads orders.\n\n/// When an order was read.\n#[must_use]\npub fn read_at() -> \
-         jiff::Timestamp {\n    jiff::Timestamp::now()\n}\n\n/// An order read from its wire \
-         form.\n///\n/// # Errors\n///\n/// `bad_request` for a payload that does not \
-         parse.\npub fn parse(payload: &[u8]) -> omnia_sdk::Result<Order> {\n    \
-         quick_xml::de::from_reader(payload).map_err(|error| omnia_sdk::bad_request!(\"order: \
-         {error}\"))\n}\n\n// An id is the caller's, never a `uuid` minted here.\n/// An \
-         order.\n#[derive(serde::Deserialize)]\npub struct Order {\n    /// Its id.\n    pub id: \
-         String,\n}\n",
+        r#"//! Reads orders.
+
+/// When an order was read.
+#[must_use]
+pub fn read_at() -> jiff::Timestamp {
+    jiff::Timestamp::now()
+}
+
+/// An order read from its wire form.
+///
+/// # Errors
+///
+/// `bad_request` for a payload that does not parse.
+pub fn parse(payload: &[u8]) -> omnia_sdk::Result<Order> {
+    quick_xml::de::from_reader(payload).map_err(|error| omnia_sdk::bad_request!("order: {error}"))
+}
+
+// An id is the caller's, never a `uuid` minted here.
+/// An order.
+#[derive(serde::Deserialize)]
+pub struct Order {
+    /// Its id.
+    pub id: String,
+}
+"#,
     );
     project.write(
         "crates/orders/tests/reading.rs",
-        "//! The `orders` stem's reading.\n\n#[tokio::test]\nasync fn an_order_is_read() {\n    \
-         let request = http::Request::builder().body(()).expect(\"a request\");\n    \
-         drop(request);\n}\n",
+        r#"//! The `orders` stem's reading.
+
+#[tokio::test]
+async fn an_order_is_read() {
+    let request = http::Request::builder().body(()).expect("a request");
+    drop(request);
+}
+"#,
     );
-    let model = ScriptedModel::answering([PASSED, PASSED])
-        .calling(1, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])]);
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+    let fix = verify_repaired(
+        &project,
+        [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])],
+    )
+    .await;
 
-    assert!(verdict.passed);
-    let fix = correction(&model);
     let unused_at = line_of(&manifest, "uuid.workspace");
     for line in [
-        "a stem's manifest names the crates its files use and nothing more".to_owned(),
-        format!(
+        "a stem's manifest names the crates its files use and nothing more",
+        &format!(
             "crates/orders/Cargo.toml:{unused_at}: dependency `uuid` is used by no file of \
              `crates/orders/`"
         ),
     ] {
-        assert!(fix.contains(&line), "the correction carries `{line}`: {fix}");
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
     for absent in ["jiff", "quick-xml", "http", "serde_json"] {
         assert!(!fix.contains(absent), "`{absent}` is no finding: {fix}");
@@ -1531,46 +1651,48 @@ async fn unused_dep() {
     let manifest = text(&project, "crates/orders/Cargo.toml");
     assert!(manifest.contains("jiff") && !manifest.contains("uuid"), "{manifest}");
 
-    {
-        let project = omnia_tree().await;
-        let unused = "uuid.workspace = true\n";
-        let manifest = format!("{OMNIA_MANIFEST}jiff.workspace = true\n{unused}");
-        project.write("crates/orders/Cargo.toml", &manifest);
-        project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-        project.write(
-            "crates/orders/src/reading.rs",
-            "//! Reads orders.\n\n/// The id's wire form.\n#[must_use]\npub fn id_format() -> &'static \
-             str {\n    \"uuid\"\n}\n\n/// Logs when an order was read.\npub fn read_at() {\n    \
-             tracing::info!(at = %jiff::Timestamp::now(), \"order read, its id a uuid::Uuid\");\n}\n",
-        );
-        let model = ScriptedModel::answering([PASSED, PASSED])
-            .calling(1, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])]);
+    // string literal vs macro argument
+    let project = omnia_tree().await;
+    let manifest = format!("{OMNIA_MANIFEST}jiff.workspace = true\n{unused}");
+    project.write("crates/orders/Cargo.toml", &manifest);
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
+    project.write(
+        "crates/orders/src/reading.rs",
+        r#"//! Reads orders.
 
-        let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        assert!(verdict.passed);
-        let fix = correction(&model);
-        let unused_at = line_of(&manifest, "uuid.workspace");
-        assert!(
-            fix.contains(&format!(
-                "crates/orders/Cargo.toml:{unused_at}: dependency `uuid` is used by no file of \
-                 `crates/orders/`"
-            )),
-            "a crate spelled only in a string literal is a finding: {fix}"
-        );
-        assert!(!fix.contains("jiff"), "a path in a macro's arguments is a use: {fix}");
-        assert!(!text(&project, "crates/orders/Cargo.toml").contains("uuid"));
-    }
+/// The id's wire form.
+#[must_use]
+pub fn id_format() -> &'static str {
+    "uuid"
 }
 
-// A part that publishes in a stem whose entry registers no part, and whose
-// crate no other stem calls, is never run, so the verdict is refused with
-// the part named at its first `messaging::default` in code, a mention in its
-// doc counting for nothing, while a publishing stem whose entry registers a
-// part and one another stem's module reaches pass. The repair writes the
-// trigger: the topic's constant, the `.topic(..)` in the part's
-// `handlers()`, and the part's entry in the stem's array.
+/// Logs when an order was read.
+pub fn read_at() {
+    tracing::info!(at = %jiff::Timestamp::now(), "order read, its id a uuid::Uuid");
+}
+"#,
+    );
+
+    let fix = verify_repaired(
+        &project,
+        [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])],
+    )
+    .await;
+
+    let unused_at = line_of(&manifest, "uuid.workspace");
+    assert!(
+        fix.contains(&format!(
+            "crates/orders/Cargo.toml:{unused_at}: dependency `uuid` is used by no file of \
+             `crates/orders/`"
+        )),
+        "a crate spelled only in a string literal is a finding: {fix}"
+    );
+    assert!(!fix.contains("jiff"), "a path in a macro's arguments is a use: {fix}");
+    assert!(!text(&project, "crates/orders/Cargo.toml").contains("uuid"));
+}
+
+// A stem that publishes via `messaging` while registering no part and called by
+// no other stem is refused at verify until wired to a trigger.
 #[tokio::test]
 async fn pub_unreached() {
     let project = omnia_tree().await;
@@ -1583,23 +1705,35 @@ async fn pub_unreached() {
     let entry = OMNIA_ENTRY
         .replace("pub mod reading;", "pub mod publishing;")
         .replace("Handlers::from([reading::handlers()])", "Handlers::from([])");
-    let handler = "pub(crate) async fn on_placed(input: Order) -> Result<()> {\n    \
-                   let payload = serde_json::to_vec(&input).expect(\"json\");\n    \
-                   messaging::default().await?.send(\"orders.events\", \
-                   Message::new(&payload)).await\n}\n";
+    let handler = r#"pub(crate) async fn on_placed(input: Order) -> Result<()> {
+    let payload = serde_json::to_vec(&input).expect("json");
+    messaging::default().await?.send("orders.events", Message::new(&payload)).await
+}
+"#;
     let part = format!(
-        "//! Publishes placed orders through `messaging::default`.\n\nuse common::topic;\nuse \
-         omnia_sdk::messaging::{{self, Message}};\nuse omnia_sdk::{{Handlers, Result}};\n\n/// An \
-         order as the wire carries it.\n#[derive(serde::Deserialize, serde::Serialize)]\npub \
-         struct Order {{\n    /// Its id.\n    pub id: String,\n}}\n\n{handler}"
+        r"//! Publishes placed orders through `messaging::default`.
+
+use common::topic;
+use omnia_sdk::messaging::{{self, Message}};
+use omnia_sdk::{{Handlers, Result}};
+
+/// An order as the wire carries it.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct Order {{
+    /// Its id.
+    pub id: String,
+}}
+
+{handler}"
     );
     project.write("crates/orders/src/lib.rs", &entry);
     project.write("crates/orders/src/publishing.rs", &part);
     reached_publishers(&project);
     let registration = "pub(crate) fn handlers() -> Handlers {\n    \
                         Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n\n";
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
+
+    let correction = verify_repaired(
+        &project,
         [edit_files([
             Edit::new(
                 "crates/common/src/topic.rs",
@@ -1617,22 +1751,18 @@ async fn pub_unreached() {
                 "Handlers::from([publishing::handlers()])",
             ),
         ])],
-    );
+    )
+    .await;
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
     let publish_at = line_of(&part, "messaging::default()");
     for line in [
-        "the host runs a stem through its `handlers()` alone".to_owned(),
-        format!(
+        "the host runs a stem through its `handlers()` alone",
+        &format!(
             "crates/orders/src/publishing.rs:{publish_at}: `messaging::default` in a stem no \
              route or topic reaches"
         ),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["billing", "audit"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
@@ -1647,9 +1777,6 @@ async fn pub_unreached() {
     );
 }
 
-// Two publishing stems the check credits as reached: `billing`, whose entry
-// registers the part that publishes and which the root list names, and
-// `audit`, which no entry registers and `billing`'s handler calls.
 fn reached_publishers(project: &Scratch) {
     project.write(
         "crates/billing/src/lib.rs",
@@ -1657,21 +1784,39 @@ fn reached_publishers(project: &Scratch) {
     );
     project.write(
         "crates/billing/src/charging.rs",
-        "//! Takes charges.\n\nuse audit::recording::record;\nuse common::topic;\nuse \
-         omnia_sdk::messaging::{self, Message};\nuse omnia_sdk::{Handlers, Result};\n\npub(crate) \
-         fn handlers() -> Handlers {\n    Handlers::new().topic(topic::BILLING_CHARGED, \
-         on_charged)\n}\n\npub(crate) async fn on_charged(input: String) -> Result<()> {\n    \
-         messaging::default().await?.send(\"billing.events\", \
-         Message::new(input.as_bytes())).await?;\n    record(&input).await\n}\n",
+        r#"//! Takes charges.
+
+use audit::recording::record;
+use common::topic;
+use omnia_sdk::messaging::{self, Message};
+use omnia_sdk::{Handlers, Result};
+
+pub(crate) fn handlers() -> Handlers {
+    Handlers::new().topic(topic::BILLING_CHARGED, on_charged)
+}
+
+pub(crate) async fn on_charged(input: String) -> Result<()> {
+    messaging::default().await?.send("billing.events", Message::new(input.as_bytes())).await?;
+    record(&input).await
+}
+"#,
     );
     project.write("crates/audit/src/lib.rs", "//! # audit\n\npub mod recording;\n");
     project.write(
         "crates/audit/src/recording.rs",
-        "//! Records what the stems did.\n\nuse omnia_sdk::messaging::{self, Message};\n\n/// \
-         Record one action.\n///\n/// # Errors\n///\n/// `bad_gateway` when the stream \
-         refuses.\npub async fn record(action: &str) -> omnia_sdk::Result<()> {\n    \
-         messaging::connect(\"audit\").await?.send(\"audit.events\", \
-         Message::new(action.as_bytes())).await\n}\n",
+        r#"//! Records what the stems did.
+
+use omnia_sdk::messaging::{self, Message};
+
+/// Record one action.
+///
+/// # Errors
+///
+/// `bad_gateway` when the stream refuses.
+pub async fn record(action: &str) -> omnia_sdk::Result<()> {
+    messaging::connect("audit").await?.send("audit.events", Message::new(action.as_bytes())).await
+}
+"#,
     );
     project.write(
         "src/lib.rs",
@@ -1682,79 +1827,77 @@ fn reached_publishers(project: &Scratch) {
     );
 }
 
-// A refusal answered `Ok(())` — in a `let Ok(..) = .. else` block, an
-// `Err(..) =>` arm, or an `is_err()` branch — is a delivery or a call lost
-// as processed, so the verdict is refused with each answer named at its
-// line, while a `let Some(..) = .. else` answering an empty list and an
-// `Err(..)` arm returning the error pass. Returning the error is the
-// repair.
+// Answering `Ok(())` inside an error catch (`let Ok(..) else`, `is_err()`,
+// `Err(..) =>`, `if let Err(..)`) is refused at verify, while `let Some(..) else`
+// and propagated errors pass.
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "swallowed_rejections arms are repaired in consecutive verify turns"
-)]
 async fn swallowed_err() {
-    let project = omnia_tree().await;
     let invalid = "        tracing::warn!(\"invalid order\");\n        return Ok(());\n";
     let unstored = "    if remember(&order).await.is_err() {\n        return Ok(());\n    }\n";
     let unsent = "        Err(_) => Ok(()),\n";
     let module = format!(
-        "//! Reads orders.\n\nuse omnia_sdk::{{bad_request, keyvalue}};\n\n/// An order as the \
-         wire carries it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// Its id.\n    \
-         pub id: String,\n}}\n\npub(crate) async fn on_placed(input: Order) -> \
-         omnia_sdk::Result<()> {{\n    let Ok(order) = validate(&input) else {{\n{invalid}    \
-         }};\n{unstored}    match notify(&order).await {{\n        Ok(()) => Ok(()),\n{unsent}    \
-         }}\n}}\n\npub(crate) async fn lines(id: &str) -> omnia_sdk::Result<Vec<String>> {{\n    \
-         let Some(bytes) = keyvalue::default().await?.read(&format!(\"orders.{{id}}.lines\")).await? \
-         else {{\n        return Ok(vec![]);\n    }};\n    match serde_json::from_slice(&bytes) \
-         {{\n        Ok(lines) => Ok(lines),\n        Err(error) => return \
-         Err(bad_request!(\"lines: {{error}}\")),\n    }}\n}}\n"
-    );
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-    project.write("crates/orders/src/reading.rs", &module);
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
-        [edit_files([
-            Edit::new(
-                "crates/orders/src/reading.rs",
-                invalid,
-                "        return Err(bad_request!(\"invalid order\"));\n",
-            ),
-            Edit::new("crates/orders/src/reading.rs", unstored, "    remember(&order).await?;\n"),
-            Edit::new(
-                "crates/orders/src/reading.rs",
-                unsent,
-                "        Err(error) => Err(error),\n",
-            ),
-        ])],
+        r#"//! Reads orders.
+
+use omnia_sdk::{{bad_request, keyvalue}};
+
+/// An order as the wire carries it.
+#[derive(serde::Deserialize)]
+pub struct Order {{
+    /// Its id.
+    pub id: String,
+}}
+
+pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
+    let Ok(order) = validate(&input) else {{
+{invalid}    }};
+{unstored}    match notify(&order).await {{
+        Ok(()) => Ok(()),
+{unsent}    }}
+}}
+
+pub(crate) async fn lines(id: &str) -> omnia_sdk::Result<Vec<String>> {{
+    let Some(bytes) = keyvalue::default().await?.read(&format!("orders.{{id}}.lines")).await? else {{
+        return Ok(vec![]);
+    }};
+    match serde_json::from_slice(&bytes) {{
+        Ok(lines) => Ok(lines),
+        Err(error) => return Err(bad_request!("lines: {{error}}")),
+    }}
+}}
+"#
     );
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
+    let (repaired, fix) = repair_swallowed(
+        &module,
+        &[
+            (invalid, "        return Err(bad_request!(\"invalid order\"));\n"),
+            (unstored, "    remember(&order).await?;\n"),
+            (unsent, "        Err(error) => Err(error),\n"),
+        ],
+    )
+    .await;
 
-    assert!(verdict.passed);
-    let fix = correction(&model);
     let let_else_at = line_of(&module, "let Ok(order)");
     let is_err_at = line_of(&module, ".is_err() {");
     for line in [
-        "a delivery or a call the code refused is answered `Ok(())`, as processed".to_owned(),
-        format!(
+        "a delivery or a call the code refused is answered `Ok(())`, as processed",
+        &format!(
             "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
              else` block at line {let_else_at} caught",
             line_of(&module, "tracing::warn!") + 1
         ),
-        format!(
+        &format!(
             "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
              at line {is_err_at} caught",
             is_err_at + 1
         ),
-        format!(
+        &format!(
             "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `Err(..) =>` arm \
              caught",
             line_of(&module, "Err(_) => Ok(())")
         ),
     ] {
-        assert!(fix.contains(&line), "the correction carries `{line}`: {fix}");
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
     assert_eq!(
         fix.matches("crates/orders/src/reading.rs:").count(),
@@ -1762,7 +1905,6 @@ async fn swallowed_err() {
         "an empty list answered where the store holds none and an arm returning its error are \
          no finding: {fix}"
     );
-    let repaired = text(&project, "crates/orders/src/reading.rs");
     assert!(
         repaired.contains("Err(bad_request!(\"invalid order\"))")
             && repaired.contains("Err(error) => Err(error)")
@@ -1770,158 +1912,159 @@ async fn swallowed_err() {
         "{repaired}"
     );
 
-    {
-        let project = omnia_tree().await;
-        let invalid = "    let Ok(order) = validate(&input) else { return Ok(()) };\n";
-        let unstored = "    if remember(&order).await.is_err() { return Ok(()); }\n";
-        let unsent = "    if let Err(error) = notify(&order).await { \
-                      tracing::warn!(%error); return Ok(()); }\n";
-        let module = format!(
-            "//! Reads orders.\n\nuse omnia_sdk::bad_request;\n\n/// An order as the wire carries \
-             it.\n#[derive(serde::Deserialize)]\npub struct Order {{\n    /// Its id.\n    pub id: \
-             String,\n}}\n\npub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> \
-             {{\n{invalid}{unstored}{unsent}    let Ok(()) = audit(&order).await else {{ return \
-             Err(bad_request!(\"unaudited\")) }};\n    Ok(())\n}}\n"
-        );
-        project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-        project.write("crates/orders/src/reading.rs", &module);
-        let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-            1,
-            [edit_files([
-                Edit::new(
-                    "crates/orders/src/reading.rs",
-                    invalid,
-                    "    let order = validate(&input)?;\n",
-                ),
-                Edit::new(
-                    "crates/orders/src/reading.rs",
-                    unstored,
-                    "    remember(&order).await?;\n",
-                ),
-                Edit::new("crates/orders/src/reading.rs", unsent, "    notify(&order).await?;\n"),
-            ])],
-        );
-
-        let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        assert!(verdict.passed);
-        let fix = correction(&model);
-        for line in [
-            "a delivery or a call the code refused is answered `Ok(())`, as processed".to_owned(),
-            format!(
-                "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
-                 else` block caught",
-                line_of(&module, "let Ok(order)")
-            ),
-            format!(
-                "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
-                 caught",
-                line_of(&module, ".is_err() {")
-            ),
-            format!(
-                "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `if let Err(..)` \
-                 branch caught",
-                line_of(&module, "if let Err(error)")
-            ),
-        ] {
-            assert!(fix.contains(&line), "the correction carries `{line}`: {fix}");
-        }
-        assert_eq!(
-            fix.matches("crates/orders/src/reading.rs:").count(),
-            3,
-            "a one-line `let Ok(()) = .. else` returning the error and the handler's own tail are \
-             no finding: {fix}"
-        );
-        let repaired = text(&project, "crates/orders/src/reading.rs");
-        assert!(
-            repaired.contains("let order = validate(&input)?;")
-                && repaired.contains("notify(&order).await?;")
-                && !repaired.contains("return Ok(())"),
-            "{repaired}"
-        );
-    }
-
-    {
-        let project = omnia_tree().await;
-        let invalid = "    let Ok(order) = validate(&input)\n        .await\n    else {\n        return \
-                       Ok(());\n    };\n";
-        let module = format!(
-            "//! Reads orders.\n\n/// An order as the wire carries it.\n#[derive(serde::Deserialize)]\n\
-             pub struct Order {{\n    /// Its id.\n    pub id: String,\n}}\n\npub(crate) async fn \
-             on_placed(input: Order) -> omnia_sdk::Result<()> {{\n{invalid}    \
-             remember(&order).await?;\n    Ok(())\n}}\n"
-        );
-        project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-        project.write("crates/orders/src/reading.rs", &module);
-        let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-            1,
-            [edit_files([Edit::new(
-                "crates/orders/src/reading.rs",
-                invalid,
-                "    let order = validate(&input).await?;\n",
-            )])],
-        );
-
-        let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-        model.assert_exhausted();
-
-        assert!(verdict.passed);
-        let fix = correction(&model);
-        let expected = format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
-             else` block at line {} caught",
-            line_of(&module, "return Ok(())"),
-            line_of(&module, "let Ok(order)")
-        );
-        assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
-        assert_eq!(
-            fix.matches("crates/orders/src/reading.rs:").count(),
-            1,
-            "the handler's own tail is no finding: {fix}"
-        );
-        assert!(
-            text(&project, "crates/orders/src/reading.rs").contains("validate(&input).await?;"),
-            "the error is propagated"
-        );
-    }
+    assert_inline_and_split_swallowed().await;
 }
 
-// A setting whose name spells `FORMAT` reads a parser's syntax from the
-// deployment, so the verdict is refused with the setting named at its
-// line, while the settings beside it and a format constant holding the
-// syntax itself pass. Holding the syntax in the constant is the repair.
+async fn assert_inline_and_split_swallowed() {
+    // single-line catches and if-let-Err
+    let invalid = "    let Ok(order) = validate(&input) else { return Ok(()) };\n";
+    let unstored = "    if remember(&order).await.is_err() { return Ok(()); }\n";
+    let unsent =
+        "    if let Err(error) = notify(&order).await { tracing::warn!(%error); return Ok(()); }\n";
+    let module = format!(
+        r#"//! Reads orders.
+
+use omnia_sdk::bad_request;
+
+/// An order as the wire carries it.
+#[derive(serde::Deserialize)]
+pub struct Order {{
+    /// Its id.
+    pub id: String,
+}}
+
+pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
+{invalid}{unstored}{unsent}    let Ok(()) = audit(&order).await else {{ return Err(bad_request!("unaudited")) }};
+    Ok(())
+}}
+"#
+    );
+
+    let (repaired, fix) = repair_swallowed(
+        &module,
+        &[
+            (invalid, "    let order = validate(&input)?;\n"),
+            (unstored, "    remember(&order).await?;\n"),
+            (unsent, "    notify(&order).await?;\n"),
+        ],
+    )
+    .await;
+
+    for line in [
+        "a delivery or a call the code refused is answered `Ok(())`, as processed",
+        &format!(
+            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
+             else` block caught",
+            line_of(&module, "let Ok(order)")
+        ),
+        &format!(
+            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
+             caught",
+            line_of(&module, ".is_err() {")
+        ),
+        &format!(
+            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `if let Err(..)` \
+             branch caught",
+            line_of(&module, "if let Err(error)")
+        ),
+    ] {
+        assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
+    }
+    assert_eq!(
+        fix.matches("crates/orders/src/reading.rs:").count(),
+        3,
+        "a one-line `let Ok(()) = .. else` returning the error and the handler's own tail are \
+         no finding: {fix}"
+    );
+    assert!(
+        repaired.contains("let order = validate(&input)?;")
+            && repaired.contains("notify(&order).await?;")
+            && !repaired.contains("return Ok(())"),
+        "{repaired}"
+    );
+
+    // multiline let-else where `else` sits on a later line than `let Ok`
+    let invalid = "    let Ok(order) = validate(&input)\n        .await\n    else {\n        return Ok(());\n    };\n";
+    let module = format!(
+        r"//! Reads orders.
+
+/// An order as the wire carries it.
+#[derive(serde::Deserialize)]
+pub struct Order {{
+    /// Its id.
+    pub id: String,
+}}
+
+pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
+{invalid}    remember(&order).await?;
+    Ok(())
+}}
+"
+    );
+
+    let (repaired, fix) =
+        repair_swallowed(&module, &[(invalid, "    let order = validate(&input).await?;\n")]).await;
+
+    let expected = format!(
+        "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
+         else` block at line {} caught",
+        line_of(&module, "return Ok(())"),
+        line_of(&module, "let Ok(order)")
+    );
+    assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
+    assert_eq!(
+        fix.matches("crates/orders/src/reading.rs:").count(),
+        1,
+        "the handler's own tail is no finding: {fix}"
+    );
+    assert!(repaired.contains("validate(&input).await?;"), "the error is propagated");
+}
+
+async fn repair_swallowed(module: &str, repairs: &[(&str, &str)]) -> (String, String) {
+    let project = omnia_tree().await;
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
+    project.write("crates/orders/src/reading.rs", module);
+    let edits = repairs
+        .iter()
+        .map(|&(find, replace)| Edit::new("crates/orders/src/reading.rs", find, replace));
+    let fix = verify_repaired(&project, [edit_files(edits)]).await;
+    (text(&project, "crates/orders/src/reading.rs"), fix)
+}
+
+// Constants or settings fields spelling a `FORMAT` deployment setting (`NAME =
+// "NAME"`) are refused, while literal format-syntax constants pass.
 #[tokio::test]
 async fn format_setting() {
     let project = omnia_tree().await;
     let setting = "pub(crate) const DATE_FORMAT: &str = \"DATE_FORMAT\";\n";
     let module = format!(
-        "//! Reads orders.\n\npub(crate) const STATIONS: &str = \"STATIONS\";\npub(crate) const \
-         BLOCK_MGT_URL: &str = \"BLOCK_MGT_URL\";\npub(crate) const TIMEZONE: &str = \
-         \"TIMEZONE\";\n{setting}pub(crate) const ISSUE_FORMAT: &str = \"%d/%m/%Y\";\n"
+        r#"//! Reads orders.
+
+pub(crate) const STATIONS: &str = "STATIONS";
+pub(crate) const BLOCK_MGT_URL: &str = "BLOCK_MGT_URL";
+pub(crate) const TIMEZONE: &str = "TIMEZONE";
+{setting}pub(crate) const ISSUE_FORMAT: &str = "%d/%m/%Y";
+"#
     );
     project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
     project.write("crates/orders/src/reading.rs", &module);
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(
-        1,
+
+    let correction = verify_repaired(
+        &project,
         [edit_files([Edit::new(
             "crates/orders/src/reading.rs",
             setting,
             "pub(crate) const DATE_FORMAT: &str = \"%d/%m/%Y\";\n",
         )])],
-    );
+    )
+    .await;
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
-    model.assert_exhausted();
-
-    assert!(verdict.passed);
-    let correction = correction(&model);
     let setting_at = line_of(&module, "DATE_FORMAT");
     for line in [
-        "a format is the parser's syntax and never a deployment value".to_owned(),
-        format!("crates/orders/src/reading.rs:{setting_at}: setting `DATE_FORMAT` names a format"),
+        "a format is the parser's syntax and never a deployment value",
+        &format!("crates/orders/src/reading.rs:{setting_at}: setting `DATE_FORMAT` names a format"),
     ] {
-        assert!(correction.contains(&line), "the correction carries `{line}`: {correction}");
+        assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["STATIONS", "BLOCK_MGT_URL", "TIMEZONE", "ISSUE_FORMAT"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
@@ -1933,17 +2076,23 @@ async fn format_setting() {
     );
 }
 
-// A module that does not parse is refused with its path and the line the
-// parser stopped at, read by no other rule, since the compiler refuses it
-// too; repairing its syntax is the repair, and the repaired tree is
-// accepted.
+// Unparseable modules report the `syn` error first, skipping other rules until
+// the syntax is repaired.
 #[tokio::test]
 async fn module_unparsed() {
     let project = omnia_tree().await;
     let unterminated = "    let key = format!(\"orders.{id}\")\n";
     let module = format!(
-        "//! Reads orders.\n\n/// The key of an order.\n#[must_use]\npub fn key(id: &str) -> \
-         String {{\n{unterminated}    key\n}}\n\npub fn run() {{}}\n"
+        r"//! Reads orders.
+
+/// The key of an order.
+#[must_use]
+pub fn key(id: &str) -> String {{
+{unterminated}    key
+}}
+
+pub fn run() {{}}
+"
     );
     project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
     project.write("crates/orders/src/reading.rs", &module);
@@ -1965,22 +2114,16 @@ async fn module_unparsed() {
     model.assert_exhausted();
 
     assert!(verdict.passed);
-    let corrections: Vec<String> = model
-        .exchanges()
-        .into_iter()
-        .filter(|exchange| exchange.tool == "check")
-        .filter_map(|exchange| exchange.outcome.err())
-        .collect();
-    let [unparsed, lifecycle] = corrections.as_slice() else {
-        panic!("two checks are refused: {corrections:?}");
+    let refused = corrections(&model);
+    let [unparsed, lifecycle] = refused.as_slice() else {
+        panic!("two checks are refused: {refused:?}");
     };
     for line in [
         "a module that does not parse is read by no check and refused by the compiler; repair \
-         its syntax through `edit_files`:"
-            .to_owned(),
-        format!("crates/orders/src/reading.rs:{}: ", line_of(&module, "    key")),
+         its syntax through `edit_files`:",
+        &format!("crates/orders/src/reading.rs:{}: ", line_of(&module, "    key")),
     ] {
-        assert!(unparsed.contains(&line), "the correction carries `{line}`: {unparsed}");
+        assert!(unparsed.contains(line), "the correction carries `{line}`: {unparsed}");
     }
     assert!(
         !unparsed.contains("a run of its own"),
@@ -1999,9 +2142,8 @@ async fn module_unparsed() {
     );
 }
 
-// A `pub(crate) async fn` handler in a slice's part that `handlers()` does
-// not register is refused by `check_build` with the handler's line named;
-// registering the handler in `handlers()` repairs the tree.
+// `check_build` refuses a `pub(crate) async fn` handler in a slice's part when
+// `handlers()` does not register it.
 #[tokio::test]
 async fn unwired_handler() {
     let project = omnia_tree().await;

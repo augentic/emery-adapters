@@ -1,23 +1,23 @@
+use omnia_test::host::Scratch;
+
 use super::{
-    OMNIA_BUILD, OMNIA_ENTRY, OMNIA_FUNCTION_FILLED, OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_MODULE,
-    OMNIA_GUEST, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_MODULE,
-    OMNIA_PATH_CRATE_ANCHOR, OMNIA_PIN, OMNIA_REPORT, OMNIA_SUPPORT, OMNIA_TABLE_LINE,
-    OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS, assert_parses, fill_function,
+    EMPTY_REPORT, OMNIA_BUILD, OMNIA_ENTRY, OMNIA_FUNCTION_FILLED, OMNIA_FUNCTION_MARKER,
+    OMNIA_FUNCTION_MODULE, OMNIA_GUEST, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST,
+    OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PIN, OMNIA_SUPPORT, OMNIA_TABLE_LINE,
+    OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS, assert_parses, design_type, fill_function,
     omnia_function_entry, omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed,
-    omnia_slice, omnia_tree,
+    omnia_slice, omnia_tree, scaffold_slice,
 };
 use crate::{
-    BTreeSet, DesignType, Edit, File, OMNIA, Path, ScriptedModel, edit_files, files_under, routed,
-    scratch, slice_for, text, write_files,
+    BTreeSet, Edit, File, OMNIA, Path, ScriptedModel, edit_files, files_under, routed, scratch,
+    slice_for, text, write_files,
 };
 
-// The seed is scaffolded by the initialisation and the slice's skeleton by
-// the adapter, both before the slice's turn, and neither is the turn's: the
-// turn fills the handler and the test the adapter scaffolded and adds the
-// constant of a topic the adapter does not derive to the seeded table, the
-// stem's lines standing in the root router's array and the root manifest's
-// list as the adapter added them, every other file of the seed as the
-// template spells it.
+const REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs", "crates/common/src/topic.rs"]}"#;
+
+// End-to-end build and verify over the scaffolded seed and stem skeleton: the
+// turn fills only its handler, test, and topic constant, while every unedited
+// seed file stands as the template spells it.
 #[tokio::test]
 async fn omnia() {
     let table = omnia_seed("crates/common/src/topic.rs");
@@ -26,7 +26,7 @@ async fn omnia() {
         Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         Edit::new("crates/common/src/topic.rs", &table, format!("{table}{OMNIA_TABLE_LINE}")),
     ];
-    let project = OMNIA.built(&omnia_slice(), &[], &edits, OMNIA_REPORT).await;
+    let project = OMNIA.built(&omnia_slice(), &[], &edits, REPORT).await;
 
     let lists = ["Cargo.toml", "src/lib.rs", "crates/common/src/topic.rs"];
     for entry in omnia_template::ENTRIES {
@@ -109,13 +109,8 @@ async fn omnia() {
     assert!(manifest.contains(OMNIA_PIN), "the scenarios edit the pin the seed holds");
 }
 
-// A tree that already holds a file of the seed keeps it, the root ignore
-// file included, since the initialisation scaffolds what the tree lacks and
-// nothing over what it holds; a slice built over it has its stem's lines
-// added where the held file holds the list's anchor and nowhere else, the
-// brief naming each line the adapter could not place for the turn to add,
-// and its report names no file of the seed it did not edit. A held module
-// is a comment, since one that does not parse is a finding of the build.
+// Held seed files survive `init` unchanged. Where a held list lacks its anchor,
+// the brief names the unplaced line for the turn to add instead.
 #[tokio::test]
 async fn init_held() {
     let project = scratch();
@@ -128,7 +123,7 @@ async fn init_held() {
     };
     for entry in omnia_template::ENTRIES {
         if entry.path == "Cargo.toml" {
-            project.write(entry.path, entry.body.as_bytes());
+            project.write(entry.path, entry.body);
         } else {
             project.write(entry.path, held(entry.path));
         }
@@ -152,7 +147,13 @@ async fn init_held() {
 
     let report =
         r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "src/lib.rs"]}"#;
-    let root = "// held\nfn router() {\n    Handlers::from([orders::handlers()])\n}\n";
+    let root = r"
+// held
+fn router() {
+    Handlers::from([orders::handlers()])
+}
+"
+    .trim_start();
     let model = ScriptedModel::answering([report])
         .calling(0, [edit_files([fill_function(), Edit::new("src/lib.rs", "// held\n", root)])]);
     let report = OMNIA.build(&project, &model).await.expect("build over the held tree");
@@ -180,18 +181,13 @@ async fn init_held() {
     assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
 }
 
-// The slice's skeleton is the adapter's, scaffolded from the typed slice before
-// the turn and with no turn spent on it: the stem's manifest, its harness
-// files, its entry listing the part, the part with the design type, the route,
-// the handler over its input and output, and its marker, the test file with one
-// ignored test per scenario, and the stem's lines in the seed's lists, each
-// byte for byte, the brief naming each file and marker under the SDK's
-// heading; a turn that writes nothing covers nothing and reports no file.
+// Byte-for-byte pin of the seven-file stem skeleton, root list additions, and
+// scaffold brief when the build turn edits nothing.
 #[tokio::test]
 async fn scaffold() {
     let project = omnia_tree().await;
     let before = files_under(project.path());
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
 
     let report =
         OMNIA.build_slice(&project, &model, &omnia_slice()).await.expect("a turn filling nothing");
@@ -250,39 +246,30 @@ async fn scaffold() {
         omnia_seed("crates/common/src/topic.rs"),
         "the adapter derives no topic, so the table stands"
     );
-    assert_omnia_scaffold_brief(&model.seen()[0].messages[0]);
+    assert_scaffold_brief(&model.seen()[0].messages[0]);
 }
 
-// The brief of `scaffold`'s turn: each file named with its text, the
-// lines added to the lists, the markers with their blocks, the one check
-// command, and the passages the slice's shapes select.
-fn assert_omnia_scaffold_brief(brief: &str) {
+fn assert_scaffold_brief(brief: &str) {
     let (_, scaffolded) = brief
         .split_once("What the adapter scaffolded for this slice before this turn:\n\n")
         .expect("the brief carries the scaffold section after the design");
-    // the module's doc holds a three-backtick fence, so the brief fences it
-    // with four
     let module_text = format!("Its text:\n\n````rust\n{OMNIA_MODULE}````\n");
     let tests_text = format!("Its text:\n\n```rust\n{OMNIA_TESTS}```\n");
     let markers = format!(
-        "The design types `Order` (`orders.Order`) in `crates/orders/src/reading.rs` are \
-         scaffolded as their signatures spell, each field and variant documented and the wire's \
-         names kept through `serde(rename)`; they are finished, so change a field only where a \
-         scenario's wire shape or the check requires it.\n\nMarkers, in fill order, each one \
-         `edit_files` edit whose `find` is the key quoted beside it, alone, and whose `replace` \
-         is the whole text that takes the quoted block's place, its lines indented as the \
-         block's are:\n\n1. The handler `read` of `GET /orders/{{id}}` in \
-         `crates/orders/src/reading.rs`, key `REQ-001 orders.read: the handler`: \
-         fill `ReadOutput` with the wire's fields, then replace this block with the body. Its \
-         `Ok` is answered `200` as JSON; for another status, change the return type to \
-         `Result<(StatusCode, Json<ReadOutput>)>` and answer the pair, as the handlers reference \
-         shows. Each path parameter is extracted as a `String`; where the design keys it as an \
-         integer, extract it typed, `Path<i64>`, and let axum answer `400` for a malformed \
-         one.\n\n```rust\n{OMNIA_HANDLER_MARKER}```\n\n2. The test \
-         `an_order_is_returned_by_its_id` in `crates/orders/tests/reading.rs`, key `REQ-001 An \
-         order is returned by its id: arrange, act, assert`: replace this block with the filled \
-         test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the act as \
-         laid, and the assertions the scenario states.\n\n```rust\n{OMNIA_TEST_MARKER}```\n"
+        r"The design types `Order` (`orders.Order`) in `crates/orders/src/reading.rs` are scaffolded as their signatures spell, each field and variant documented and the wire's names kept through `serde(rename)`; they are finished, so change a field only where a scenario's wire shape or the check requires it.
+
+Markers, in fill order, each one `edit_files` edit whose `find` is the key quoted beside it, alone, and whose `replace` is the whole text that takes the quoted block's place, its lines indented as the block's are:
+
+1. The handler `read` of `GET /orders/{{id}}` in `crates/orders/src/reading.rs`, key `REQ-001 orders.read: the handler`: fill `ReadOutput` with the wire's fields, then replace this block with the body. Its `Ok` is answered `200` as JSON; for another status, change the return type to `Result<(StatusCode, Json<ReadOutput>)>` and answer the pair, as the handlers reference shows. Each path parameter is extracted as a `String`; where the design keys it as an integer, extract it typed, `Path<i64>`, and let axum answer `400` for a malformed one.
+
+```rust
+{OMNIA_HANDLER_MARKER}```
+
+2. The test `an_order_is_returned_by_its_id` in `crates/orders/tests/reading.rs`, key `REQ-001 An order is returned by its id: arrange, act, assert`: replace this block with the filled test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the act as laid, and the assertions the scenario states.
+
+```rust
+{OMNIA_TEST_MARKER}```
+"
     );
     for carried in [
         "Stem `orders`, part `reading`:\n\n- `crates/orders/Cargo.toml`: scaffolded. One \
@@ -354,12 +341,8 @@ fn assert_omnia_scaffold_brief(brief: &str) {
     );
 }
 
-// A `write_files` entry naming a file the adapter scaffolded is refused by
-// the tool when its content drops what the skeleton holds, the requirement
-// id and the function the scaffold named, the call changing nothing, and
-// the turn fills the marker through `edit_files` instead; a whole write of
-// a list that drops a line the list holds is refused the same, naming the
-// lines.
+// `write_files` refuses whole writes that drop kept items from a scaffolded
+// module or kept lines from a scaffolded list.
 #[tokio::test]
 async fn guarded_drop() {
     let project = omnia_tree().await;
@@ -410,20 +393,20 @@ async fn guarded_drop() {
     );
 }
 
-// A marker is filled by an `edit_files` edit whose `find` is the key the
-// brief quotes beside it, alone: the handler's stub, the test's ignored
-// block, and a design type's empty marker each go, the edit's `replace`
-// standing in the block's place, so the turn copies none of the block's
-// lines; a key of one file names nothing in another.
+// Marker keys in `edit_files` replace their full scaffolded block in the owning
+// file and match nothing in another file.
 #[tokio::test]
 async fn scaffold_keyed() {
     let project = omnia_tree().await;
     let mut slice = omnia_slice();
-    slice.types.push(DesignType {
-        key: "orders.OrderRef".to_owned(),
-        signature: "export type OrderRef = { id: string } | { code: string };".to_owned(),
-    });
-    let laid = "pub struct OrderRef {\n    /// The order id.\n    pub id: Option<String>,\n}";
+    slice.types.push(design_type(
+        "orders.OrderRef",
+        "export type OrderRef = { id: string } | { code: string };",
+    ));
+    let laid = r"pub struct OrderRef {
+    /// The order id.
+    pub id: Option<String>,
+}";
     let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
     let model = ScriptedModel::answering([report]).calling(
         0,
@@ -488,11 +471,8 @@ async fn scaffold_keyed() {
     );
 }
 
-// A whole write of a scaffolded file that keeps the requirement id and the
-// function the scaffold named lands, and the report covers the requirement
-// over it, so a model that rewrites the file whole is not sent to
-// `edit_files` for what it kept; one keeping them and adding a line to the
-// stem's entry lands the same.
+// `write_files` accepts whole writes of scaffolded files when every kept item
+// and list line remains present.
 #[tokio::test]
 async fn guarded_keep() {
     let project = omnia_tree().await;
@@ -527,25 +507,20 @@ async fn guarded_keep() {
     assert_eq!(text(&project, "crates/orders/src/lib.rs"), extended);
 }
 
-// A stem the tree already holds from an earlier slice keeps its manifest,
-// with the dependency the earlier turn added, and its entry, the part's
-// `pub mod` line and `handlers()` entry added to the entry's lists, the
-// module and the tests scaffolded fresh beside the held part, and the root
-// lists, which already name the stem, left as they stand; the brief says
-// which file was held and which scaffolded.
+// A second slice under an existing stem keeps the stem's manifest, harness, and
+// root list lines, extends `src/lib.rs`, and scaffolds the new part beside the
+// held one.
 #[tokio::test]
 async fn held_stem() {
     let project = omnia_tree().await;
-    let first = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &first, &omnia_slice()).await.expect("the first slice's turn");
-    first.assert_exhausted();
+    scaffold_slice(&project, &omnia_slice()).await;
     let manifest_edited = format!("{OMNIA_MANIFEST}tracing.workspace = true\n");
-    project.write("crates/orders/Cargo.toml", manifest_edited.as_bytes());
+    project.write("crates/orders/Cargo.toml", &manifest_edited);
     let module_edited = OMNIA_MODULE.replace(
         "    let _ = &id;\n",
         "    tracing::debug!(%id, \"reading\");\n    let _ = &id;\n",
     );
-    project.write("crates/orders/src/reading.rs", module_edited.as_bytes());
+    project.write("crates/orders/src/reading.rs", &module_edited);
     let before = files_under(project.path());
     let root_lists = ["Cargo.toml", "src/lib.rs"].map(|path| text(&project, path));
 
@@ -558,9 +533,7 @@ async fn held_stem() {
     slice.requirements[0].scenarios[0].name = "An order is paid".to_owned();
     slice.types = Vec::new();
     slice.brief = vec!["Pays an order.".to_owned()];
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &model, &slice).await.expect("the second slice's turn");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let scaffolded: Vec<String> =
         files_under(project.path()).difference(&before).cloned().collect();
@@ -587,37 +560,54 @@ async fn held_stem() {
         module_edited,
         "the earlier part stands as the earlier slice left it"
     );
-    let paying = text(&project, "crates/orders/src/paying.rs");
+    for (path, held) in ["Cargo.toml", "src/lib.rs"].iter().zip(root_lists) {
+        assert_eq!(text(&project, path), held, "`{path}` already names the stem and stands");
+    }
+    assert_held_paying(&project, &brief);
+}
+
+fn assert_held_paying(project: &Scratch, brief: &str) {
+    let paying = text(project, "crates/orders/src/paying.rs");
     for carried in [
         "//! Pays an order.\n",
-        "use axum::Json;\nuse axum::extract::Path;\nuse axum::routing::post;\nuse \
-         omnia_sdk::{Handlers, Result};\nuse serde::{Deserialize, Serialize};\n",
+        r"use axum::Json;
+use axum::extract::Path;
+use axum::routing::post;
+use omnia_sdk::{Handlers, Result};
+use serde::{Deserialize, Serialize};
+",
         "pub(crate) const ORDERS_ID_PAY: &str = \"/orders/{id}/pay\";\n",
         "    Handlers::new().route(ORDERS_ID_PAY, post(pay))\n",
-        "/// The input of `POST /orders/{id}/pay`.\n#[derive(Debug, Deserialize)]\npub struct \
-         PayInput {}\n",
-        "pub(crate) async fn pay(\n    Path(id): Path<String>, Json(input): Json<PayInput>,\n) \
-         -> Result<Json<PayOutput>> {\n    let _ = (&id, &input);\n    todo!(\"REQ-001 \
-         orders.pay: the handler\")\n}\n",
+        r"/// The input of `POST /orders/{id}/pay`.
+#[derive(Debug, Deserialize)]
+pub struct PayInput {}
+",
+        r#"pub(crate) async fn pay(
+    Path(id): Path<String>, Json(input): Json<PayInput>,
+) -> Result<Json<PayOutput>> {
+    let _ = (&id, &input);
+    todo!("REQ-001 orders.pay: the handler")
+}
+"#,
     ] {
         assert!(paying.contains(carried), "the part carries `{carried}`: {paying}");
     }
     assert!(!paying.contains("pub struct Order"), "the type is the first slice's: {paying}");
-    for (path, held) in ["Cargo.toml", "src/lib.rs"].iter().zip(root_lists) {
-        assert_eq!(text(&project, path), held, "`{path}` already names the stem and stands");
-    }
-    let tests = text(&project, "crates/orders/tests/paying.rs");
+    let tests = text(project, "crates/orders/tests/paying.rs");
     for carried in [
         "use axum::http::header::CONTENT_TYPE;\n",
-        "    let id = \"<id>\";\n    let runtime = boot(backends().await).await;\n    let \
-         request = Request::post(format!(\"/orders/{id}/pay\"))\n        .header(CONTENT_TYPE, \
-         \"application/json\")\n        .body(Bytes::from(\"{}\"))\n        \
-         .expect(\"request\");\n    let (status, body) = call(&runtime, request).await;\n",
+        r#"    let id = "<id>";
+    let runtime = boot(backends().await).await;
+    let request = Request::post(format!("/orders/{id}/pay"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Bytes::from("{}"))
+        .expect("request");
+    let (status, body) = call(&runtime, request).await;
+"#,
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
 
-    let brief = &model.seen()[0].messages[0];
     for carried in [
         "- `crates/orders/Cargo.toml`: held.",
         "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
@@ -637,26 +627,19 @@ async fn held_stem() {
     }
 }
 
-// A stem's lines in the root lists are each one line added under the
-// list's anchor and nothing else of the seed changed, so two stems first
-// listed in one wave each add their line and the engine's union keeps both;
-// the router's array stays one entry per line under the comment that heads
-// it, however few entries it holds, and a second stem lands under the first.
+// Each new stem adds one line at its anchor in `Cargo.toml` and `src/lib.rs`,
+// keeping the router array one entry per line for union merges.
 #[tokio::test]
 async fn second_stem() {
     let project = omnia_tree().await;
     let seed = omnia_seed("src/lib.rs");
-    let first = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &first, &omnia_slice()).await.expect("the first stem's turn");
-    first.assert_exhausted();
+    scaffold_slice(&project, &omnia_slice()).await;
     let after_orders = text(&project, "src/lib.rs");
 
     let mut slice = slice_for("billing", &["billing.charge"]);
     slice.requirements[0].trigger = Some(routed("POST", "/charges"));
     slice.brief = vec!["Takes charges.".to_owned()];
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &model, &slice).await.expect("the second stem's turn");
-    model.assert_exhausted();
+    let brief = scaffold_slice(&project, &slice).await;
 
     let added = |held: &str, now: &str| -> Vec<String> {
         now.lines()
@@ -691,7 +674,6 @@ async fn second_stem() {
         ),
         "the root manifest's list holds the second stem's line where it sorts"
     );
-    let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains(
             "- `Cargo.toml`, `src/lib.rs`: the stem's lines added: `billing = { path = \
@@ -701,24 +683,28 @@ async fn second_stem() {
     );
 }
 
-// A rule every route obeys that the plan's brief hands to `start`, or the
-// design states as a gate or an error mapping, is the slice's to apply, so
-// the brief says so, quotes the design's paragraphs on it, and lists the
-// `pub fn`s the stems already in the tree export for it; a heading, a type
-// block, and a paragraph naming a bearer alone are no rule.
+// Cross-route rules without a path prefix lay no gate, quote the design's rule
+// paragraphs, and list exported `pub fn`s from stems already in the tree.
 #[tokio::test]
 async fn start_rules() {
     let project = omnia_tree().await;
-    let first = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &first, &omnia_slice()).await.expect("the first stem's turn");
-    first.assert_exhausted();
+    scaffold_slice(&project, &omnia_slice()).await;
     let module_edited = format!(
-        "{OMNIA_MODULE}\n/// Checks the bearer against the deployment's token.\n///\n/// # \
-         Errors\n///\n/// `unauthorized` for a bearer the deployment does not hold.\npub fn \
-         authenticate(bearer: Option<&str>) -> Result<()> {{\n    let _ = bearer;\n    Ok(())\n}}\
-         \n\nfn private_helper() {{}}\n"
+        r"{OMNIA_MODULE}
+/// Checks the bearer against the deployment's token.
+///
+/// # Errors
+///
+/// `unauthorized` for a bearer the deployment does not hold.
+pub fn authenticate(bearer: Option<&str>) -> Result<()> {{
+    let _ = bearer;
+    Ok(())
+}}
+
+fn private_helper() {{}}
+"
     );
-    project.write("crates/orders/src/reading.rs", module_edited.as_bytes());
+    project.write("crates/orders/src/reading.rs", &module_edited);
 
     let mut slice = slice_for("payments", &["payments.charge"]);
     slice.requirements[0].trigger = Some(routed("POST", "/charges"));
@@ -726,18 +712,33 @@ async fn start_rules() {
         "Takes charges. Assumes bearer authentication and the error mapping from `start`."
             .to_owned(),
     ];
-    slice.design = "# Design\n\n## Authentication\n\nEvery route authenticates the request by \
-                    its bearer before it reads the body.\n\n## Errors\n\nAn error answers \
-                    `invalid-request` as 400, `not-found` as 404, and `conflict` as 409.\n\n## \
-                    Data types\n\nType: payments.Charge\n```\ninterface Charge {\n  // an error \
-                    here is 400 or 409\n  amount: number;\n}\n```\n\n## Transport\n\nThe bearer \
-                    is read from the `Authorization` header.\n"
-        .to_owned();
-    let model = ScriptedModel::answering([r#"{"covered": [], "written": []}"#]);
-    OMNIA.build_slice(&project, &model, &slice).await.expect("the second stem's turn");
-    model.assert_exhausted();
+    slice.design = r"# Design
 
-    let brief = &model.seen()[0].messages[0];
+## Authentication
+
+Every route authenticates the request by its bearer before it reads the body.
+
+## Errors
+
+An error answers `invalid-request` as 400, `not-found` as 404, and `conflict` as 409.
+
+## Data types
+
+Type: payments.Charge
+```
+interface Charge {
+  // an error here is 400 or 409
+  amount: number;
+}
+```
+
+## Transport
+
+The bearer is read from the `Authorization` header.
+"
+    .to_owned();
+    let brief = scaffold_slice(&project, &slice).await;
+
     for carried in [
         "The rules every route obeys are this part's to apply: there is no `start` crate, so a \
          gate on the request or a mapping of failures to wire codes that the plan or the design \
