@@ -183,7 +183,7 @@ impl<'s> Walker<'s> {
     }
 
     fn push_member(&mut self, class: &str, member: Member) {
-        if let Some(decl) = self.module.classes.iter_mut().rev().find(|c| c.name == class) {
+        if let Some(decl) = self.module.classes.iter_mut().rev().find(|decl| decl.name == class) {
             decl.members.push(member);
         }
     }
@@ -264,8 +264,11 @@ impl<'s> Walker<'s> {
         let range = def.range();
         let lines = self.lines(range);
         let class = self.in_class_body().map(str::to_owned);
-        let decorators: Vec<String> =
-            def.decorator_list.iter().filter_map(|d| decorator_name(&d.expression)).collect();
+        let decorators: Vec<String> = def
+            .decorator_list
+            .iter()
+            .filter_map(|decorator| decorator_name(&decorator.expression))
+            .collect();
         let handler = decorators.iter().any(|decorator| !DIALECT.shapes(decorator));
 
         if let Some(class) = &class {
@@ -282,9 +285,12 @@ impl<'s> Walker<'s> {
                 .to_owned();
             let kind = if name == "__init__" {
                 MemberKind::Constructor
-            } else if decorators.iter().any(|d| d == "property" || d == "cached_property") {
+            } else if decorators
+                .iter()
+                .any(|decorator| decorator == "property" || decorator == "cached_property")
+            {
                 MemberKind::Getter
-            } else if decorators.iter().any(|d| d == "setter") {
+            } else if decorators.iter().any(|decorator| decorator == "setter") {
                 MemberKind::Setter
             } else {
                 MemberKind::Method
@@ -340,7 +346,8 @@ impl<'s> Walker<'s> {
                     .class(class)
                     .is_some_and(|decl| decl.bases.iter().any(|base| base.ends_with("TestCase")))
         });
-        let skipped = decorators.iter().any(|d| d == "skip" || d == "skipif");
+        let skipped =
+            decorators.iter().any(|decorator| decorator == "skip" || decorator == "skipif");
         if !(name.starts_with("test") && (class.is_none() || in_suite)) || skipped {
             return None;
         }
@@ -348,7 +355,7 @@ impl<'s> Walker<'s> {
             name: name.to_owned(),
             class: class.map(str::to_owned),
             doc: docstring(&def.body).map(first_line),
-            parametrized: decorators.iter().any(|d| d == "parametrize"),
+            parametrized: decorators.iter().any(|decorator| decorator == "parametrize"),
             lines: self.lines(def.range()),
         })
     }
@@ -452,12 +459,12 @@ impl<'s> Walker<'s> {
                 })
             })
         });
-        let keywords = arguments.map_or_else(Vec::new, |arguments| {
+        let keywords = arguments.map_or_default(|arguments| {
             arguments
                 .keywords
                 .iter()
                 .filter_map(|keyword| {
-                    let key = keyword.arg.as_ref()?.as_str().to_owned();
+                    let key = keyword.arg.as_deref()?.to_owned();
                     Some((key, self.excerpt(keyword.value.range())))
                 })
                 .collect()
@@ -526,9 +533,10 @@ impl<'s> Walker<'s> {
 
     fn args(&self, arguments: &Arguments) -> Vec<Arg> {
         let positional = arguments.args.iter().map(|expr| self.arg(None, expr));
-        let keywords = arguments.keywords.iter().map(|keyword| {
-            self.arg(keyword.arg.as_ref().map(|arg| arg.as_str().to_owned()), &keyword.value)
-        });
+        let keywords = arguments
+            .keywords
+            .iter()
+            .map(|keyword| self.arg(keyword.arg.as_deref().map(str::to_owned), &keyword.value));
         positional.chain(keywords).collect()
     }
 
@@ -596,8 +604,8 @@ impl<'s> Walker<'s> {
             let specifier = alias.name.as_str();
             let local = alias
                 .asname
-                .as_ref()
-                .map_or_else(|| specifier.split('.').next().unwrap_or(specifier), |n| n.as_str());
+                .as_deref()
+                .unwrap_or_else(|| specifier.split('.').next().unwrap_or(specifier));
             let type_only = self.type_checking || typing_module(specifier);
             self.import(local, specifier, Imported::Whole, type_only);
         }
@@ -605,7 +613,7 @@ impl<'s> Walker<'s> {
 
     fn import_from(&mut self, import: &StmtImportFrom) {
         let dots = ".".repeat(usize::try_from(import.level).unwrap_or(0));
-        let module = import.module.as_ref().map_or("", |m| m.as_str());
+        let module = import.module.as_deref().unwrap_or("");
         let specifier = format!("{dots}{module}");
         let type_only = self.type_checking || typing_module(&specifier);
         for alias in &import.names {
@@ -614,7 +622,7 @@ impl<'s> Walker<'s> {
                 self.import("", &specifier, Imported::Star, type_only);
                 continue;
             }
-            let local = alias.asname.as_ref().map_or(name, |n| n.as_str());
+            let local = alias.asname.as_deref().unwrap_or(name);
             self.import(local, &specifier, Imported::Named(name.to_owned()), type_only);
         }
     }
@@ -636,7 +644,7 @@ impl<'s> Walker<'s> {
         if classify(value) == Init::Function {
             self.pending_name = assign.targets.first().and_then(name_of).map(str::to_owned);
         }
-        self.bound = bound_call(value);
+        self.bound = call_range(value);
         self.visit_expr(value);
         self.pending_name = None;
         for target in &assign.targets {
@@ -662,7 +670,7 @@ impl<'s> Walker<'s> {
             if classify(value) == Init::Function {
                 self.pending_name = name_of(&assign.target).map(str::to_owned);
             }
-            self.bound = bound_call(value);
+            self.bound = call_range(value);
             self.visit_expr(value);
             self.pending_name = None;
         }
@@ -767,7 +775,7 @@ impl<'s> Walker<'s> {
         for item in &stmt.items {
             if let Some(vars) = &item.optional_vars {
                 self.target(vars, None, Some(&item.context_expr), item.range());
-                self.bound = bound_call(&item.context_expr);
+                self.bound = call_range(&item.context_expr);
             }
             self.visit_expr(&item.context_expr);
             if let Some(vars) = &item.optional_vars {
@@ -880,10 +888,7 @@ impl<'s> Visitor<'s> for Walker<'s> {
                 visitor::walk_stmt(self, stmt);
             }
             Stmt::Expr(expr) => {
-                self.discarded = match core(&expr.value) {
-                    Core::Call(call) => Some(call.range()),
-                    Core::Other(_) => None,
-                };
+                self.discarded = call_range(&expr.value);
                 visitor::walk_stmt(self, stmt);
             }
             _ => visitor::walk_stmt(self, stmt),
@@ -894,10 +899,7 @@ impl<'s> Visitor<'s> for Walker<'s> {
         match expr {
             Expr::Call(call) => self.call_expr(call),
             Expr::Await(await_) => {
-                self.awaited = match core(&await_.value) {
-                    Core::Call(call) => Some(call.range()),
-                    Core::Other(_) => None,
-                };
+                self.awaited = call_range(&await_.value);
                 visitor::walk_expr(self, expr);
             }
             Expr::If(ternary) => {
@@ -1099,8 +1101,8 @@ fn core(expr: &Expr) -> Core<'_> {
     }
 }
 
-fn bound_call(value: &Expr) -> Option<TextRange> {
-    match core(value) {
+fn call_range(expr: &Expr) -> Option<TextRange> {
+    match core(expr) {
         Core::Call(call) => Some(call.range()),
         Core::Other(_) => None,
     }
@@ -1276,7 +1278,8 @@ fn reads_env(expr: &Expr) -> bool {
             match expr {
                 Expr::Subscript(subscript) => self.0 |= is_environ(&subscript.value),
                 Expr::Call(call) => {
-                    self.0 |= callee(&call.func).is_some_and(|c| env_key(call, &c).is_some());
+                    self.0 |=
+                        callee(&call.func).is_some_and(|callee| env_key(call, &callee).is_some());
                 }
                 _ => {}
             }
@@ -1301,10 +1304,7 @@ fn first_line(text: &str) -> String {
 
 fn inner_call(func: &Expr) -> Option<TextRange> {
     let Expr::Attribute(attribute) = func else { return None };
-    match core(&attribute.value) {
-        Core::Call(call) => Some(call.range()),
-        Core::Other(_) => None,
-    }
+    call_range(&attribute.value)
 }
 
 fn callee(expr: &Expr) -> Option<Callee> {
@@ -1414,8 +1414,8 @@ fn module_literal(value: &str) -> Option<&str> {
 
 fn is_identifier(text: &str) -> bool {
     let mut chars = text.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    chars.next().is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 fn is_data_path(value: &str) -> bool {
@@ -1424,7 +1424,7 @@ fn is_data_path(value: &str) -> bool {
         && !stem.is_empty()
         && !value.starts_with('/')
         && !value.contains("://")
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
+        && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-'))
 }
 
 fn fn_valued(expr: &Expr) -> bool {

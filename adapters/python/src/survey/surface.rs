@@ -519,7 +519,7 @@ fn verb_of(method: &str, methods: Option<&str>) -> String {
     methods
         .and_then(|methods| {
             methods
-                .split(|c: char| !c.is_ascii_alphabetic())
+                .split(|ch: char| !ch.is_ascii_alphabetic())
                 .map(str::to_ascii_lowercase)
                 .find(|word| VERBS.contains(&word.as_str()))
         })
@@ -532,16 +532,16 @@ fn single_verb(methods: &str) -> Option<String> {
     let trimmed = methods.trim();
     let inner = trimmed
         .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .or_else(|| trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')))
-        .or_else(|| trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .and_then(|rest| rest.strip_suffix(']'))
+        .or_else(|| trimmed.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')))
+        .or_else(|| trimmed.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')))
         .unwrap_or(trimmed)
         .trim();
     let item = inner.strip_suffix(',').unwrap_or(inner).trim();
     let word = item
         .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| item.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| item.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')))?
         .to_ascii_lowercase();
     VERBS.contains(&word.as_str()).then_some(word)
 }
@@ -609,8 +609,12 @@ fn at_decorated_class(tree: &Tree<Python>, module: &Module, class: &Decorated) -
         module
             .decorated
             .iter()
-            .filter(|d| d.class == class.class && d.member.is_some() && d.registering(&DIALECT))
-            .filter_map(|d| Some((d.member.clone()?, d.lines))),
+            .filter(|decorated| {
+                decorated.class == class.class
+                    && decorated.member.is_some()
+                    && decorated.registering(&DIALECT)
+            })
+            .filter_map(|decorated| Some((decorated.member.clone()?, decorated.lines))),
     );
     let mut detail = vec![format!("class `{name}` {} under `@{}`", class.lines, spelled(class))];
     detail.extend(through(tree, module, class));
@@ -689,12 +693,7 @@ fn at_export(tree: &Tree<Python>, module: &Module, export: &Export) -> Derived {
 }
 
 fn parent_stem(mount: &str, module: &Module, decorated: &Decorated) -> Option<String> {
-    let prefix = decorated
-        .class
-        .as_deref()
-        .and_then(|class| class_prefix(module, class))
-        .and_then(|d| d.literal.as_deref())
-        .unwrap_or("");
+    let prefix = class_prefix(module, decorated.class.as_deref()).unwrap_or("");
     DIALECT.route.stem(&route::join(mount, prefix)).or_else(|| router_tag(module, decorated))
 }
 
@@ -715,7 +714,7 @@ fn router_tag(module: &Module, decorated: &Decorated) -> Option<String> {
 }
 
 fn spelled(decorated: &Decorated) -> String {
-    let argument = decorated.literal.as_ref().map_or_default(|l| format!("(\"{l}\")"));
+    let argument = decorated.literal.as_ref().map_or_default(|literal| format!("(\"{literal}\")"));
     format!("{}{argument}", decorated.name.join("."))
 }
 
@@ -736,24 +735,31 @@ fn noted(methods: &[(String, Lines)]) -> Option<String> {
 fn group_of(module: &Module, decorated: &Decorated) -> Option<String> {
     let [head, method] = decorated.name.as_slice() else { return None };
     let function = |name: &str| {
-        module.binding(name, &[]).is_some_and(|b| matches!(b.kind, BindingKind::Function))
+        module
+            .binding(name, &[])
+            .is_some_and(|binding| matches!(binding.kind, BindingKind::Function))
     };
     if method != "command" || !function(head) {
         return None;
     }
-    let nested = module.decorators_of(None, head).into_iter().any(|d| {
-        d.name.last().is_some_and(|last| last == "group")
-            && d.name.first().is_some_and(|outer| function(outer))
+    let nested = module.decorators_of(None, head).into_iter().any(|decorated| {
+        decorated.name.last().is_some_and(|last| last == "group")
+            && decorated.name.first().is_some_and(|outer| function(outer))
     });
     nested.then(|| kebab(head)).flatten()
 }
 
-fn class_prefix<'m>(module: &'m Module, class: &str) -> Option<&'m Decorated> {
+fn class_prefix<'m>(module: &'m Module, class: Option<&str>) -> Option<&'m str> {
+    let class = class?;
     module
         .decorated
         .iter()
-        .filter(|d| d.class.as_deref() == Some(class) && d.member.is_none() && d.literal.is_some())
-        .find(|d| d.registering(&DIALECT))
+        .filter(|decorated| {
+            decorated.class.as_deref() == Some(class)
+                && decorated.member.is_none()
+                && decorated.registering(&DIALECT)
+        })
+        .find_map(|decorated| decorated.literal.as_deref())
 }
 
 fn decorated_route(mount: &str, module: &Module, decorated: &Decorated) -> Option<String> {
@@ -762,12 +768,7 @@ fn decorated_route(mount: &str, module: &Module, decorated: &Decorated) -> Optio
         return None;
     }
     let literal = decorated.literal.as_deref().unwrap_or("");
-    let prefix = decorated
-        .class
-        .as_deref()
-        .and_then(|class| class_prefix(module, class))
-        .and_then(|d| d.literal.as_deref())
-        .unwrap_or("");
+    let prefix = class_prefix(module, decorated.class.as_deref()).unwrap_or("");
     Some(route::join(&route::join(mount, prefix), strip_pattern(literal)))
 }
 
@@ -775,20 +776,23 @@ fn decorated_class_at(module: &Module, lines: Lines) -> Option<&Decorated> {
     module
         .decorated
         .iter()
-        .filter(|d| d.member.is_none() && d.registering(&DIALECT))
-        .find(|d| lines.holds(d.lines.start))
+        .filter(|decorated| decorated.member.is_none() && decorated.registering(&DIALECT))
+        .find(|decorated| lines.holds(decorated.lines.start))
 }
 
 fn decorated_at(module: &Module, lines: Lines) -> Option<&Decorated> {
-    registering_defs(module).find(|d| lines.holds(d.lines.start))
+    registering_defs(module).find(|decorated| lines.holds(decorated.lines.start))
 }
 
 fn decorated_enclosing(module: &Module, lines: Lines) -> Option<&Decorated> {
-    registering_defs(module).find(|d| d.lines.holds(lines.start))
+    registering_defs(module).find(|decorated| decorated.lines.holds(lines.start))
 }
 
 fn registering_defs(module: &Module) -> impl Iterator<Item = &Decorated> {
-    module.decorated.iter().filter(|d| d.member.is_some() && d.registering(&DIALECT))
+    module
+        .decorated
+        .iter()
+        .filter(|decorated| decorated.member.is_some() && decorated.registering(&DIALECT))
 }
 
 fn export_at(module: &Module, lines: Lines) -> Option<&Export> {
@@ -813,12 +817,12 @@ fn methods(module: &Module, name: &str) -> Vec<(String, Lines)> {
         class
             .members
             .iter()
-            .filter(|m| {
-                !m.private
-                    && !parse::dunder(&m.name)
-                    && matches!(m.kind, MemberKind::Method | MemberKind::Getter)
+            .filter(|member| {
+                !member.private
+                    && !parse::dunder(&member.name)
+                    && matches!(member.kind, MemberKind::Method | MemberKind::Getter)
             })
-            .map(|m| (m.name.clone(), m.lines))
+            .map(|member| (member.name.clone(), member.lines))
             .collect()
     })
 }
@@ -836,7 +840,7 @@ fn view_methods(module: &Module, name: &str) -> Vec<(String, Lines)> {
             module
                 .decorators_of(Some(name), method)
                 .iter()
-                .any(|d| d.name.last().is_some_and(|last| last == "action"))
+                .any(|decorated| decorated.name.last().is_some_and(|last| last == "action"))
         })
         .cloned()
         .collect();

@@ -53,10 +53,7 @@ pub fn read(signature: &str) -> Option<Parsed> {
             {
                 return Some(parsed);
             }
-            return Some(Parsed {
-                name: ident_head(rest),
-                shape: Shape::Opaque { is_enum: false },
-            });
+            return Some(opaque(ident_head(rest)));
         }
     }
     None
@@ -278,22 +275,7 @@ fn braced(rest: &str) -> bool {
 }
 
 fn interface(rest: &str) -> Parsed {
-    let name = ident_head(rest);
-    let head = rest.split('{').next().unwrap_or(rest);
-    let generics = generics(head);
-    let bases = head.split_once(" extends ").map_or_default(|(_, bases)| {
-        split_top(bases, ',').filter_map(|base| ident_head(base.trim())).collect()
-    });
-    let Some((body, _)) = between(rest, '{', '}') else {
-        return Parsed {
-            name,
-            shape: Shape::Opaque { is_enum: false },
-        };
-    };
-    Parsed {
-        name,
-        shape: object(body, generics, bases),
-    }
+    braced_object(rest, |bases| bases)
 }
 
 fn alias(rest: &str) -> Parsed {
@@ -301,10 +283,7 @@ fn alias(rest: &str) -> Parsed {
     let (head, value) = split_once_top(rest, '=').unwrap_or((rest, ""));
     let value = value.trim().trim_end_matches(';').trim();
     if value.is_empty() {
-        return Parsed {
-            name,
-            shape: Shape::Opaque { is_enum: false },
-        };
+        return opaque(name);
     }
     let generics = generics(head);
     if value.starts_with('{')
@@ -337,29 +316,32 @@ fn alias(rest: &str) -> Parsed {
             }),
         };
     }
-    Parsed {
-        name,
-        shape: Shape::Opaque { is_enum: false },
-    }
+    opaque(name)
 }
 
 fn class(rest: &str) -> Parsed {
+    braced_object(rest, |bases| bases.split(" implements ").next().unwrap_or(bases))
+}
+
+fn braced_object(rest: &str, trim_bases: fn(&str) -> &str) -> Parsed {
     let name = ident_head(rest);
-    let head = rest.split('{').next().unwrap_or(rest);
-    let generics = generics(head);
-    let bases = head.split_once(" extends ").map_or_default(|(_, bases)| {
-        let bases = bases.split(" implements ").next().unwrap_or(bases);
-        split_top(bases, ',').filter_map(|base| ident_head(base.trim())).collect()
-    });
     let Some((body, _)) = between(rest, '{', '}') else {
-        return Parsed {
-            name,
-            shape: Shape::Opaque { is_enum: false },
-        };
+        return opaque(name);
     };
+    let head = rest.split('{').next().unwrap_or(rest);
+    let bases = head.split_once(" extends ").map_or_default(|(_, bases)| {
+        split_top(trim_bases(bases), ',').filter_map(|base| ident_head(base.trim())).collect()
+    });
     Parsed {
         name,
-        shape: object(body, generics, bases),
+        shape: object(body, generics(head), bases),
+    }
+}
+
+const fn opaque(name: Option<String>) -> Parsed {
+    Parsed {
+        name,
+        shape: Shape::Opaque { is_enum: false },
     }
 }
 

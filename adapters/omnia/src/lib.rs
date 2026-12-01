@@ -13,8 +13,10 @@ mod tree;
 
 use std::path::Path;
 
-use emery_sdk::target::{self, Grant, MergeRule, Metadata, Outcome, Report, TargetAdapter, Task};
-use emery_sdk::{Error, tracing};
+use emery_sdk::target::{
+    self, BuildContext, Grant, MergeRule, Metadata, Outcome, Report, TargetAdapter, Task,
+};
+use emery_sdk::{Doc, Error, tracing};
 
 use self::scaffold::Scaffold;
 use self::tree::Tree;
@@ -51,31 +53,7 @@ impl TargetAdapter for Adapter {
                 tracing::info!(scaffolded = scaffolded.len(), "scaffolded the guest template");
                 Ok(Outcome::Initialised)
             }
-            Task::Build(ctx) => {
-                let plan = Scaffold::plan(&ctx.slice, Path::new(&ctx.workspace))?;
-                if plan.is_empty() {
-                    tracing::info!(
-                        slice = ctx.slice.id,
-                        "every requirement is `start`'s and none carries a route; no turn"
-                    );
-                    return Ok(Outcome::Built(Report {
-                        covered: Vec::new(),
-                        written: Vec::new(),
-                    }));
-                }
-                let scaffold = plan.write(Path::new(&ctx.workspace))?;
-                tracing::info!(
-                    scaffolded = scaffold.written().len(),
-                    "scaffolded the slice's skeleton"
-                );
-                let ctx = ctx.with_scaffold(scaffold.prepare(PROSE));
-                let root = Path::new(&ctx.workspace);
-                target::build(&ctx, PROSE, |report| {
-                    Tree::read(root)?.check_build(&scaffold, report)
-                })
-                .await
-                .map(Outcome::Built)
-            }
+            Task::Build(ctx) => build(ctx).await.map(Outcome::Built),
             Task::Verify(ctx) => {
                 let root = Path::new(&ctx.workspace);
                 target::verify(&ctx, PROSE, |_| Tree::read(root)?.check_verify())
@@ -86,8 +64,27 @@ impl TargetAdapter for Adapter {
     }
 }
 
+async fn build(ctx: BuildContext) -> Result<Report, Error> {
+    let root = Path::new(&ctx.workspace);
+    let plan = Scaffold::plan(&ctx.slice, root)?;
+    if plan.is_empty() {
+        tracing::info!(
+            slice = ctx.slice.id,
+            "every requirement is `start`'s and none carries a route; no turn"
+        );
+        return Ok(Report::default());
+    }
+    let scaffold = plan.write(root)?;
+    tracing::info!(scaffolded = scaffold.written().len(), "scaffolded the slice's skeleton");
+    let ctx = ctx.with_scaffold(scaffold.prepare(PROSE));
+    target::build(&ctx, PROSE, |report| {
+        Tree::read(Path::new(&ctx.workspace))?.check_build(&scaffold, report)
+    })
+    .await
+}
+
 /// The prompts and the references embedded in the adapter.
-pub static PROSE: &[emery_sdk::Doc] = emery_sdk::prose![
+pub static PROSE: &[Doc] = emery_sdk::prose![
     "../prose/build.md",
     "../prose/verify.md",
     "../prose/references/layout.md",

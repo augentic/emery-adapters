@@ -1,11 +1,11 @@
 //! Holds the lent tree to the layout's rules before a report or verdict is accepted.
 
-mod bounds;
 mod lists;
 mod misses;
 mod process;
+mod settings;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -13,18 +13,18 @@ use std::path::Path;
 use emery_sdk::Error;
 use emery_sdk::target::Report;
 use omnia_template::Manifest;
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprLit, ItemFn, Lit, Local, Macro};
+use syn::{Attribute, Expr, ExprLit, ItemFn, Lit, LitStr, Local, Macro, Pat, Token};
 
-use crate::layout::{self, Toml, TopicTable};
-use crate::scaffold::{Gate, Scaffold, registration};
-use crate::syntax::{self, Mentions, Unparsed};
+use crate::layout::{self, StemCrate, Toml, TopicTable};
+use crate::scaffold::{Gate, Scaffold, Wire, registration};
+use crate::syntax::{self, Mentions, TodoMarker, Unparsed, path_ends};
 
 const MAX_DIFF_LINES: usize = 24;
+const REFUSALS: &[&str] = &["bad_request", "not_found", "conflict", "server_error", "bad_gateway"];
 
-// The Rust files of a tree, read once: the stems' sources, the stems' tests,
-// and the root list the tree holds, with the crates under `crates/` and
-// the manifest of each that holds one.
+// Parsed Rust files and stem manifests of a workspace, leaving `start` crates to `simulated_process`.
 pub struct Tree<'a> {
     root: &'a Path,
     crates: Vec<String>,
@@ -46,8 +46,6 @@ impl<'a> Tree<'a> {
             if manifest.is_file() {
                 manifests.insert(dir.clone(), layout::read(&manifest)?);
             }
-            // a `start` crate is the process rule's, its files read by no
-            // other
             if layout::is_start_stem(dir) {
                 continue;
             }
@@ -94,7 +92,6 @@ impl<'a> Tree<'a> {
         Ok(findings)
     }
 
-    // The rules both turns hold the tree to.
     fn check_common(&self) -> Result<Vec<String>, Error> {
         let mut findings = Vec::new();
         findings.extend(self.unparsed());
@@ -111,28 +108,22 @@ impl<'a> Tree<'a> {
         findings.extend(self.response_wrappers());
         findings.extend(self.swallowed_rejections());
         findings.extend(self.format_settings());
-        findings.extend(self.old_settings());
+        findings.extend(self.direct_settings());
         Ok(findings)
     }
 
-    // The crates the turn wrote that are no stem of the slice's and none the
-    // tree held; `crates/start/` is the process rule's.
-    fn foreign_crates(&self, scaffold: &Scaffold) -> Vec<&str> {
-        self.stem_crates()
-            .filter(|dir| {
-                !(scaffold.existing().contains(*dir)
-                    || scaffold.stems().any(|stem| layout::crate_dir(stem) == *dir))
-            })
-            .collect()
+    // Stem crates added by the turn that belong to none of the slice's stems.
+    fn foreign_crates<'s>(&'s self, scaffold: &'s Scaffold) -> impl Iterator<Item = &'s str> {
+        self.stem_crates().filter(|dir| {
+            !(scaffold.existing().contains(*dir)
+                || scaffold.stems().any(|stem| layout::crate_dir(stem) == *dir))
+        })
     }
 
-    // The crates under `crates/` that are a stem's: neither `common` nor a
-    // `start` crate.
     fn stem_crates(&self) -> impl Iterator<Item = &str> {
         self.crates.iter().map(String::as_str).filter(|dir| layout::is_stem_crate(dir))
     }
 
-    // Each stem crate's manifest, by directory, where the tree holds one.
     fn stem_manifests(&self) -> impl Iterator<Item = (&str, &str)> {
         self.manifests
             .iter()
@@ -140,8 +131,6 @@ impl<'a> Tree<'a> {
             .filter(|(dir, _)| layout::is_stem_crate(dir))
     }
 
-    // A crate the turn wrote is one of the slice's stems' or none of the
-    // tree's.
     fn split_stems(&self, scaffold: &Scaffold) -> Option<String> {
         let stems: Vec<&str> = scaffold.stems().collect();
         let mut lines = Vec::new();
@@ -158,12 +147,11 @@ impl<'a> Tree<'a> {
                     )
                 },
                 |stem| {
-                    let stem_dir = layout::crate_dir(stem);
-                    let pkg = layout::package(stem);
+                    let target = StemCrate::from_stem(stem);
                     format!(
                         "`crates/{dir}/` is written for `{dir}`, the head of the stem `{stem}`, \
-                         whose crate is `crates/{stem_dir}/` (package `{pkg}`, path `{}`)",
-                        pkg.replace('-', "_")
+                         whose crate is `crates/{}/` (package `{}`, path `{}`)",
+                        target.dir, target.package, target.ident
                     )
                 },
             ));
@@ -181,19 +169,15 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // A file the turn added outside the slice's crates, beyond the files the
-    // tree held once the skeleton was written: a crate `split_stems` or the
-    // process rule names is that finding's, so one problem is one finding.
+    // Skips foreign stem crates and `start` crates so `split_stems` and `simulated_process` report them once.
     fn strays(&self, scaffold: &Scaffold) -> Result<Option<String>, Error> {
-        let mut own: Vec<String> =
-            scaffold.stems().map(|stem| format!("crates/{}/", layout::crate_dir(stem))).collect();
-        own.extend(self.foreign_crates(scaffold).into_iter().map(|dir| format!("crates/{dir}/")));
-        own.extend(
-            self.crates
-                .iter()
-                .filter(|dir| layout::is_start_stem(dir))
-                .map(|dir| format!("crates/{dir}/")),
-        );
+        let own: Vec<String> = scaffold
+            .stems()
+            .map(layout::crate_dir)
+            .chain(self.foreign_crates(scaffold))
+            .chain(self.crates.iter().map(String::as_str).filter(|dir| layout::is_start_stem(dir)))
+            .map(|dir| format!("crates/{dir}/"))
+            .collect();
         let lines: Vec<String> = layout::listing(self.root)?
             .difference(scaffold.listing())
             .filter(|path| path.as_str() != "Cargo.lock")
@@ -211,8 +195,7 @@ impl<'a> Tree<'a> {
         )))
     }
 
-    // The rules after this one read the syntax tree, so a file `syn`
-    // refuses is reported here and read by none of them.
+    // Reports files `syn` rejected, which later syntax checks skip.
     fn unparsed(&self) -> Option<String> {
         let lines: Vec<String> = self
             .files()
@@ -234,12 +217,12 @@ impl<'a> Tree<'a> {
     fn markers_left(&self, covered: &[String]) -> Option<String> {
         let mut lines = Vec::new();
         for module in &self.modules {
-            for (number, marker) in module.markers() {
-                for id in marker_ids(&marker) {
-                    if covered.iter().any(|covered| covered == id) {
+            for marker in module.markers() {
+                for id in marker.ids() {
+                    if covered.iter().any(|item| item == id) {
                         lines.push(format!(
-                            "{}:{number}: {id} is covered and its marker stands",
-                            module.path
+                            "{}:{}: {id} is covered and its marker stands",
+                            module.path, marker.line
                         ));
                     }
                 }
@@ -257,22 +240,18 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // The gate's function still a stub while a handler of the slice that
-    // calls it is filled: every request under the prefix would then panic
-    // at the gate, so the gate is filled before any handler behind it
-    // answers. The gate's marker names no requirement, so `markers_left`
-    // never sees it.
+    // The gate's `todo!` names no requirement id, so `markers_left` ignores it.
     fn unfilled_gate(&self, scaffold: &Scaffold) -> Option<String> {
         let gatekeeper = scaffold.gatekeeper()?;
-        let filled = gatekeeper.callers.iter().any(|(path, name)| {
-            self.module(path)
-                .and_then(|module| module.fn_item(name))
+        let filled = gatekeeper.callers.iter().any(|caller| {
+            self.module(caller.path)
+                .and_then(|module| module.fn_item(caller.handler))
                 .is_some_and(|item| !syntax::holds_marker(&item.block))
         });
         if !filled {
             return None;
         }
-        let gate = self.module(&gatekeeper.file)?.fn_item(Gate::FN)?;
+        let gate = self.module(gatekeeper.file)?.fn_item(Gate::FN)?;
         if !syntax::holds_todo(&gate.block) {
             return None;
         }
@@ -294,25 +273,22 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // A test file `syn` refuses is `unparsed`'s finding, its scenarios
-    // unread here.
     fn untested_scenarios(&self, scaffold: &Scaffold, covered: &[String]) -> Option<String> {
         let mut lines = Vec::new();
-        let mut seeded: Vec<&str> = Vec::new();
+        let mut seeded = BTreeSet::new();
         for expected in scaffold
             .expected_tests()
-            .filter(|expected| covered.iter().any(|covered| covered == expected.id))
+            .filter(|expected| covered.iter().any(|item| item == expected.id))
         {
             let test = match self.module(expected.path) {
                 Some(module) => {
                     let Some(file) = module.file() else { continue };
-                    if !seeded.contains(&expected.path) {
-                        seeded.push(expected.path);
-                        for (line, lit) in backends_placeholders(file) {
+                    if seeded.insert(expected.path) {
+                        for placeholder in backends_placeholders(file) {
                             lines.push(format!(
-                                "{}:{line}: {} is covered and `backends()` seeds the placeholder \
-                                 `\"{lit}\"`",
-                                expected.path, expected.id
+                                "{}:{}: {} is covered and `backends()` seeds the placeholder \
+                                 `\"{}\"`",
+                                expected.path, placeholder.line, expected.id, placeholder.value
                             ));
                         }
                     }
@@ -348,11 +324,16 @@ impl<'a> Tree<'a> {
                 ));
             }
             if !found.ignored {
-                for (line, lit) in &found.placeholders {
+                for placeholder in &found.placeholders {
                     lines.push(format!(
-                        "{}:{line}: {} is covered and the test `{}` of its scenario `{}` leaves \
-                         the placeholder `\"{lit}\"` unfilled",
-                        expected.path, expected.id, expected.test, expected.scenario
+                        "{}:{}: {} is covered and the test `{}` of its scenario `{}` leaves \
+                         the placeholder `\"{}\"` unfilled",
+                        expected.path,
+                        placeholder.line,
+                        expected.id,
+                        expected.test,
+                        expected.scenario,
+                        placeholder.value
                     ));
                 }
             }
@@ -374,8 +355,6 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // The parts under the slice's stems' crates, which the slice's turn
-    // writes.
     fn parts_of(&self, scaffold: &Scaffold) -> impl Iterator<Item = &Module> {
         let prefixes: Vec<String> = scaffold
             .stems()
@@ -390,10 +369,10 @@ impl<'a> Tree<'a> {
         let mut lines = Vec::new();
         for module in self.parts_of(scaffold) {
             let Some(file) = module.file() else { continue };
-            for (number, name) in syntax::unregistered_handlers(file) {
+            for handler in syntax::unregistered_handlers(file) {
                 lines.push(format!(
-                    "{}:{number}: handler `{name}` is registered by no call of `handlers()`",
-                    module.path
+                    "{}:{}: handler `{}` is registered by no call of `handlers()`",
+                    module.path, handler.line, handler.name
                 ));
             }
         }
@@ -410,12 +389,6 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // The design says the slice's inbound stream carries no JSON, so a
-    // `.topic(..)` registration in one of its parts, whose decoder is the
-    // SDK's JSON one, refuses every delivery. The wire is the slice's, read
-    // once from the design, so every filled registration of the slice is
-    // held to it; one whose handler still holds its marker is the scaffold's
-    // stub, which the brief tells the turn to register through `topic_with`.
     fn default_decoders(&self, scaffold: &Scaffold) -> Option<String> {
         let wire = scaffold.wire()?;
         let mut lines = Vec::new();
@@ -424,10 +397,9 @@ impl<'a> Tree<'a> {
             for number in syntax::json_registrations(file) {
                 lines.push(format!(
                     "{}:{number}: `{}` decodes the delivery as JSON, and the design says the \
-                     inbound stream carries {}",
+                     inbound stream carries {wire}",
                     module.path,
-                    module.line(number),
-                    wire.name()
+                    module.line(number)
                 ));
             }
         }
@@ -439,24 +411,16 @@ impl<'a> Tree<'a> {
             "`.topic(topic::<NAME>, <handler>)` registers the SDK's decoder, which reads each \
              delivery as JSON and refuses a payload of any other format as malformed; the \
              design says this slice's inbound stream carries {wire}, so register the consumer \
-             through `.topic_with(topic::<NAME>, <handler>, decode)` over a `fn \
-             decode(delivery: &Delivery) -> omnia_sdk::Result<<Input>>` of the part that reads \
-             the payload through the format's `serde` reader{reader}, as the translation's \
-             consumed-message row spells it, through `edit_files`:\n{lines}",
-            wire = wire.name(),
+             through `.topic_with(topic::<NAME>, <handler>, decode)` over a `{decoder}` of the \
+             part that reads the payload through the format's `serde` reader{reader}, as the \
+             translation's consumed-message row spells it, through `edit_files`:\n{lines}",
+            decoder = Wire::decoder("<Input>"),
             reader = wire.reader(),
             lines = lines.join("\n")
         ))
     }
 
-    // The design lists an inbound stream for the part, and its deliveries
-    // are the trigger of the requirements the bullet cites, so a stem of
-    // those requirements whose crate registers no topic is never run. The
-    // rule waits for the part's last slice, since an earlier slice may leave
-    // the registration to the one that builds the consumer, and reads the
-    // crate whole, since the registration may stand in a part an earlier
-    // slice wrote. A bullet citing none of the slice's own requirements
-    // holds every stem of the slice to it.
+    // Checked only on the part's last slice across each held stem's whole crate, since an earlier slice may already register the topic.
     fn unconsumed_streams(&self, scaffold: &Scaffold) -> Option<String> {
         let inbound = scaffold.inbound()?;
         if !scaffold.last() {
@@ -467,17 +431,17 @@ impl<'a> Tree<'a> {
             let prefix = format!("crates/{}/src/", layout::crate_dir(stem));
             let own: Vec<&Module> =
                 self.modules.iter().filter(|module| module.path.starts_with(&prefix)).collect();
-            let consumes = own.iter().any(|module| {
-                module.file().is_some_and(|file| !syntax::topic_registrations(file).is_empty())
-            });
+            let consumes =
+                own.iter().any(|module| module.file().is_some_and(syntax::registers_topic));
             if consumes {
                 continue;
             }
             let entry = format!("{prefix}lib.rs");
             let number = own
                 .iter()
+                .copied()
                 .find(|module| module.path == entry)
-                .and_then(|module| module.file())
+                .and_then(Module::file)
                 .and_then(syntax::handlers_from)
                 .unwrap_or(1);
             lines.push(format!(
@@ -501,13 +465,10 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // Every line of a stem's manifest outside `[dependencies]` stands as
-    // the adapter scaffolded it: `[package]`, `[lints]`, `[[example]]`,
-    // `[build-dependencies]`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]`.
     fn stem_manifest_drift(&self) -> Option<String> {
         let mut files = Vec::new();
         for (dir, manifest) in self.stem_manifests() {
-            let expected = layout::stem_manifest_header(dir);
+            let expected = StemCrate::from_dir(dir).manifest_header();
             let expected_lines: Vec<&str> = expected.lines().collect();
             let actual_lines = Toml::lines_outside_dependencies(manifest);
             let lines = diff_lines(&expected_lines, &actual_lines);
@@ -602,15 +563,11 @@ impl<'a> Tree<'a> {
         self.files().find(|module| module.path == path)
     }
 
-    // The topic table as the tree holds it; empty where the tree lacks it
-    // or `syn` refused it, which `unparsed` reports.
     fn topics(&self) -> TopicTable {
         self.module(layout::TOPICS).and_then(Module::file).map_or_default(TopicTable::of)
     }
 }
 
-// One Rust file of the tree: its text, what `syn` made of it, and the names
-// it mentions, none where `syn` refused it.
 struct Module {
     path: String,
     text: String,
@@ -640,87 +597,66 @@ impl Module {
         self.parsed.as_ref().ok()
     }
 
-    // The line `number` stands on, trimmed and without its trailing comma.
-    fn line(&self, number: usize) -> String {
+    // 1-based source line, trimmed and without any trailing comma.
+    fn line(&self, number: usize) -> &str {
         number
             .checked_sub(1)
             .and_then(|index| self.text.lines().nth(index))
             .unwrap_or_default()
             .trim()
             .trim_end_matches(',')
-            .to_owned()
     }
 
-    fn markers(&self) -> Vec<(usize, String)> {
+    fn markers(&self) -> Vec<TodoMarker> {
         let mut markers = Markers::default();
         if let Some(file) = self.file() {
             markers.visit_file(file);
         }
-        markers.found
+        markers.0
     }
 
-    // The top-level fn named `name`, where the file declares one.
-    fn fn_item(&self, name: &str) -> Option<&syn::ItemFn> {
-        self.file()?.items.iter().find_map(|item| match item {
-            syn::Item::Fn(item) if item.sig.ident == name => Some(item),
-            _ => None,
-        })
+    fn fn_item(&self, name: &str) -> Option<&ItemFn> {
+        syntax::fn_item(self.file()?, name)
     }
 }
 
 #[derive(Default)]
-struct Markers {
-    found: Vec<(usize, String)>,
-}
+struct Markers(Vec<TodoMarker>);
 
 impl<'ast> Visit<'ast> for Markers {
     fn visit_macro(&mut self, mac: &'ast Macro) {
-        self.found.extend(syntax::todo_marker(mac));
+        self.0.extend(syntax::todo_marker(mac));
         visit::visit_macro(self, mac);
     }
 }
 
-// The requirement ids a marker names: its text up to the colon, one
-// `REQ-<n> <subject>` per comma.
-fn marker_ids(marker: &str) -> Vec<&str> {
-    let named = marker.split(':').next().unwrap_or(marker);
-    named
-        .split(',')
-        .filter_map(|entry| entry.split_whitespace().next())
-        .filter(|id| {
-            id.strip_prefix("REQ-").is_some_and(|digits| {
-                !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
-            })
-        })
-        .collect()
+struct Placeholder {
+    line: usize,
+    value: String,
 }
 
-// Every `"<value>"` placeholder the test file's `backends()` seeds a
-// setting with, at its line.
-fn backends_placeholders(file: &syn::File) -> Vec<(usize, String)> {
+// `<placeholder>` string literals inside top-level `fn backends`.
+fn backends_placeholders(file: &syn::File) -> Vec<Placeholder> {
     #[derive(Default)]
-    struct Seeds {
-        found: Vec<(usize, String)>,
-    }
+    struct Seeds(Vec<Placeholder>);
 
     impl<'ast> Visit<'ast> for Seeds {
-        fn visit_lit_str(&mut self, node: &'ast syn::LitStr) {
+        fn visit_lit_str(&mut self, node: &'ast LitStr) {
             let value = node.value();
             if is_placeholder(&value) {
-                self.found.push((syntax::line(node.span()), value));
+                self.0.push(Placeholder {
+                    line: syntax::line(node.span()),
+                    value,
+                });
             }
         }
     }
 
     let mut seeds = Seeds::default();
-    for item in &file.items {
-        if let syn::Item::Fn(item) = item
-            && item.sig.ident == "backends"
-        {
-            seeds.visit_block(&item.block);
-        }
+    for block in syntax::fn_blocks(file, "backends") {
+        seeds.visit_block(block);
     }
-    seeds.found
+    seeds.0
 }
 
 fn is_placeholder(value: &str) -> bool {
@@ -731,11 +667,8 @@ fn is_placeholder(value: &str) -> bool {
         && inner.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
-// The test `name` declares in a test file: its line, whether a `test` and
-// an `#[ignore]` attribute stand among its attributes, the line of a
-// marker left in its body, and any `let <param> = "<param>";` placeholder
-// bindings.
-fn test_of(file: &syn::File, name: &str) -> Option<Found> {
+// Searches nested inline modules too, without descending into the matched test's body.
+fn test_of(file: &syn::File, name: &str) -> Option<ScenarioTest> {
     struct Test<'n, 'ast> {
         name: &'n str,
         found: Option<&'ast ItemFn>,
@@ -761,32 +694,29 @@ fn test_of(file: &syn::File, name: &str) -> Option<Found> {
     markers.visit_block(&item.block);
     let mut placeholders = Placeholders::default();
     placeholders.visit_block(&item.block);
-    Some(Found {
+    Some(ScenarioTest {
         line: syntax::line(item.sig.fn_token.span),
         attributed: item
             .attrs
             .iter()
             .any(|attr| attr.path().segments.last().is_some_and(|segment| segment.ident == "test")),
         ignored: item.attrs.iter().any(|attr| attr.path().is_ident("ignore")),
-        marker: markers.found.first().map(|(line, _)| *line),
-        placeholders: placeholders.found,
+        marker: markers.0.first().map(|marker| marker.line),
+        placeholders: placeholders.0,
     })
 }
 
-struct Found {
+struct ScenarioTest {
     line: usize,
-    // a `test` attribute stands among the function's, `#[tokio::test]` or
-    // `#[test]`, so the harness runs it
+    // Carries `#[tokio::test]` or `#[test]`.
     attributed: bool,
     ignored: bool,
     marker: Option<usize>,
-    placeholders: Vec<(usize, String)>,
+    placeholders: Vec<Placeholder>,
 }
 
 #[derive(Default)]
-struct Placeholders {
-    found: Vec<(usize, String)>,
-}
+struct Placeholders(Vec<Placeholder>);
 
 impl<'ast> Visit<'ast> for Placeholders {
     fn visit_local(&mut self, node: &'ast Local) {
@@ -797,7 +727,10 @@ impl<'ast> Visit<'ast> for Placeholders {
         {
             let value = lit.value();
             if is_placeholder(&value) {
-                self.found.push((syntax::line(lit.span()), value));
+                self.0.push(Placeholder {
+                    line: syntax::line(lit.span()),
+                    value,
+                });
             }
         }
         visit::visit_local(self, node);
@@ -834,4 +767,22 @@ fn diff_lines(expected: &[&str], actual: &[&str]) -> Vec<String> {
     drift.extend(expected[i..].iter().map(|line| format!("- {line}")));
     drift.extend(actual[j..].iter().map(|line| format!("+ {line}")));
     drift
+}
+
+// Whether `pat` leads with the tuple struct `name`: `Ok(..)`, `Some(..) | None`.
+fn pat_leads(pat: &Pat, name: &str) -> bool {
+    match pat {
+        Pat::TupleStruct(tuple) => path_ends(&tuple.path, &[name]),
+        Pat::Or(or) => or.cases.first().is_some_and(|case| pat_leads(case, name)),
+        Pat::Paren(paren) => pat_leads(&paren.pat, name),
+        Pat::Guard(guard) => pat_leads(&guard.pat, name),
+        _ => false,
+    }
+}
+
+fn derives(attrs: &[Attribute], name: &str) -> bool {
+    attrs.iter().filter(|attr| attr.path().is_ident("derive")).any(|attr| {
+        attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+            .is_ok_and(|paths| paths.iter().any(|path| path_ends(path, &[name])))
+    })
 }

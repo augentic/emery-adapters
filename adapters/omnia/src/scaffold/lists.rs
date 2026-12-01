@@ -8,7 +8,7 @@ use emery_sdk::{Error, NoFollow, Standing, bad_request, server_error, standing};
 
 use super::names::{Names, screaming};
 use super::render::{MAX_WIDTH, TAB, pad};
-use crate::layout::{self, insert_after};
+use crate::layout::{self, CRATE_LIST_ANCHOR, HANDLER_LIST_ANCHOR, insert_after};
 
 // A line a stem adds to a list, and where the list stands with it.
 pub struct Line {
@@ -19,10 +19,10 @@ pub struct Line {
 }
 
 impl Line {
-    pub fn new(path: &str, text: String, place: Place) -> Self {
+    pub fn new(path: impl Into<String>, text: impl Into<String>, place: Place) -> Self {
         Self {
-            path: path.to_owned(),
-            text,
+            path: path.into(),
+            text: text.into(),
             place,
             placement: Placement::Unanchored,
         }
@@ -33,7 +33,7 @@ impl Line {
     pub fn place(&mut self, root: &Path, lists: &mut Lists) -> Result<(), Error> {
         self.placement = match lists.text(root, &self.path)? {
             Some(text) if self.held_by(text) => Placement::Held,
-            Some(text) if insert(text, &self.text, &self.place).is_some() => Placement::Add,
+            Some(text) if insert(text, &self.text, self.place).is_some() => Placement::Add,
             _ => Placement::Unanchored,
         };
         Ok(())
@@ -45,8 +45,7 @@ impl Line {
     fn held_by(&self, text: &str) -> bool {
         let key = self.key();
         text.lines().any(|held| held.trim() == key)
-            || matches!(self.place, Place::After(anchor) if anchor.ends_with('['))
-                && text.contains(key.trim_end_matches(','))
+            || self.place == Place::HandlerList && text.contains(key.trim_end_matches(','))
     }
 
     // The line that tells whether the file holds this one: the last of a
@@ -64,16 +63,16 @@ pub enum Placement {
 }
 
 // Where a list takes a line.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    // After the template's anchor, as the template's own insertion lays it:
-    // on the line after the anchor's, or, for an anchor opening an array,
-    // as the array's last entry.
-    After(&'static str),
+    // On the line after the root manifest's crate-list anchor.
+    CrateList,
+    // As the last entry of a `Handlers::from([..])` array, laid to width.
+    HandlerList,
     // The topic table or a stem's `[dependencies]`: the end of the file.
     FileEnd,
-    // Among the `pub mod` lines of a stem's entry, in the order the
-    // formatter keeps them; before its first `use`, a blank line between,
-    // where the entry holds none.
+    // Among the `pub mod` lines of a stem's entry, in formatter order, or
+    // before its first `use` with a blank line between.
     PubModList,
 }
 
@@ -117,7 +116,7 @@ impl Lists {
     // whether it did.
     pub fn add(&mut self, line: &Line) -> bool {
         let Some(Some(text)) = self.texts.get_mut(&line.path) else { return false };
-        let Some(next) = insert(text, &line.text, &line.place) else { return false };
+        let Some(next) = insert(text, &line.text, line.place) else { return false };
         *text = next;
         true
     }
@@ -129,10 +128,21 @@ impl Lists {
     }
 }
 
+struct Declared {
+    name: String,
+    topic: String,
+}
+
+// One constant in the topic table, and whether the table already held it.
+pub struct TopicConstant {
+    pub constant: String,
+    pub declared: bool,
+}
+
 // The topic table as the tree holds it, and the names the slice's topics
 // take beside its constants.
 pub struct Topics {
-    declared: Vec<(String, String)>,
+    declared: Vec<Declared>,
     names: Names,
 }
 
@@ -141,26 +151,38 @@ impl Topics {
     // string literal declares a topic.
     pub fn read(root: &Path) -> Result<Self, Error> {
         let table = layout::TopicTable::read(root)?;
-        let taken: Vec<&str> = table.constants.iter().map(|held| held.name.as_str()).collect();
-        Ok(Self {
-            names: Names::taken(&taken),
-            declared: table
-                .constants
-                .into_iter()
-                .filter_map(|held| Some((held.name, held.value?)))
-                .collect(),
-        })
+        let names = Names::taken(table.constants.iter().map(|held| &held.name));
+        let declared = table
+            .constants
+            .into_iter()
+            .filter_map(|held| {
+                Some(Declared {
+                    name: held.name,
+                    topic: held.value?,
+                })
+            })
+            .collect();
+        Ok(Self { declared, names })
     }
 
     // The table's constant for `topic`, and whether the table declares it
     // already; a topic no constant spells is named for it, once.
-    pub fn constant(&mut self, topic: &str) -> (String, bool) {
-        if let Some((name, _)) = self.declared.iter().find(|(_, held)| held == topic) {
-            return (name.clone(), true);
+    pub fn constant(&mut self, topic: &str) -> TopicConstant {
+        if let Some(entry) = self.declared.iter().find(|entry| entry.topic == topic) {
+            return TopicConstant {
+                constant: entry.name.clone(),
+                declared: true,
+            };
         }
-        let name = self.names.reserve(&screaming(topic), "_TOPIC");
-        self.declared.push((name.clone(), topic.to_owned()));
-        (name, false)
+        let constant = self.names.reserve(&screaming(topic), "_TOPIC");
+        self.declared.push(Declared {
+            name: constant.clone(),
+            topic: topic.to_owned(),
+        });
+        TopicConstant {
+            constant,
+            declared: false,
+        }
     }
 
     // Whether the table, or a slice adding to it, names a constant `name`.
@@ -171,12 +193,13 @@ impl Topics {
 
 // `text` with `line` where `place` says, or none where the text holds no
 // anchor for it.
-pub fn insert(text: &str, line: &str, place: &Place) -> Option<String> {
+pub fn insert(text: &str, line: &str, place: Place) -> Option<String> {
     let mut lines: Vec<&str> = text.lines().collect();
     let at = match place {
-        Place::After(anchor) => {
-            let text = insert_after(text, anchor, line)?;
-            return if anchor.ends_with('[') { laid(&text, anchor) } else { Some(text) };
+        Place::CrateList => return insert_after(text, CRATE_LIST_ANCHOR, line),
+        Place::HandlerList => {
+            let text = insert_after(text, HANDLER_LIST_ANCHOR, line)?;
+            return laid(&text);
         }
         Place::FileEnd => lines.len(),
         Place::PubModList => {
@@ -199,13 +222,12 @@ pub fn insert(text: &str, line: &str, place: &Place) -> Option<String> {
     Some(lines.join("\n") + "\n")
 }
 
-// `text` with the array `anchor` opens laid as the formatter lays it: on
-// the anchor's line where that fits the width, else one entry per line
-// under it, a call chained on the array moved under its closing bracket.
-// An array holding a comment stands as it is, since the formatter keeps
-// one vertical.
-fn laid(text: &str, anchor: &str) -> Option<String> {
-    let (before, after) = text.split_once(anchor)?;
+// `text` with the `Handlers::from([..])` array laid as the formatter lays
+// it: on one line within `MAX_WIDTH`, else one entry per line with any
+// chained call under its closing bracket. An array holding a comment stands
+// as it is.
+fn laid(text: &str) -> Option<String> {
+    let (before, after) = text.split_once(HANDLER_LIST_ANCHOR)?;
     let (inner, rest) = after.split_once(']')?;
     if inner.contains("//") {
         return Some(text.to_owned());
@@ -217,11 +239,11 @@ fn laid(text: &str, anchor: &str) -> Option<String> {
     let indent: String = lead.chars().take_while(|ch| ch.is_whitespace()).collect();
     let (tail, remainder) =
         rest.split_once('\n').map_or((rest, None), |(tail, rest)| (tail, Some(rest)));
-    let joined = format!("{lead}{anchor}{}]{tail}", entries.join(", "));
+    let joined = format!("{lead}{HANDLER_LIST_ANCHOR}{}]{tail}", entries.join(", "));
     let array = if entries.is_empty() || joined.chars().count() <= MAX_WIDTH {
         joined
     } else {
-        let mut lines = vec![format!("{lead}{anchor}")];
+        let mut lines = vec![format!("{lead}{HANDLER_LIST_ANCHOR}")];
         lines.extend(entries.iter().map(|entry| format!("{indent}{}{entry},", pad(TAB))));
         let (close, chain) =
             tail.split_once('.').map_or((tail, None), |(close, chain)| (close, Some(chain)));

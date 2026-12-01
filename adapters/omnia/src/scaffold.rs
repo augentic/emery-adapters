@@ -77,21 +77,23 @@ impl Plan {
                     written.push(file.path.clone());
                 }
             }
-            for data in stem.data.iter().filter(|_| stem.module.laid()) {
-                match standing(root, &data.path) {
-                    Ok(Standing::Absent) => {
-                        create(root, &data.path, &data.text)?;
-                        written.push(data.path.clone());
-                    }
-                    Ok(Standing::File) => {}
-                    Err(NoFollow::Io { path, source }) => {
-                        return Err(server_error!("reading `{path}`: {source}"));
-                    }
-                    Err(err) => {
-                        return Err(bad_request!(
-                            "`{}` {err}, where the slice's scaffold writes a data file",
-                            data.path
-                        ));
+            if stem.module.laid() {
+                for data in &stem.data {
+                    match standing(root, &data.path) {
+                        Ok(Standing::Absent) => {
+                            create(root, &data.path, &data.text)?;
+                            written.push(data.path.clone());
+                        }
+                        Ok(Standing::File) => {}
+                        Err(NoFollow::Io { path, source }) => {
+                            return Err(server_error!("reading `{path}`: {source}"));
+                        }
+                        Err(err) => {
+                            return Err(bad_request!(
+                                "`{}` {err}, where the slice's scaffold writes a data file",
+                                data.path
+                            ));
+                        }
                     }
                 }
             }
@@ -125,12 +127,16 @@ fn create(root: &Path, path: &str, text: &str) -> Result<(), Error> {
         .map_err(|err| server_error!("creating `{path}`: {err}"))
 }
 
-// The gate's function as the slice reaches it: the module that holds it
-// and the handlers of the slice, each by its module and name, that call it
-// first.
-pub struct Gatekeeper {
-    pub file: String,
-    pub callers: Vec<(String, String)>,
+// The gate's function as the slice reaches it: the module holding it and
+// each handler of the slice that calls it first.
+pub struct Gatekeeper<'a> {
+    pub file: &'a str,
+    pub callers: Vec<Caller<'a>>,
+}
+
+pub struct Caller<'a> {
+    pub path: &'a str,
+    pub handler: &'a str,
 }
 
 // A requirement of the slice whose statement says the message it handles
@@ -220,14 +226,8 @@ impl Scaffold {
         &self.written
     }
 
-    // Every file the scaffold wrote or found and every list it holds a line
-    // in, each with what a whole write of it must keep, sorted by path: a
-    // module its requirement ids and the items the scaffold named, a test
-    // file its ids and its tests, and a manifest, an entry, a fixed harness
-    // file, a list, or a table's data file every line it holds, so a list is
-    // added to and never cut; and, for a module or a test file the scaffold
-    // wrote, each marker it laid under the key the brief quotes, so the turn
-    // fills a marker by naming it.
+    // Every scaffolded or held file and every anchored list, sorted by path,
+    // with the tokens a whole write must keep and any markers to fill.
     fn guarded(&self) -> Vec<Guarded> {
         let mut keeps: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut markers: BTreeMap<&str, Vec<Marker>> = BTreeMap::new();
@@ -237,8 +237,10 @@ impl Scaffold {
                 keeps.entry(&file.path).or_default().extend(stem.keeps(kind));
                 markers.entry(&file.path).or_default().extend(stem.markers(kind));
             }
-            for data in stem.data.iter().filter(|_| stem.module.laid()) {
-                keeps.entry(&data.path).or_default().extend(lines_of(&data.text));
+            if stem.module.laid() {
+                for data in &stem.data {
+                    keeps.entry(&data.path).or_default().extend(lines_of(&data.text));
+                }
             }
             for line in stem.lines.iter().filter(|line| line.placement != Placement::Unanchored) {
                 let tokens =
@@ -255,10 +257,8 @@ impl Scaffold {
             .collect()
     }
 
-    // The design keys of the types laid into the modules the scaffold wrote
-    // or extended, a marker among them, since its signature stands fenced in
-    // its doc; a held module that was not extended holds whatever an earlier
-    // slice left, so its types are none.
+    // The design keys of types laid into modules the scaffold wrote or
+    // extended, markers included. Unextended held modules contribute none.
     fn types(&self) -> Vec<String> {
         self.plan
             .stems
@@ -276,7 +276,7 @@ impl Scaffold {
     }
 
     pub fn stems(&self) -> impl Iterator<Item = &str> {
-        self.plan.stems.iter().map(|stem| stem.name.as_str())
+        self.plan.stems.iter().map(Stem::name)
     }
 
     pub const fn existing(&self) -> &BTreeSet<String> {
@@ -302,22 +302,21 @@ impl Scaffold {
     }
 
     // The gate the slice's handlers under its prefix call, where the design
-    // spells one and the laid code calls it: the module holding its
-    // function and each handler of the slice that calls it.
-    pub fn gatekeeper(&self) -> Option<Gatekeeper> {
+    // spells one and the laid code calls it.
+    pub fn gatekeeper(&self) -> Option<Gatekeeper<'_>> {
         let mut callers = Vec::new();
         let mut file = None;
         for stem in &self.plan.stems {
             let Some(gating) = stem.gating.as_ref().filter(|gating| gating.calls()) else {
                 continue;
             };
-            file.get_or_insert_with(|| gating.file.clone());
-            callers.extend(
-                stem.handlers
-                    .iter()
-                    .filter(|handler| handler.gated)
-                    .map(|handler| (stem.module.path.clone(), handler.name.clone())),
-            );
+            file.get_or_insert(gating.file.as_str());
+            callers.extend(stem.handlers.iter().filter(|handler| handler.gated).map(|handler| {
+                Caller {
+                    path: &stem.module.path,
+                    handler: &handler.name,
+                }
+            }));
         }
         Some(Gatekeeper { file: file?, callers })
     }
@@ -330,7 +329,7 @@ impl Scaffold {
 
     // Whether the slice lays a consumer under `stem`.
     pub fn consumes(&self, stem: &str) -> bool {
-        self.plan.stems.iter().any(|laid| laid.name == stem && !laid.consumers.is_empty())
+        self.plan.stems.iter().any(|laid| laid.name() == stem && !laid.consumers.is_empty())
     }
 
     pub fn expected_tests(&self) -> impl Iterator<Item = ExpectedTest<'_>> {
@@ -370,8 +369,7 @@ impl<'s> Sorted<'s> {
             let own = requirement.stem();
             let name = if layout::is_start_stem(own) {
                 let resource = trigger::route(requirement)
-                    .map(|route| (route, trigger::resource(route)))
-                    .and_then(|(route, stem)| Some((route, stem?)))
+                    .and_then(|route| Some((route, trigger::resource(route)?)))
                     .filter(|(_, stem)| !layout::is_start_stem(stem));
                 let Some((route, stem)) = resource else {
                     start.push(requirement.id.clone());
@@ -393,7 +391,7 @@ impl<'s> Sorted<'s> {
                     subject: requirement.subject.clone(),
                 });
             }
-            match plans.iter_mut().find(|plan| plan.stem.name == name) {
+            match plans.iter_mut().find(|plan| plan.stem.name() == name) {
                 Some(plan) => plan.requirements.push(requirement),
                 None => plans.push(StemPlan {
                     stem: Stem::new(&name, slice),
@@ -406,7 +404,7 @@ impl<'s> Sorted<'s> {
             let stem = DesignKey::parse(&design_type.key).stem;
             let at = plans
                 .iter()
-                .position(|plan| Some(plan.stem.name.as_str()) == stem)
+                .position(|plan| Some(plan.stem.name()) == stem)
                 .or_else(|| (!plans.is_empty()).then_some(0));
             if let Some(at) = at {
                 plans[at].owned.push(design_type);
@@ -443,10 +441,10 @@ fn resolve_gate(
 ) -> Result<(), Error> {
     let own: Vec<String> = stems.iter().map(|stem| stem.module.path.clone()).collect();
     let found = gate::Found::scan(root, existing, &own)?;
-    let first = stems.iter().find(|stem| stem.under(gate)).map(|stem| gate::Laying {
-        module: stem.part.clone(),
-        dir: stem.dir.clone(),
-    });
+    let first = stems
+        .iter()
+        .find(|stem| stem.under(gate))
+        .map(|stem| gate::Laying::new(stem.dir(), &stem.part, &stem.module.path));
     let gated = gate::Gated {
         gate,
         found: found.as_ref(),
@@ -472,20 +470,18 @@ struct Export {
     doc: Option<String>,
 }
 
-// The `pub fn`s the stem crates already in the tree export from their
-// modules, in crate and path order, up to `MAX_EXPORTS`: those of a stem
-// the slice lays are its own and left out, and a file `syn` refuses is
-// passed over, since the checks name it.
+// The `pub fn`s exported by stem crates already in the tree, in crate and
+// path order up to `MAX_EXPORTS`. Stems the slice lays and files `syn`
+// refuses are skipped.
 fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<Vec<Export>, Error> {
     let mut exports = Vec::new();
     for dir in existing.iter().filter(|dir| layout::is_stem_crate(dir)) {
-        if stems.iter().any(|stem| layout::crate_dir(&stem.name) == dir.as_str()) {
+        if stems.iter().any(|stem| stem.dir() == dir.as_str()) {
             continue;
         }
-        let stem = if dir == layout::crate_dir("common") { "common" } else { dir.as_str() };
-        let crate_ident = layout::package(stem).replace('-', "_");
+        let crate_ident = layout::StemCrate::from_dir(dir).ident;
         for source in layout::sources(&root.join("crates").join(dir).join("src"))? {
-            let Some(module) = source.file_stem().and_then(|stem| stem.to_str()) else { continue };
+            let Some(module) = source.file_stem().and_then(|name| name.to_str()) else { continue };
             if module == "lib" {
                 continue;
             }
@@ -500,7 +496,7 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
                     path: format!("{crate_ident}::{module}::{}", exported.name),
                     file: relative.clone(),
                     line: exported.from,
-                    signature: syntax::signature(&text, &exported),
+                    signature: exported.signature(&text),
                     doc: exported.doc,
                 });
                 if exports.len() == MAX_EXPORTS {
@@ -512,17 +508,15 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
     Ok(exports)
 }
 
-// The stems the inbound stream holds to a registration whose crate already
-// registers a topic in one of its modules, so the brief asks for no second
-// registration there; a file `syn` refuses registers nothing.
+// Stems the inbound stream binds whose crate already registers a topic.
+// Files `syn` refuses register nothing.
 fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<String>, Error> {
     let mut consumed = BTreeSet::new();
-    for stem in inbound.held(stems.iter().map(|stem| stem.name.as_str())) {
+    for stem in inbound.held(stems.iter().map(Stem::name)) {
         let sources = root.join("crates").join(layout::crate_dir(stem)).join("src");
         for source in layout::sources(&sources)? {
             let text = layout::read(&source)?;
-            if syntax::parse(&text).is_ok_and(|file| !syntax::topic_registrations(&file).is_empty())
-            {
+            if syntax::parse(&text).is_ok_and(|file| syntax::registers_topic(&file)) {
                 consumed.insert(stem.to_owned());
                 break;
             }

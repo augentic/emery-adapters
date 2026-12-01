@@ -34,33 +34,31 @@ impl Gating {
             });
         }
         if let Some(found) = gated.found {
-            let source = if found.shape {
+            let source = if found.is_laid_shape {
                 Source::Imported {
-                    path: found.path_from(dir),
-                    dependency: found.dependency_from(dir),
+                    path: found.location.path_from(dir),
+                    dependency: found.location.dependency_from(dir),
                 }
             } else {
                 Source::Named {
-                    path: format!("{}::{}", found.path_from(dir), found.name),
+                    path: format!("{}::{}", found.location.path_from(dir), found.name),
                 }
             };
             return Some(Self {
                 gate,
-                file: found.file.clone(),
+                file: found.location.file.clone(),
                 source,
             });
         }
         let first = gated.first?;
-        let (file, source) = if first.dir == dir && first.module == module {
+        let (file, source) = if first.same_as(dir, module) {
             (file.to_owned(), Source::Laid)
         } else {
-            let dependency = (first.dir != dir).then(|| dependency(&first.dir));
-            let lead = if first.dir == dir { "crate".to_owned() } else { ident(&first.dir) };
             (
-                format!("crates/{}/src/{}.rs", first.dir, first.module),
+                first.file.clone(),
                 Source::Imported {
-                    path: format!("{lead}::{}", first.module),
-                    dependency,
+                    path: first.path_from(dir),
+                    dependency: first.dependency_from(dir),
                 },
             )
         };
@@ -112,8 +110,8 @@ pub enum Source {
 
 // A stem crate another stem depends on through its manifest.
 pub struct Dependency {
-    pub package: String,
-    pub dir: String,
+    package: String,
+    dir: String,
 }
 
 impl Dependency {
@@ -126,12 +124,10 @@ impl Dependency {
 // A `pub fn` taking the request's headers that a stem crate's module
 // already exports.
 pub struct Found {
-    dir: String,
-    module: String,
-    pub name: String,
-    pub file: String,
-    // Whether it is the laid shape: `authenticate` beside a `GateError`.
-    pub shape: bool,
+    location: Laying,
+    name: String,
+    // Whether it matches the laid shape: Context-free `authenticate` beside `GateError`.
+    is_laid_shape: bool,
 }
 
 impl Found {
@@ -155,51 +151,21 @@ impl Found {
                 let Ok(file) = syntax::parse(&text) else { continue };
                 let declared = syntax::Declared::of(&file);
                 for exported in syntax::exported_fns(&file) {
-                    let sig = syntax::signature(&text, &exported);
-                    if !sig.contains("HeaderMap") {
+                    if !exported.takes("HeaderMap") {
                         continue;
                     }
-                    let shape = exported.name == Gate::FN
-                        && !sig.contains("Context")
+                    let is_laid_shape = exported.name == Gate::FN
+                        && !exported.takes("Context")
                         && declared.types.iter().any(|name| name == Gate::ERROR);
                     return Ok(Some(Self {
-                        dir: dir.clone(),
-                        module: module.to_owned(),
+                        location: Laying::new(dir, module, &relative),
                         name: exported.name,
-                        file: relative,
-                        shape,
+                        is_laid_shape,
                     }));
                 }
             }
         }
         Ok(None)
-    }
-
-    // The module's path from a stem crate `dir`: the crate's own where it
-    // stands in it, else through the crate's package.
-    fn path_from(&self, dir: &str) -> String {
-        let lead = if self.dir == dir { "crate".to_owned() } else { ident(&self.dir) };
-        format!("{lead}::{}", self.module)
-    }
-
-    fn dependency_from(&self, dir: &str) -> Option<Dependency> {
-        (self.dir != dir).then(|| dependency(&self.dir))
-    }
-}
-
-// The crate identifier of the stem a crate directory holds.
-fn ident(dir: &str) -> String {
-    layout::package(stem_of(dir)).replace('-', "_")
-}
-
-fn stem_of(dir: &str) -> &str {
-    if dir == layout::crate_dir("common") { "common" } else { dir }
-}
-
-fn dependency(dir: &str) -> Dependency {
-    Dependency {
-        package: layout::package(stem_of(dir)),
-        dir: dir.to_owned(),
     }
 }
 
@@ -211,9 +177,39 @@ pub struct Gated<'g> {
     pub first: Option<&'g Laying>,
 }
 
-// The stem of the slice that lays the gate: the first with a route under
-// the prefix.
+// A part module in a stem crate, such as the slice's first stem with a route
+// under the gate's prefix.
 pub struct Laying {
-    pub module: String,
-    pub dir: String,
+    dir: String,
+    module: String,
+    file: String,
+}
+
+impl Laying {
+    pub fn new(dir: &str, module: &str, file: &str) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            module: module.to_owned(),
+            file: file.to_owned(),
+        }
+    }
+
+    fn same_as(&self, dir: &str, module: &str) -> bool {
+        self.dir == dir && self.module == module
+    }
+
+    // The module's path from a stem crate `dir`: the crate's own where it
+    // stands in it, else through the crate's identifier.
+    fn path_from(&self, dir: &str) -> String {
+        let lead =
+            if self.dir == dir { "crate" } else { &layout::StemCrate::from_dir(&self.dir).ident };
+        format!("{lead}::{}", self.module)
+    }
+
+    fn dependency_from(&self, dir: &str) -> Option<Dependency> {
+        (self.dir != dir).then(|| Dependency {
+            package: layout::StemCrate::from_dir(&self.dir).package,
+            dir: self.dir.clone(),
+        })
+    }
 }

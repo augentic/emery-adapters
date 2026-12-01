@@ -71,7 +71,7 @@ Located under `adapters/{node,omnia}` (crate name `emery-<kind>`):
 
 - `crates/test-programs/`: Precompiles all `wasm32-wasip3` adapter components, guest drivers, and fixture probes (`programs/probe/*`, `programs/source/extract.rs`, `programs/builder/build.rs`) for component tests.
 - `tests/`: Root integration test suites:
-  - `source.rs` and `target.rs` drive each precompiled adapter component through `source_extract` and `builder_build` over `omnia_test::host` and `ScriptedModel`.
+  - `source.rs` (`source/*.rs`) and `target.rs` (`target/*.rs`, `target/omnia/*.rs`) drive each precompiled adapter component through `source_extract` and `builder_build` over `omnia_test::host` and `ScriptedModel`.
   - `component.rs` runs every compiled `.wasm` component end-to-end once under `omnia_test::host`.
   - `probe.rs` tests WIT boundary lifting, lowering, and SDK gates over fixture probe components.
   - `prose.rs` natively validates every adapter's `PROSE` table, links, line caps, and JSON worked examples.
@@ -237,7 +237,7 @@ Target all pull requests at the `main` branch:
 
 Every pull request requires at least one maintainer review and passing CI. Include tests at the public boundary for any behavioral change:
 
-- Adapter behavior scenarios belong in `tests/source.rs` or `tests/target.rs` (driving the precompiled components over `omnia_test::host`).
+- Adapter behavior scenarios belong under `tests/source/` (`tests/source.rs`) or `tests/target/` (`tests/target.rs`), driving the precompiled components over `omnia_test::host`.
 - End-to-end component smoke checks and WIT boundary checks belong in `tests/component.rs` or `tests/probe.rs`, and prompt corpus checks in `tests/prose.rs`.
 - Never assert exact wording from embedded prompts in Rust tests, never widen item visibility (`pub`) solely for tests, and never commit compiled `.wasm` files.
 

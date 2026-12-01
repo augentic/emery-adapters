@@ -54,7 +54,7 @@ A target adapter implements the `target-adapter` world (`metadata` and `run` ove
 
 The automated test suites run offline and require no model API keys. All integration tests live in the root `emery-adapters` package:
 
-- `tests/source.rs` and `tests/target.rs` drive each precompiled `.wasm` adapter component through the `source_extract` and `builder_build` guest drivers over `omnia_test::host` and `ScriptedModel` (`crates/test-programs` precompiles the components automatically on the first test run).
+- `tests/source.rs` (`tests/source/*.rs`) and `tests/target.rs` (`tests/target/*.rs`) drive each precompiled `.wasm` adapter component through the `source_extract` and `builder_build` guest drivers over `omnia_test::host` and `ScriptedModel` (`crates/test-programs` precompiles the components automatically on the first test run).
 - `tests/component.rs` runs every compiled `.wasm` component end-to-end once under `omnia_test::host`.
 - `tests/probe.rs` tests the WIT boundary and SDK error handling using fixture probe components.
 - `tests/prose.rs` natively validates every adapter's embedded Markdown prompt corpus, relative links, and JSON worked examples.

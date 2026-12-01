@@ -231,9 +231,6 @@ impl Const {
     }
 }
 
-// A function: the `//` lines above it, its docs and attributes, its
-// signature, and its body as lines relative to the block, indented once
-// when rendered.
 #[derive(Default)]
 pub struct Fn {
     comments: Vec<String>,
@@ -257,7 +254,6 @@ impl Fn {
         }
     }
 
-    // The `//` lines above the fn, after any it holds.
     pub fn comments<L: Into<String>>(mut self, lines: impl IntoIterator<Item = L>) -> Self {
         self.comments.extend(lines.into_iter().map(Into::into));
         self
@@ -303,8 +299,7 @@ impl Fn {
         self
     }
 
-    // The body as lines relative to the block: a statement unindented, a
-    // line nested in one indented past it.
+    // Lines relative to the block, indented once when rendered.
     pub fn body<L: Into<String>>(mut self, lines: impl IntoIterator<Item = L>) -> Self {
         self.body = lines.into_iter().map(Into::into).collect();
         self
@@ -321,12 +316,8 @@ impl Fn {
         out.push_str("}\n");
     }
 
-    // The signature on one line where it fits. Else the generics vertical
-    // where the opener has no room for `) {` after it, the parameters
-    // compressed beneath the opener and the return on the closer's line
-    // where there are parameters, and otherwise the brace alone on the next
-    // line where the signature fits before it, three columns past the width
-    // at most, and the return on the next line past that.
+    // One line where the signature fits, compressed parameters beneath the
+    // opener where there are any, else the brace or return wrapped below.
     fn head(&self, out: &mut String) {
         let lead = format!(
             "{}{}{}fn {}",
@@ -338,18 +329,8 @@ impl Fn {
         let opener = format!("{lead}{}(", self.generics);
         let arrow = if self.ret.is_empty() { String::new() } else { format!(" -> {}", self.ret) };
         let joined = format!("{opener}{}){arrow} {{", self.params.join(", "));
-        let generics = self.generics.strip_prefix('<').and_then(|rest| rest.strip_suffix('>'));
         if width(&joined) <= MAX_WIDTH {
             let _ = writeln!(out, "{joined}");
-        } else if let Some(generics) = generics.filter(|_| width(&opener) + 3 > MAX_WIDTH) {
-            let _ = writeln!(out, "{lead}<\n{}{generics},", pad(TAB));
-            if self.params.is_empty() {
-                let _ = writeln!(out, ">(){arrow} {{");
-            } else {
-                let _ = writeln!(out, ">(");
-                compressed(&self.params, TAB, out);
-                let _ = writeln!(out, "){arrow} {{");
-            }
         } else if !self.params.is_empty() {
             let _ = writeln!(out, "{opener}");
             compressed(&self.params, TAB, out);
@@ -616,11 +597,33 @@ impl Impl {
     }
 }
 
+pub struct Mod {
+    vis: Vis,
+    name: String,
+}
+
+impl Mod {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            vis: Vis::Private,
+            name: name.into(),
+        }
+    }
+
+    pub const fn vis(mut self, vis: Vis) -> Self {
+        self.vis = vis;
+        self
+    }
+
+    fn render(&self, out: &mut String) {
+        let _ = writeln!(out, "{}mod {};", self.vis.prefix(), self.name);
+    }
+}
+
 pub enum Item {
     // The `//!` lines a file opens with.
     ModuleDoc(Doc),
-    // One `<vis>mod <name>;` line per name.
-    Mods(Vis, Vec<String>),
+    Mod(Mod),
     Uses(Uses),
     Consts(Consts),
     Fn(Fn),
@@ -633,11 +636,7 @@ impl Item {
     fn render(&self, out: &mut String) {
         match self {
             Self::ModuleDoc(doc) => doc.render("//!", out),
-            Self::Mods(vis, names) => {
-                for name in names {
-                    let _ = writeln!(out, "{}mod {name};", vis.prefix());
-                }
-            }
+            Self::Mod(item) => item.render(out),
             Self::Uses(uses) => uses.render(out),
             Self::Consts(consts) => consts.render(out),
             Self::Fn(item) => item.render(out),
@@ -651,6 +650,12 @@ impl Item {
 impl From<Doc> for Item {
     fn from(doc: Doc) -> Self {
         Self::ModuleDoc(doc)
+    }
+}
+
+impl From<Mod> for Item {
+    fn from(item: Mod) -> Self {
+        Self::Mod(item)
     }
 }
 
@@ -840,10 +845,10 @@ pub struct Chain {
 }
 
 impl Chain {
-    pub fn new(receiver: impl Into<Expr>, calls: Vec<Call>) -> Self {
+    pub fn new(receiver: impl Into<Expr>, calls: impl IntoIterator<Item = Call>) -> Self {
         Self {
             receiver: receiver.into(),
-            calls,
+            calls: calls.into_iter().collect(),
             awaited: false,
         }
     }
@@ -1041,7 +1046,7 @@ pub fn pad(width: usize) -> String {
 // The columns a line takes, as the formatter counts them: one per
 // character, so a dash or an accented letter is no wider than its bytes
 // would make it.
-fn width(text: &str) -> usize {
+pub fn width(text: &str) -> usize {
     text.chars().count()
 }
 

@@ -3,6 +3,7 @@
 
 mod manifest;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -28,7 +29,7 @@ pub const CHECK: &str = "cargo check --target wasm32-wasip3 && cargo +nightly fm
 // `[target..dev-dependencies]`, and the `[dependencies]` header itself.
 // Every line outside `[dependencies]`'s entries stands as scaffolded
 // whichever slice's turn edits the manifest.
-pub const STEM_MANIFEST_HEADER: &str = r#"[package]
+const STEM_MANIFEST_HEADER: &str = r#"[package]
 name = "<package>"
 description = "The `<stem>` stem"
 publish.workspace = true
@@ -67,119 +68,71 @@ tokio.workspace = true
 # One line per crate the stem's files use, each added at the end.
 [dependencies]"#;
 
-const STEM_BUILD_SCRIPT: &str = r#"//! Compiles `guest.rs`, the stem's handlers as one component, to
-//! `wasm32-wasip3` for the suites under `tests/`, and generates `gen.rs`
-//! with its path constant (`<guest_const>`) for them to `include!`.
+const STEM_BUILD_SCRIPT: &str = include_str!("../seed/build.rs");
+const STEM_GUEST: &str = include_str!("../seed/guest.rs");
+const STEM_TEST_SUPPORT: &str = include_str!("../seed/support.rs");
 
-fn main() {
-    omnia_test::build::Components::in_workspace("../..")
-        .package("<package>")
-        .examples(["<package>-guest"])
-        // `Cargo.lock` is outside the dep-info the nested build emits.
-        .track(["Cargo.lock"])
-        .build()
-        .write_gen("gen.rs");
-}
-"#;
+const COMMON_STEM_DIR: &str = "common-stem";
 
-const STEM_GUEST: &str = r#"//! The stem's handlers as one component, for the suites under `tests/`.
-
-#![cfg(target_arch = "wasm32")]
-
-use omnia_sdk::{Router, http, messaging};
-
-fn router() -> Router {
-    <ident>::handlers().into_router()
+// One stem's member crate under `crates/`: its stem, directory, Cargo
+// package name, and Rust crate identifier.
+pub struct StemCrate {
+    pub stem: String,
+    pub dir: String,
+    pub package: String,
+    pub ident: String,
 }
 
-http::export!(router);
-messaging::export!(router);
-"#;
+impl StemCrate {
+    pub fn from_stem(stem: &str) -> Self {
+        Self::new(stem, crate_dir(stem))
+    }
 
-const STEM_TEST_SUPPORT: &str = r#"//! The stem's component, booted over the backends a suite seeds.
+    pub fn from_dir(dir: &str) -> Self {
+        let stem = if dir == COMMON_STEM_DIR { "common" } else { dir };
+        Self::new(stem, dir)
+    }
 
-use omnia::{Provides, Runtime};
-use omnia_test::host::{Backends, Deployment, precompiled};
-use omnia_wasi_blobstore::WasiBlobStore;
-use omnia_wasi_config::WasiConfig;
-use omnia_wasi_docstore::WasiDocStore;
-use omnia_wasi_http::WasiHttp;
-use omnia_wasi_identity::WasiIdentity;
-use omnia_wasi_keyvalue::WasiKeyValue;
-use omnia_wasi_messaging::WasiMessaging;
-use omnia_wasi_otel::WasiOtel;
-use omnia_wasi_sql::WasiSql;
-use omnia_wasi_websocket::WasiWebSocket;
+    // A stem named `common`, `guest`, or a crate the template pins takes
+    // the package name `<stem>-stem`, so the names never collide.
+    fn new(stem: &str, dir: &str) -> Self {
+        let package = if stem == "common" || stem == "guest" || template_pins(stem) {
+            format!("{stem}-stem")
+        } else {
+            stem.to_owned()
+        };
+        let ident = package.replace('-', "_");
+        Self {
+            stem: stem.to_owned(),
+            dir: dir.to_owned(),
+            package,
+            ident,
+        }
+    }
 
-include!(concat!(env!("OUT_DIR"), "/gen.rs"));
+    fn guest_const(&self) -> String {
+        format!("{}_GUEST", self.ident.to_uppercase())
+    }
 
-const _: () = {
-    let _ = boot::<Backends>;
-};
+    pub fn manifest_header(&self) -> String {
+        STEM_MANIFEST_HEADER.replace("<package>", &self.package).replace("<stem>", &self.stem)
+    }
 
-/// Boots the stem's component over `backends`, with every host it imports.
-pub async fn boot<B>(backends: B) -> Runtime<B>
-where
-    B: Provides<WasiBlobStore>
-        + Provides<WasiConfig>
-        + Provides<WasiDocStore>
-        + Provides<WasiHttp>
-        + Provides<WasiIdentity>
-        + Provides<WasiKeyValue>
-        + Provides<WasiMessaging>
-        + Provides<WasiOtel>
-        + Provides<WasiSql>
-        + Provides<WasiWebSocket>,
-{
-    let guest = precompiled(<guest_const>).expect("guest precompiles");
-    Deployment::new()
-        .guest("<package>", guest)
-        .boot(backends, |deployment| {
-            deployment.host::<WasiBlobStore>()?;
-            deployment.host::<WasiConfig>()?;
-            deployment.host::<WasiDocStore>()?;
-            deployment.host::<WasiHttp>()?;
-            deployment.host::<WasiIdentity>()?;
-            deployment.host::<WasiKeyValue>()?;
-            deployment.host::<WasiMessaging>()?;
-            deployment.host::<WasiOtel>()?;
-            deployment.host::<WasiSql>()?;
-            deployment.host::<WasiWebSocket>()?;
-            Ok(())
-        })
-        .await
-        .expect("runtime boots")
-}
-"#;
+    pub fn build_script(&self) -> String {
+        STEM_BUILD_SCRIPT
+            .replace("<package>", &self.package)
+            .replace("<guest_const>", &self.guest_const())
+    }
 
-fn stem_of_dir(dir: &str) -> &str {
-    if dir == "common-stem" { "common" } else { dir }
-}
+    pub fn guest(&self) -> String {
+        STEM_GUEST.replace("<ident>", &self.ident)
+    }
 
-// The stem's manifest header for `dir`, a crate directory under `crates/`.
-pub fn stem_manifest_header(dir: &str) -> String {
-    let stem = stem_of_dir(dir);
-    STEM_MANIFEST_HEADER.replace("<package>", &package(stem)).replace("<stem>", stem)
-}
-
-// The stem's `build.rs` for `dir`, a crate directory under `crates/`.
-pub fn stem_build_script(dir: &str) -> String {
-    let pkg = package(stem_of_dir(dir));
-    let guest_const = format!("{}_GUEST", pkg.replace('-', "_").to_uppercase());
-    STEM_BUILD_SCRIPT.replace("<package>", &pkg).replace("<guest_const>", &guest_const)
-}
-
-// The stem's `guest.rs` for `dir`, a crate directory under `crates/`.
-pub fn stem_guest(dir: &str) -> String {
-    let ident = package(stem_of_dir(dir)).replace('-', "_");
-    STEM_GUEST.replace("<ident>", &ident)
-}
-
-// The stem's `tests/support/mod.rs` for `dir`, a crate directory under `crates/`.
-pub fn stem_test_support(dir: &str) -> String {
-    let pkg = package(stem_of_dir(dir));
-    let guest_const = format!("{}_GUEST", pkg.replace('-', "_").to_uppercase());
-    STEM_TEST_SUPPORT.replace("<package>", &pkg).replace("<guest_const>", &guest_const)
+    pub fn test_support(&self) -> String {
+        STEM_TEST_SUPPORT
+            .replace("<package>", &self.package)
+            .replace("<guest_const>", &self.guest_const())
+    }
 }
 
 // The crates every stem's manifest names, whether or not each module
@@ -229,17 +182,7 @@ impl TopicTable {
 // `common`, since `crates/common/` is the shared crate, and `<stem>`
 // otherwise.
 pub fn crate_dir(stem: &str) -> &str {
-    if stem == "common" { "common-stem" } else { stem }
-}
-
-// A stem named as a crate the template pins, or as `common` or `guest`,
-// takes the package name `<stem>-stem`, so the names never collide.
-pub fn package(stem: &str) -> String {
-    if stem == "common" || stem == "guest" || template_pins(stem) {
-        format!("{stem}-stem")
-    } else {
-        stem.to_owned()
-    }
+    if stem == "common" { COMMON_STEM_DIR } else { stem }
 }
 
 fn template_pins(name: &str) -> bool {
@@ -247,10 +190,7 @@ fn template_pins(name: &str) -> bool {
 }
 
 pub fn is_start_stem(name: &str) -> bool {
-    name == "start"
-        || name
-            .strip_prefix("start")
-            .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
+    name.strip_prefix("start").is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
 }
 
 // Whether a crate directory under `crates/` is a stem's: `common` is the
@@ -324,11 +264,8 @@ fn has_files(dir: &Path) -> Result<bool, Error> {
     Ok(found)
 }
 
-// Walks `dir` depth first, each directory's entries in name order and no
-// link followed: an entry `skip` names, by the directory it stands in and
-// its name, is passed over with whatever lies beneath it, a directory is
-// entered, and every other entry is handed to `each` with what stands at it
-// until `each` breaks.
+// Depth-first in entry-name order without following symlinks; `skip` prunes
+// directories too.
 fn walk(
     dir: &Path, skip: impl Fn(&Path, &str) -> bool,
     mut each: impl FnMut(PathBuf, &fs::Metadata) -> ControlFlow<()>,
@@ -380,11 +317,11 @@ pub fn listing(root: &Path) -> Result<BTreeSet<String>, Error> {
         name == ".git" || name == ".emery" || (dir == root && name == "target")
     };
     walk(root, skip, |path, _| {
-        let relative: Vec<String> = path
+        let relative: Vec<Cow<'_, str>> = path
             .strip_prefix(root)
             .unwrap_or(&path)
             .components()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .map(|part| part.as_os_str().to_string_lossy())
             .collect();
         found.insert(relative.join("/"));
         ControlFlow::Continue(())

@@ -9,8 +9,8 @@ use emery_sdk::target::{
     DesignType, MergeRule, MergeStrategy, Outcome, Report, Requirement, Scenario, Slice, Verdict,
 };
 use emery_sdk::{Standing, Trigger, standing};
-use omnia_sdk::command::{Failure, Format, Response};
-use test_programs::{ADAPTER, WORKSPACE, arguments, check_version};
+use omnia_sdk::command::Response;
+use test_programs::{ADAPTER, Arguments, WORKSPACE, check_version, failure};
 
 omnia_sdk::command::export!(scenario);
 
@@ -18,55 +18,14 @@ async fn scenario() -> Response {
     let metadata = capability::metadata(ADAPTER);
     check_version(metadata.emery_version.as_deref());
 
-    let args = arguments();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => {
-            assert_eq!(
-                run(&Task::Init).await,
-                Outcome::Initialised,
-                "an init answers an initialised tree"
-            );
-
-            let slice = slice();
-            let outcome = run(&Task::Build(slice.clone())).await;
-            let Outcome::Built(report) = outcome else {
-                panic!("a build answers a report, not {outcome}");
-            };
-            check_report(&report, &slice);
-
-            let outcome = run(&Task::Verify).await;
-            let Outcome::Verified(verdict) = outcome else {
-                panic!("a verify answers a verdict, not {outcome}");
-            };
-            check_verdict(&verdict);
-            Response::success(Vec::new())
-        }
-        ["serial"] => {
-            assert_eq!(
-                run(&Task::Init).await,
-                Outcome::Initialised,
-                "an init answers an initialised tree"
-            );
-
-            for slice in [first_serial_slice(), second_serial_slice()] {
-                let outcome = run(&Task::Build(slice.clone())).await;
-                let Outcome::Built(report) = outcome else {
-                    panic!("a build answers a report, not {outcome}");
-                };
-                check_report(&report, &slice);
-            }
-
-            let outcome = run(&Task::Verify).await;
-            let Outcome::Verified(verdict) = outcome else {
-                panic!("a verify answers a verdict, not {outcome}");
-            };
-            check_verdict(&verdict);
-            Response::success(Vec::new())
-        }
+    let args = Arguments::read();
+    match &*args.slices() {
+        [] => exercise(&[slice()]).await,
+        ["serial"] => exercise(&[first_serial_slice(), second_serial_slice()]).await,
         ["scenario", json] => {
             let task: Task =
                 serde_json::from_str(json).unwrap_or_else(|err| panic!("task JSON: {err}: {json}"));
-            match capability::run(ADAPTER, WORKSPACE, &task).await {
+            return match capability::run(ADAPTER, WORKSPACE, &task).await {
                 Ok(outcome) => {
                     assert!(
                         outcome.answers(&task),
@@ -83,11 +42,8 @@ async fn scenario() -> Response {
                     };
                     Response::success(bytes)
                 }
-                Err(error) => {
-                    let failure = Failure::from(error);
-                    Response::failure(Format::Json.encode(&failure).bytes, failure.exit_code())
-                }
-            }
+                Err(error) => failure(error),
+            };
         }
         ["metadata", expected @ ..] => {
             let declared: Vec<String> = metadata
@@ -100,7 +56,6 @@ async fn scenario() -> Response {
                 declared, expected,
                 "the budget and merge rules the metadata declares, in order"
             );
-            Response::success(Vec::new())
         }
         other => {
             panic!(
@@ -109,6 +64,25 @@ async fn scenario() -> Response {
             )
         }
     }
+    Response::success(Vec::new())
+}
+
+async fn exercise(slices: &[Slice]) {
+    assert_eq!(run(&Task::Init).await, Outcome::Initialised, "an init answers an initialised tree");
+
+    for slice in slices {
+        let outcome = run(&Task::Build(slice.clone())).await;
+        let Outcome::Built(report) = outcome else {
+            panic!("a build answers a report, not {outcome}");
+        };
+        check_report(&report, slice);
+    }
+
+    let outcome = run(&Task::Verify).await;
+    let Outcome::Verified(verdict) = outcome else {
+        panic!("a verify answers a verdict, not {outcome}");
+    };
+    check_verdict(&verdict);
 }
 
 async fn run(task: &Task) -> Outcome {
@@ -183,19 +157,14 @@ fn slice() -> Slice {
 }
 
 fn first_serial_slice() -> Slice {
-    let mut slice = slice();
-    slice.count = 2;
-    slice
+    Slice { count: 2, ..slice() }
 }
 
 fn second_serial_slice() -> Slice {
     Slice {
         id: "SLICE-002".to_owned(),
-        part: "PART-001".to_owned(),
-        name: "orders".to_owned(),
         index: 2,
         count: 2,
-        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         requirements: vec![Requirement {
             id: "REQ-002".to_owned(),
             subject: "orders.read".to_owned(),
@@ -214,9 +183,9 @@ fn second_serial_slice() -> Slice {
         spec: "# Specification\n\n## Requirement: orders.read\n\nID: REQ-002\n\nGET /orders/{id} \
                reads an order by its id.\n"
             .to_owned(),
-        design: "# Design\n\n## Type: orders.Order\n\nAn id and its items.\n".to_owned(),
         plan: "## Part: orders\n\nID: PART-001\nRequirements: REQ-001, REQ-002\nTypes: \
                orders.Order\nDepends on: none\n"
             .to_owned(),
+        ..slice()
     }
 }

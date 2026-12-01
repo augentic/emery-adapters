@@ -34,10 +34,12 @@ impl Resolver {
         let Some(config) = tsconfig(&parsed.root, "tsconfig.json", true) else { return resolver };
         let options = config.get("compilerOptions");
         resolver.base_url = options
-            .and_then(|o| o.get("baseUrl"))
+            .and_then(|options| options.get("baseUrl"))
             .and_then(Value::as_str)
             .and_then(|base| normalize("", base));
-        if let Some(paths) = options.and_then(|o| o.get("paths")).and_then(Value::as_object) {
+        if let Some(paths) =
+            options.and_then(|options| options.get("paths")).and_then(Value::as_object)
+        {
             for (pattern, targets) in paths {
                 let targets: Vec<String> = targets.as_array().map_or_default(|targets| {
                     targets.iter().filter_map(Value::as_str).map(str::to_owned).collect()
@@ -85,13 +87,13 @@ impl Resolver {
             for target in targets {
                 let candidate = target.replacen('*', rest, 1);
                 let base = self.base_url.as_deref().unwrap_or("");
-                if let Some(found) = normalize(base, &candidate).and_then(|c| self.file(&c)) {
+                if let Some(found) = normalize(base, &candidate).and_then(|path| self.file(&path)) {
                     return Some(found);
                 }
             }
         }
         if let Some(base) = &self.base_url
-            && let Some(found) = normalize(base, specifier).and_then(|c| self.file(&c))
+            && let Some(found) = normalize(base, specifier).and_then(|path| self.file(&path))
         {
             return Some(found);
         }
@@ -138,7 +140,7 @@ fn probe(among: &BTreeSet<String>, candidate: &str) -> Option<String> {
     if among.contains(candidate) {
         return Some(candidate.to_owned());
     }
-    let (dir, file) = candidate.rsplit_once('/').map_or(("", candidate), |(d, f)| (d, f));
+    let (dir, file) = candidate.rsplit_once('/').unwrap_or(("", candidate));
     let stem = match file.rsplit_once('.') {
         Some((stem, extension)) if EXTENSIONS.contains(&extension) => stem,
         _ => file,

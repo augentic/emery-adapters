@@ -17,8 +17,8 @@ impl<'a> Toml<'a> {
         let mut table = "";
         for (index, line) in text.lines().enumerate() {
             let line = uncommented(line).trim();
-            if let Some(inner) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-                table = inner.trim();
+            if let Some(header) = table_header(line) {
+                table = header;
                 toml.tables.push((index + 1, table));
             } else if let Some((name, value)) = line.split_once('=') {
                 toml.keys.push(Key {
@@ -58,7 +58,7 @@ impl<'a> Toml<'a> {
 
     // Every path entry, wherever it stands, since the template keeps one by
     // its shape alone.
-    pub fn path_entries(&self) -> impl Iterator<Item = PathEntry<'a>> + '_ {
+    pub fn path_entries(&self) -> impl Iterator<Item = PathEntry<'a>> {
         self.keys.iter().filter_map(|key| {
             let dir = key.value.strip_prefix("{ path = \"crates/")?.strip_suffix("\" }")?;
             (is_stem(key.name) && is_stem(dir)).then_some(PathEntry {
@@ -81,9 +81,8 @@ impl<'a> Toml<'a> {
         let mut out = Vec::new();
         let mut in_dependencies = false;
         for line in text.lines() {
-            let trimmed = uncommented(line).trim();
-            if let Some(inner) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
-                in_dependencies = inner.trim() == "dependencies";
+            if let Some(header) = table_header(uncommented(line).trim()) {
+                in_dependencies = header == "dependencies";
                 out.push(line);
             } else if !in_dependencies {
                 out.push(line);
@@ -127,8 +126,12 @@ fn uncommented(line: &str) -> &str {
     line
 }
 
+fn table_header(line: &str) -> Option<&str> {
+    line.strip_prefix('[')?.strip_suffix(']').map(str::trim)
+}
+
 fn unquoted(key: &str) -> &str {
-    key.trim().trim_matches(|ch| ch == '"' || ch == '\'')
+    key.trim().trim_matches(['"', '\''])
 }
 
 // The shape of a stem's name in a manifest, as the template keeps an entry
@@ -136,5 +139,5 @@ fn unquoted(key: &str) -> &str {
 fn is_stem(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|first| first.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-'))
 }
