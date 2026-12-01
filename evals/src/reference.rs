@@ -500,6 +500,7 @@ fn generic_seed(upper: &str, token: &str) -> Option<String> {
 const GROUPS: [&str; 2] = ["static", "replay"];
 
 const HARNESS: &str = "reference_oracle";
+const HARNESS_SUPPORT: &str = include_str!("../harness/support.rs");
 const FIXTURE_HARNESS: &str = include_str!("../harness/fixtures.rs");
 const SCENARIO_HARNESS: &str = include_str!("../harness/scenarios.rs");
 
@@ -553,11 +554,14 @@ impl Manifest {
         if !self.additions.is_empty() {
             fs::write(&self.path, format!("{}\n{}", self.text, self.additions))?;
         }
-        fs::create_dir_all(export.join("tests"))?;
+        let crate_name = self.package.replace('-', "_");
+        fs::create_dir_all(export.join("oracle"))?;
         fs::write(
-            export.join(harness_path()),
-            source.replace("__CRATE__", &self.package.replace('-', "_")),
-        )
+            export.join("oracle/support.rs"),
+            HARNESS_SUPPORT.replace("__CRATE__", &crate_name),
+        )?;
+        fs::create_dir_all(export.join("tests"))?;
+        fs::write(export.join(harness_path()), source.replace("__CRATE__", &crate_name))
     }
 }
 
