@@ -1,7 +1,4 @@
-//! Checks that stem routers, topic constants, and stem dependencies are each
-//! used by the workspace, that a stem which publishes is reached, that a
-//! stem's entry declares its modules and holds nothing of its own, and that
-//! the root manifest names no crate the tree lacks.
+//! Holds root and stem list files, manifests, entries, and topic constants to the workspace.
 
 use emery_sdk::Error;
 use omnia_template::Manifest;
@@ -12,8 +9,7 @@ use crate::scaffold::registration;
 use crate::syntax::{self, ItemHead};
 
 impl Tree<'_> {
-    // The template keeps a path entry by its shape alone, so one left behind
-    // after its crate went is no drift and compiles nothing.
+    // Path entries match the template by shape alone, so a deleted crate's entry is not drift.
     pub fn dangling_entries(&self) -> Result<Option<String>, Error> {
         let file = self.root.join(Manifest::PATH);
         if !file.is_file() {
@@ -73,9 +69,7 @@ impl Tree<'_> {
         ))
     }
 
-    // The stem's sources and scenario tests, where a `[dependencies]`
-    // crate's use is read; `tests/support/mod.rs` is the fixed host harness
-    // over `[dev-dependencies]`.
+    // Excludes `tests/support/mod.rs`, whose imports come from `[dev-dependencies]`.
     fn stem_files<'s>(&'s self, stem: &str) -> impl Iterator<Item = &'s Module> {
         let prefix = format!("crates/{stem}/");
         let support = format!("crates/{stem}/tests/support/mod.rs");
@@ -113,16 +107,12 @@ impl Tree<'_> {
         ))
     }
 
-    // Whether the root list at `path` names a path ending `tail`; a list
-    // the tree lacks names nothing.
     fn list_names(&self, path: &str, tail: &[&str]) -> bool {
         self.module(path).is_some_and(|list| list.mentions.path_ends(tail))
     }
 
-    // A module the entry does not declare is compiled by nothing, and an
-    // item in an entry that composes parts, beyond its lists, is a part
-    // folded into it; a verify is where both are left, the one turn under
-    // no scaffold, when the shell moves a file and a `delete` takes one.
+    // Verify runs without a scaffold, where shell moves or deletes can leave a
+    // part undeclared or folded into `lib.rs`.
     pub fn undeclared_parts(&self) -> Option<String> {
         let mut lines = Vec::new();
         for entry in &self.modules {
@@ -197,9 +187,8 @@ impl Tree<'_> {
         ))
     }
 
-    // A stem is run through its `handlers()` or through another stem's
-    // call, so a publishing part in a stem neither reaches is never run; the
-    // root list names every stem and tells nothing.
+    // Root `src/lib.rs` lists every stem unconditionally, so reachability is
+    // checked at the stem's own `handlers()` or cross-stem calls.
     pub fn unreached_publishers(&self) -> Option<String> {
         let mut lines = Vec::new();
         for stem in self.stem_crates() {
@@ -216,10 +205,10 @@ impl Tree<'_> {
                 continue;
             }
             for module in own {
-                if let Some((number, call)) = module.publishes() {
+                if let Some(publish) = module.publishes() {
                     lines.push(format!(
-                        "{}:{number}: `{call}` in a stem no route or topic reaches",
-                        module.path
+                        "{}:{}: `messaging::{}` in a stem no route or topic reaches",
+                        module.path, publish.line, publish.name
                     ));
                 }
             }
@@ -240,15 +229,20 @@ impl Tree<'_> {
     }
 }
 
+const PUBLISH_FNS: &[&str] = &["default", "connect"];
+
+struct Publish {
+    line: usize,
+    name: &'static str,
+}
+
 impl Module {
-    // The stem whose `src/lib.rs` this module is, `crates/<stem>/src/lib.rs`.
     fn entry_stem(&self) -> Option<&str> {
         let stem = self.path.strip_prefix("crates/")?.strip_suffix("/src/lib.rs")?;
         (!stem.is_empty() && !stem.contains('/') && !self.is_common()).then_some(stem)
     }
 
-    // Whether the entry names a part's `handlers()` in its array; the
-    // `Handlers::from` it folds them with is no part's.
+    // Excludes `Handlers::from` and `common` from part handler paths.
     fn registers(&self) -> bool {
         self.mentions.paths().any(|path| {
             let [.., head, last] = path else { return false };
@@ -256,29 +250,27 @@ impl Module {
         })
     }
 
-    fn publishes(&self) -> Option<(usize, &'static str)> {
+    fn publishes(&self) -> Option<Publish> {
         PUBLISH_FNS
             .iter()
-            .filter_map(|&(name, spelled)| {
-                self.mentions.first_path_ending(&["messaging", name]).map(|line| (line, spelled))
+            .filter_map(|&name| {
+                self.mentions
+                    .first_path_ending(&["messaging", name])
+                    .map(|line| Publish { line, name })
             })
-            .min_by_key(|(line, _)| *line)
+            .min_by_key(|publish| publish.line)
     }
 
     fn exposes(&self, name: &str) -> Option<usize> {
         syntax::pub_fn(self.file()?, name)
     }
 
-    // The part this module is where it stands directly under `prefix`, the
-    // stem's `src/`, as `<part>.rs`; the entry and a file deeper down are
-    // none.
     pub fn part_under<'m>(&'m self, prefix: &str) -> Option<&'m str> {
         let part = self.path.strip_prefix(prefix)?.strip_suffix(".rs")?;
         (!part.is_empty() && !part.contains('/') && part != "lib").then_some(part)
     }
 
-    // Every item of an entry beyond its lists: a `mod` declaration, a `use`,
-    // and the fold `handlers` are the layout's, and anything else a part's.
+    // Inline `mod` blocks and fns other than `handlers()` belong in a part module, not `lib.rs`.
     fn own_items(&self) -> Vec<ItemHead> {
         let Some(file) = self.file() else { return Vec::new() };
         file.items
@@ -292,6 +284,3 @@ impl Module {
             .collect()
     }
 }
-
-const PUBLISH_FNS: &[(&str, &str)] =
-    &[("default", "messaging::default"), ("connect", "messaging::connect")];

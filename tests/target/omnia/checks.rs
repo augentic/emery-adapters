@@ -479,7 +479,7 @@ async fn dangling_crate() {
 // error are refused in favour of `#[derive(Settings)]`, while optional
 // `config::get` reads pass.
 #[tokio::test]
-async fn old_settings() {
+async fn direct_settings() {
     let project = omnia_tree().await;
     scaffold_slice(&project, &omnia_slice()).await;
     let path_constant = "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n";

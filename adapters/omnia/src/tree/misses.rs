@@ -1,45 +1,17 @@
-//! Checks for empty cache misses on constant store keys, single-field `data`
-//! response wrappers, refusals answered `Ok(())`, skips answered as refusals,
-//! and format settings.
+//! Rejects empty cache misses on constant keys, `data` response wrappers, swallowed refusals, and refused skips.
 
-use syn::punctuated::Punctuated;
+use std::fmt;
+
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, Attribute, Expr, ExprCall, ExprIf, ExprMethodCall, ExprReturn, Fields, ImplItemConst,
-    ImplItemFn, Item, ItemConst, ItemFn, ItemStruct, Lit, Local, Macro, Pat, PatGuard, PatIdent,
-    Path, Stmt, Token, TraitItemFn,
+    Arm, Expr, ExprCall, ExprIf, ExprMethodCall, ExprReturn, Fields, ImplItemFn, Item, ItemFn,
+    ItemStruct, Local, Macro, Pat, PatGuard, PatIdent, Path, Stmt, TraitItemFn,
 };
 
-use super::{Module, Tree};
+use super::{Module, REFUSALS, Tree, derives, pat_leads};
 use crate::layout;
 use crate::scaffold::{Scaffold, Skip};
 use crate::syntax::{self, path_ends};
-
-// The error constructors a handler refuses a message through: the macros
-// and the `Error` associated functions of the same names.
-const REFUSALS: &[&str] = &["bad_request", "not_found", "conflict", "server_error", "bad_gateway"];
-
-// The lead of a requirement's comment line above the item that implements it.
-const MARKER_LEAD: &str = "// REQ-";
-
-// The calls that answer an empty collection, each with its spelling.
-const NOTHING: &[(&[&str], &str)] = &[
-    (&["Vec", "new"], "Vec::new()"),
-    (&["HashMap", "new"], "HashMap::new()"),
-    (&["BTreeMap", "new"], "BTreeMap::new()"),
-    (&["HashSet", "new"], "HashSet::new()"),
-    (&["BTreeSet", "new"], "BTreeSet::new()"),
-    (&["Default", "default"], "Default::default()"),
-];
-
-const EMPTY_VEC: &str = "vec![]";
-
-// The arguments of `unwrap_or_else` that default a miss, each with its spelling.
-const DEFAULTED_WITH: &[(&[&str], &str)] = &[
-    (&["Vec", "new"], ".unwrap_or_else(Vec::new)"),
-    (&["HashMap", "new"], ".unwrap_or_else(HashMap::new)"),
-    (&["Default", "default"], ".unwrap_or_else(Default::default)"),
-];
 
 impl Tree<'_> {
     pub fn empty_misses(&self) -> Option<String> {
@@ -64,14 +36,7 @@ impl Tree<'_> {
             .modules
             .iter()
             .filter(|module| !module.is_common())
-            .flat_map(|module| {
-                module.response_wrappers().into_iter().map(move |(number, name)| {
-                    format!(
-                        "{}:{number}: response wrapper struct `{name}` wraps a single `data` field",
-                        module.path
-                    )
-                })
-            })
+            .flat_map(Module::response_wrappers)
             .collect();
         if lines.is_empty() {
             return None;
@@ -104,12 +69,8 @@ impl Tree<'_> {
         ))
     }
 
-    // A requirement whose statement says the message produces no events is
-    // a skip, answered `Ok(())`; code under its marker that constructs a
-    // refusal rejects the delivery instead, which the host records and
-    // redelivers. Held to the stems of the slice that consume a stream: one
-    // laying a consumer, or any where the design lists an inbound stream
-    // for the part.
+    // Held to stems of the slice that consume a stream (laying a consumer or
+    // having a part-level inbound stream in the design).
     pub fn refused_skips(&self, scaffold: &Scaffold) -> Option<String> {
         let skips = scaffold.skips();
         if skips.is_empty() {
@@ -142,30 +103,13 @@ impl Tree<'_> {
             lines.join("\n")
         ))
     }
+}
 
-    pub fn format_settings(&self) -> Option<String> {
-        let mut lines: Vec<String> = self
-            .modules
-            .iter()
-            .flat_map(|module| {
-                module.format_settings().into_iter().map(move |(number, name)| {
-                    format!("{}:{number}: setting `{name}` names a format", module.path)
-                })
-            })
-            .collect();
-        if lines.is_empty() {
-            return None;
-        }
-        lines.sort();
-        Some(format!(
-            "a format is the parser's syntax and never a deployment value: a date or time format \
-             a criterion spells (`DD/MM/YYYY`) is a `const` of the module that parses with it, \
-             holding the parser's own syntax (`\"%d/%m/%Y\"`), and no field of a \
-             `#[derive(Settings)]` struct or setting read through `omnia_sdk::config`; replace \
-             each setting named with that constant through `edit_files`:\n{}",
-            lines.join("\n")
-        ))
-    }
+const MARKER_LEAD: &str = "// REQ-";
+
+struct MarkerRun {
+    line: usize,
+    ids: Vec<String>,
 }
 
 impl Module {
@@ -181,14 +125,6 @@ impl Module {
         swallowed.lines
     }
 
-    fn format_settings(&self) -> Vec<(usize, String)> {
-        let mut settings = Settings::default();
-        if let Some(file) = self.file() {
-            settings.visit_file(file);
-        }
-        settings.found
-    }
-
     fn empty_misses(&self) -> Vec<String> {
         let mut functions = Functions {
             module: self,
@@ -200,19 +136,19 @@ impl Module {
         functions.lines
     }
 
-    fn response_wrappers(&self) -> Vec<(usize, String)> {
-        let mut wrappers = Wrappers::default();
+    fn response_wrappers(&self) -> Vec<String> {
+        let mut wrappers = Wrappers {
+            module: self,
+            lines: Vec::new(),
+        };
         if let Some(file) = self.file() {
             wrappers.visit_file(file);
         }
-        wrappers.found
+        wrappers.lines
     }
 
-    // One finding per run of requirement comments that are all skips: the
-    // first refusal constructed between the run's first line and the next
-    // run or the end of the item the run heads. A run naming a requirement
-    // that is no skip is left alone, since a consumer that also refuses a
-    // malformed message constructs its refusal there.
+    // Runs that mix a skip with a non-skip requirement are left alone, since a
+    // consumer that also rejects malformed messages constructs its refusal there.
     fn refused_skips(&self, skips: &[&Skip]) -> Vec<String> {
         let Some(file) = self.file() else { return Vec::new() };
         let runs = self.marker_runs();
@@ -226,20 +162,22 @@ impl Module {
         refusals.visit_file(file);
         refusals.found.sort();
         let mut lines = Vec::new();
-        for (at, (from, ids)) in runs.iter().enumerate() {
-            let subjects: Vec<&&Skip> =
-                ids.iter().filter_map(|id| skips.iter().find(|skip| skip.id == *id)).collect();
-            if subjects.len() != ids.len() {
+        for (at, run) in runs.iter().enumerate() {
+            let subjects: Vec<&Skip> = run
+                .ids
+                .iter()
+                .filter_map(|id| skips.iter().copied().find(|skip| skip.id == *id))
+                .collect();
+            if subjects.len() != run.ids.len() {
                 continue;
             }
 
-            // the window closes at the next run, or at the item after the
-            // one the run heads
-            let next_run = runs.get(at + 1).map(|(line, _)| *line);
-            let next_item = starts.iter().copied().filter(|start| start > from).nth(1);
+            // close the window at the next run or the following item
+            let next_run = runs.get(at + 1).map(|next| next.line);
+            let next_item = starts.iter().copied().filter(|&start| start > run.line).nth(1);
             let to = [next_run, next_item].into_iter().flatten().min().unwrap_or(usize::MAX);
-            let Some((line, what)) =
-                refusals.found.iter().find(|(line, _)| line > from && *line < to)
+            let Some(refusal) =
+                refusals.found.iter().find(|refusal| refusal.line > run.line && refusal.line < to)
             else {
                 continue;
             };
@@ -249,18 +187,16 @@ impl Module {
                 .collect::<Vec<_>>()
                 .join(", ");
             lines.push(format!(
-                "{}:{line}: {named} answers a refusal (`{what}`) where its statement says the \
+                "{}:{}: {named} answers a refusal (`{}`) where its statement says the \
                  message produces no events",
-                self.path
+                self.path, refusal.line, refusal.what
             ));
         }
         lines
     }
 
-    // The runs of consecutive requirement comment lines, each as its first
-    // line and the ids it names in order.
-    fn marker_runs(&self) -> Vec<(usize, Vec<String>)> {
-        let mut runs: Vec<(usize, Vec<String>)> = Vec::new();
+    fn marker_runs(&self) -> Vec<MarkerRun> {
+        let mut runs: Vec<MarkerRun> = Vec::new();
         let mut last: Option<usize> = None;
         for (index, line) in self.text.lines().enumerate() {
             let number = index + 1;
@@ -268,8 +204,11 @@ impl Module {
             let id =
                 format!("REQ-{}", rest.split(|ch: char| !ch.is_ascii_digit()).next().unwrap_or(""));
             match (last, runs.last_mut()) {
-                (Some(previous), Some((_, ids))) if previous + 1 == number => ids.push(id),
-                _ => runs.push((number, vec![id])),
+                (Some(previous), Some(run)) if previous + 1 == number => run.ids.push(id),
+                _ => runs.push(MarkerRun {
+                    line: number,
+                    ids: vec![id],
+                }),
             }
             last = Some(number);
         }
@@ -277,48 +216,50 @@ impl Module {
     }
 }
 
-// Every refusal a module constructs, at its line: an `Err(..)` call, one
-// of the error macros, or an `Error::<code>(..)` call.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Refusal {
+    line: usize,
+    what: String,
+}
+
 #[derive(Default)]
 struct Refusals {
-    found: Vec<(usize, String)>,
+    found: Vec<Refusal>,
 }
 
 impl<'ast> Visit<'ast> for Refusals {
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         if let Expr::Path(func) = &*node.func {
-            let segments: Vec<String> =
-                func.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
-            let what = match segments.as_slice() {
-                [.., last] if last == "Err" => Some("Err(..)".to_owned()),
-                [.., owner, last] if owner == "Error" && REFUSALS.contains(&last.as_str()) => {
-                    Some(format!("Error::{last}(..)"))
-                }
-                _ => None,
+            let what = if path_ends(&func.path, &["Err"]) {
+                Some("Err(..)".to_owned())
+            } else {
+                REFUSALS
+                    .iter()
+                    .find(|name| path_ends(&func.path, &["Error", name]))
+                    .map(|name| format!("Error::{name}(..)"))
             };
             if let Some(what) = what {
                 let line = syntax::head_line(&node.func).unwrap_or_default();
-                self.found.push((line, what));
+                self.found.push(Refusal { line, what });
             }
         }
         visit::visit_expr_call(self, node);
     }
 
     fn visit_macro(&mut self, node: &'ast Macro) {
-        if let Some(name) = node.path.segments.last().map(|segment| segment.ident.to_string())
-            && REFUSALS.contains(&name.as_str())
+        if let Some(segment) = node.path.segments.last()
+            && REFUSALS.iter().any(|name| segment.ident == name)
         {
-            let line =
-                node.path.segments.last().map_or(0, |segment| syntax::line(segment.ident.span()));
-            self.found.push((line, format!("{name}!")));
+            self.found.push(Refusal {
+                line: syntax::line(segment.ident.span()),
+                what: format!("{}!", segment.ident),
+            });
         }
         visit::visit_macro(self, node);
     }
 }
 
-// A refusal is caught under one of the shapes `Catch::of_*` name; each
-// `Ok(())` within what the catch runs answers it as processed, once per
-// catch standing open around it.
+// Tracks open error-catching blocks so an `Ok(())` inside nested catches reports each.
 struct Swallowed<'m> {
     module: &'m Module,
     open: Vec<Catch>,
@@ -344,37 +285,19 @@ impl<'ast> Visit<'ast> for Swallowed<'_> {
         let Some(init) = &node.init else { return };
         self.visit_expr(&init.expr);
         let Some((_, diverge)) = &init.diverge else { return };
-        let opened = if pat_leads(&node.pat, "Ok") {
-            "`let Ok(..) = .. else` block"
-        } else if pat_leads(&node.pat, "Some") && calls(&init.expr, "ok") {
-            "`.ok() else` block"
+        if let Some(catch) = Catch::from_local(node, &init.expr) {
+            self.caught(catch, |this| this.visit_expr(diverge));
         } else {
-            return self.visit_expr(diverge);
-        };
-        let catch = Catch {
-            opened,
-            line: syntax::line(node.let_token.span),
-        };
-        self.caught(catch, |this| this.visit_expr(diverge));
+            self.visit_expr(diverge);
+        }
     }
 
     fn visit_expr_if(&mut self, node: &'ast ExprIf) {
         self.visit_expr(&node.cond);
-        let opened = match &*node.cond {
-            Expr::Let(bound) if pat_leads(&bound.pat, "Err") => Some("`if let Err(..)` branch"),
-            Expr::Let(_) => None,
-            cond if calls(cond, "is_err") => Some("`is_err()` branch"),
-            _ => None,
-        };
-        match opened {
-            Some(opened) => {
-                let catch = Catch {
-                    opened,
-                    line: syntax::line(node.if_token.span),
-                };
-                self.caught(catch, |this| this.visit_block(&node.then_branch));
-            }
-            None => self.visit_block(&node.then_branch),
+        if let Some(catch) = Catch::from_if(node) {
+            self.caught(catch, |this| this.visit_block(&node.then_branch));
+        } else {
+            self.visit_block(&node.then_branch);
         }
         if let Some((_, otherwise)) = &node.else_branch {
             self.visit_expr(otherwise);
@@ -382,15 +305,11 @@ impl<'ast> Visit<'ast> for Swallowed<'_> {
     }
 
     fn visit_arm(&mut self, node: &'ast Arm) {
-        if !pat_leads(&node.pat, "Err") {
-            return visit::visit_arm(self, node);
+        if let Some(catch) = Catch::from_arm(node) {
+            self.caught(catch, |this| this.visit_expr(&node.body));
+        } else {
+            visit::visit_arm(self, node);
         }
-        let catch = Catch {
-            opened: "`Err(..) =>` arm",
-            line: pat_line(&node.pat)
-                .unwrap_or_else(|| syntax::line(node.fat_arrow_token.spans[0])),
-        };
-        self.caught(catch, |this| this.visit_expr(&node.body));
     }
 
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
@@ -404,7 +323,7 @@ impl<'ast> Visit<'ast> for Swallowed<'_> {
                 };
                 self.lines.push(format!(
                     "{}:{line}: `Ok(())` answers the refusal the {}{opener} caught",
-                    self.module.path, catch.opened
+                    self.module.path, catch.kind
                 ));
             }
         }
@@ -412,23 +331,71 @@ impl<'ast> Visit<'ast> for Swallowed<'_> {
     }
 }
 
-struct Catch {
-    opened: &'static str,
-    line: usize,
+#[derive(Clone, Copy)]
+enum CatchKind {
+    LetOkElse,
+    OkElse,
+    IfLetErr,
+    IsErr,
+    ErrArm,
 }
 
-// Whether `pat` leads with the tuple struct `name`: `Ok(..)`, `Some(..) | None`.
-fn pat_leads(pat: &Pat, name: &str) -> bool {
-    match pat {
-        Pat::TupleStruct(tuple) => path_ends(&tuple.path, &[name]),
-        Pat::Or(or) => or.cases.first().is_some_and(|case| pat_leads(case, name)),
-        Pat::Paren(paren) => pat_leads(&paren.pat, name),
-        Pat::Guard(guard) => pat_leads(&guard.pat, name),
-        _ => false,
+impl fmt::Display for CatchKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LetOkElse => "`let Ok(..) = .. else` block",
+            Self::OkElse => "`.ok() else` block",
+            Self::IfLetErr => "`if let Err(..)` branch",
+            Self::IsErr => "`is_err()` branch",
+            Self::ErrArm => "`Err(..) =>` arm",
+        })
     }
 }
 
-// Whether `expr` calls the method `name` with no arguments anywhere within it.
+#[derive(Clone, Copy)]
+struct Catch {
+    kind: CatchKind,
+    line: usize,
+}
+
+impl Catch {
+    fn from_local(node: &Local, init: &Expr) -> Option<Self> {
+        let kind = if pat_leads(&node.pat, "Ok") {
+            CatchKind::LetOkElse
+        } else if pat_leads(&node.pat, "Some") && calls(init, "ok") {
+            CatchKind::OkElse
+        } else {
+            return None;
+        };
+        Some(Self {
+            kind,
+            line: syntax::line(node.let_token.span),
+        })
+    }
+
+    fn from_if(node: &ExprIf) -> Option<Self> {
+        let kind = match &*node.cond {
+            Expr::Let(bound) if pat_leads(&bound.pat, "Err") => CatchKind::IfLetErr,
+            Expr::Let(_) => return None,
+            cond if calls(cond, "is_err") => CatchKind::IsErr,
+            _ => return None,
+        };
+        Some(Self {
+            kind,
+            line: syntax::line(node.if_token.span),
+        })
+    }
+
+    fn from_arm(node: &Arm) -> Option<Self> {
+        pat_leads(&node.pat, "Err").then(|| Self {
+            kind: CatchKind::ErrArm,
+            line: pat_line(&node.pat)
+                .unwrap_or_else(|| syntax::line(node.fat_arrow_token.spans[0])),
+        })
+    }
+}
+
+// Zero-argument method call anywhere inside `expr`.
 fn calls(expr: &Expr, name: &str) -> bool {
     struct Calls<'n> {
         name: &'n str,
@@ -447,7 +414,6 @@ fn calls(expr: &Expr, name: &str) -> bool {
     calls.found
 }
 
-// The line a pattern starts on, for the shapes a catch opens with.
 fn pat_line(pat: &Pat) -> Option<usize> {
     match pat {
         Pat::TupleStruct(tuple) => {
@@ -460,7 +426,6 @@ fn pat_line(pat: &Pat) -> Option<usize> {
     }
 }
 
-// Whether `call` is `Ok(())`.
 fn is_unit_ok(call: &ExprCall) -> bool {
     let Expr::Path(func) = &*call.func else { return false };
     path_ends(&func.path, &["Ok"])
@@ -468,77 +433,12 @@ fn is_unit_ok(call: &ExprCall) -> bool {
         && matches!(call.args.first(), Some(Expr::Tuple(tuple)) if tuple.elems.is_empty())
 }
 
-// The settings a module reads: a `const KEY: &str = "KEY"` and each field
-// of a `#[derive(Settings)]` struct, keyed as the derive spells it.
-#[derive(Default)]
-struct Settings {
-    found: Vec<(usize, String)>,
+struct Wrappers<'m> {
+    module: &'m Module,
+    lines: Vec<String>,
 }
 
-impl Settings {
-    fn setting(&mut self, line: usize, name: &syn::Ident, expr: &Expr) {
-        let Expr::Lit(literal) = expr else { return };
-        let Lit::Str(value) = &literal.lit else { return };
-        let name = name.to_string();
-        if value.value() == name {
-            self.key(line, name);
-        }
-    }
-
-    fn key(&mut self, line: usize, key: String) {
-        if key.split('_').any(|segment| segment == "FORMAT") {
-            self.found.push((line, key));
-        }
-    }
-}
-
-impl<'ast> Visit<'ast> for Settings {
-    fn visit_item_const(&mut self, node: &'ast ItemConst) {
-        self.setting(syntax::line(node.const_token.span), &node.ident, &node.expr);
-        visit::visit_item_const(self, node);
-    }
-
-    fn visit_impl_item_const(&mut self, node: &'ast ImplItemConst) {
-        self.setting(syntax::line(node.const_token.span), &node.ident, &node.expr);
-        visit::visit_impl_item_const(self, node);
-    }
-
-    fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
-        if !derives(&node.attrs, "Settings") {
-            return;
-        }
-        let prefix = setting_attr(&node.attrs, "prefix").unwrap_or_default();
-        let Fields::Named(fields) = &node.fields else { return };
-        for field in &fields.named {
-            let Some(ident) = &field.ident else { continue };
-            let key = setting_attr(&field.attrs, "key")
-                .unwrap_or_else(|| format!("{prefix}{}", ident.to_string().to_ascii_uppercase()));
-            self.key(syntax::line(ident.span()), key);
-        }
-    }
-}
-
-// The `#[setting(<name> = "..")]` value among `attrs`.
-fn setting_attr(attrs: &[Attribute], name: &str) -> Option<String> {
-    attrs.iter().filter(|attr| attr.path().is_ident("setting")).find_map(|attr| {
-        let mut value = None;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident(name) {
-                let lit: syn::LitStr = meta.value()?.parse()?;
-                value = Some(lit.value());
-            }
-            Ok(())
-        });
-        value
-    })
-}
-
-#[derive(Default)]
-struct Wrappers {
-    found: Vec<(usize, String)>,
-}
-
-impl<'ast> Visit<'ast> for Wrappers {
+impl<'ast> Visit<'ast> for Wrappers<'_> {
     fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
         let Fields::Named(fields) = &node.fields else { return };
         let data = fields.named.len() == 1
@@ -548,21 +448,17 @@ impl<'ast> Visit<'ast> for Wrappers {
                 .and_then(|field| field.ident.as_ref())
                 .is_some_and(|ident| ident == "data");
         if data && derives(&node.attrs, "Deserialize") {
-            self.found.push((syntax::line(node.struct_token.span), node.ident.to_string()));
+            self.lines.push(format!(
+                "{}:{}: response wrapper struct `{}` wraps a single `data` field",
+                self.module.path,
+                syntax::line(node.struct_token.span),
+                node.ident
+            ));
         }
     }
 }
 
-// Whether a `#[derive(..)]` among `attrs` names `name`.
-fn derives(attrs: &[Attribute], name: &str) -> bool {
-    attrs.iter().filter(|attr| attr.path().is_ident("derive")).any(|attr| {
-        attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
-            .is_ok_and(|paths| paths.iter().any(|path| path_ends(path, &[name])))
-    })
-}
-
-// Each function body read for its misses on its own, nested functions
-// among them.
+// Each function body is checked on its own, nested functions included.
 struct Functions<'m> {
     module: &'m Module,
     lines: Vec<String>,
@@ -599,14 +495,11 @@ impl<'ast> Visit<'ast> for Functions<'_> {
     }
 }
 
-// From a read of the store under a constant key to the end of the function,
-// skipping what a hit runs — a `Some(..)` or `Ok(Some(..))` arm, an
-// `if let Some(..)` branch — and ending at a `let Some(..) = .. else`, past
-// which the hit alone runs until the next read, what answers a miss empty
-// is a finding.
+// Tracks statements after a constant-keyed store read, skipping `Some(..)` /
+// `Ok(Some(..))` hit branches and clearing at `let Some(..) = .. else` once the
+// miss has diverged.
 struct Misses<'m> {
     module: &'m Module,
-    // The line of the read whose miss the statements since answer.
     read: Option<usize>,
     lines: Vec<String>,
 }
@@ -660,8 +553,8 @@ impl<'ast> Visit<'ast> for Misses<'_> {
         visit::visit_expr_return(self, node);
     }
 
-    // The receiver first, since a read defaulted where it is made,
-    // `bucket.read(KEY).await?.unwrap_or_default()`, is the receiver.
+    // Visits the receiver first so `bucket.read(KEY).await?.unwrap_or_default()`
+    // records the read before checking `.unwrap_or_default()`.
     fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
         visit::visit_expr_method_call(self, node);
         if let Some(line) = constant_keyed_method_read(node) {
@@ -716,41 +609,33 @@ impl<'ast> Visit<'ast> for Misses<'_> {
     }
 }
 
-// The reads of a store resource that answer `None` on a miss.
-const READS: &[&[&str]] = &[
-    &["Bucket", "read"],
-    &["Bucket", "get_json"],
-    &["Bucket", "get_json_entry"],
-    &["Collection", "read"],
-    &["Collection", "get_json"],
-    &["Container", "read"],
+// Store resource reads that return `None` on a miss.
+const READS: &[(&str, &[&str])] = &[
+    ("Bucket", &["read", "get_json", "get_json_entry"]),
+    ("Collection", &["read", "get_json"]),
+    ("Container", &["read"]),
 ];
 
-const READ_METHODS: &[&str] = &["read", "get_json", "get_json_entry"];
-
-// A `Bucket::read(&bucket, KEY)` under a constant key, and the line it reads
-// at.
 fn constant_keyed_read(call: &ExprCall) -> Option<usize> {
     let Expr::Path(func) = &*call.func else { return None };
-    if !READS.iter().any(|read| path_ends(&func.path, read)) {
+    let is_store_read = READS.iter().any(|&(resource, methods)| {
+        methods.iter().any(|&method| path_ends(&func.path, &[resource, method]))
+    });
+    if !is_store_read || !call.args.iter().skip(1).any(is_constant_key) {
         return None;
     }
-    let keyed = call.args.iter().skip(1).any(is_constant_key);
-    keyed.then(|| syntax::head_line(&call.func)).flatten()
+    syntax::head_line(&call.func)
 }
 
-// A `bucket.read(KEY)` or `.get_json(KEY)` under a constant key, and the
-// line it reads at.
 fn constant_keyed_method_read(call: &ExprMethodCall) -> Option<usize> {
-    let read = READ_METHODS.iter().any(|name| call.method == name);
-    if !read || call.args.len() != 1 || !call.args.first().is_some_and(is_constant_key) {
+    let is_store_read =
+        READS.iter().flat_map(|(_, methods)| *methods).any(|name| call.method == name);
+    if !is_store_read || call.args.len() != 1 || !call.args.first().is_some_and(is_constant_key) {
         return None;
     }
     syntax::head_line(&call.receiver)
 }
 
-// Whether the argument names a `SCREAMING_SNAKE` constant, behind any
-// borrows.
 fn is_constant_key(mut key: &Expr) -> bool {
     while let Expr::Reference(reference) = key {
         key = &reference.expr;
@@ -763,7 +648,6 @@ fn is_constant_key(mut key: &Expr) -> bool {
         && name.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
 }
 
-// A `Some(..)` or `Ok(Some(..))` pattern, which the hit runs under.
 fn is_hit(pat: &Pat) -> bool {
     if pat_leads(pat, "Some") {
         return true;
@@ -779,7 +663,23 @@ fn is_hit(pat: &Pat) -> bool {
     }
 }
 
-// An empty collection answered bare or under `Ok(..)`, spelled.
+const NOTHING: &[(&[&str], &str)] = &[
+    (&["Vec", "new"], "Vec::new()"),
+    (&["HashMap", "new"], "HashMap::new()"),
+    (&["BTreeMap", "new"], "BTreeMap::new()"),
+    (&["HashSet", "new"], "HashSet::new()"),
+    (&["BTreeSet", "new"], "BTreeSet::new()"),
+    (&["Default", "default"], "Default::default()"),
+];
+
+const EMPTY_VEC: &str = "vec![]";
+
+const DEFAULTED_WITH: &[(&[&str], &str)] = &[
+    (&["Vec", "new"], ".unwrap_or_else(Vec::new)"),
+    (&["HashMap", "new"], ".unwrap_or_else(HashMap::new)"),
+    (&["Default", "default"], ".unwrap_or_else(Default::default)"),
+];
+
 fn empty_answer(expr: &Expr) -> Option<String> {
     if let Some(spelling) = nothing(expr) {
         return Some(spelling.to_owned());
@@ -792,7 +692,6 @@ fn empty_answer(expr: &Expr) -> Option<String> {
     call.args.first().and_then(nothing).map(|spelling| format!("Ok({spelling})"))
 }
 
-// An empty collection, spelled as `NOTHING` has it.
 fn nothing(expr: &Expr) -> Option<&'static str> {
     match expr {
         Expr::Call(call) if call.args.is_empty() => {
@@ -809,7 +708,6 @@ fn nothing(expr: &Expr) -> Option<&'static str> {
     }
 }
 
-// A method call that defaults a miss, spelled as `DEFAULTED_WITH` has it.
 fn defaulted(call: &ExprMethodCall) -> Option<&'static str> {
     let arg = match call.args.len() {
         0 => None,
@@ -836,7 +734,7 @@ fn defaulted(call: &ExprMethodCall) -> Option<&'static str> {
     None
 }
 
-// Whether `pat` names `name` anywhere within it: `None`, `Ok(None)`, `Some(..) | None`.
+// Matches `name` anywhere in `pat` (`None`, `Ok(None)`, `Some(..) | None`).
 fn pat_names(pat: &Pat, name: &str) -> bool {
     struct Names<'n> {
         name: &'n str,

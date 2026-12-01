@@ -1,9 +1,9 @@
 //! Holds the lent tree to the layout's rules before a report or verdict is accepted.
 
-mod bounds;
 mod lists;
 mod misses;
 mod process;
+mod settings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -13,14 +13,16 @@ use std::path::Path;
 use emery_sdk::Error;
 use emery_sdk::target::Report;
 use omnia_template::Manifest;
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
-use syn::{Expr, ExprLit, ItemFn, Lit, LitStr, Local, Macro};
+use syn::{Attribute, Expr, ExprLit, ItemFn, Lit, LitStr, Local, Macro, Pat, Token};
 
 use crate::layout::{self, StemCrate, Toml, TopicTable};
 use crate::scaffold::{Gate, Scaffold, Wire, registration};
-use crate::syntax::{self, Mentions, TodoMarker, Unparsed};
+use crate::syntax::{self, Mentions, TodoMarker, Unparsed, path_ends};
 
 const MAX_DIFF_LINES: usize = 24;
+const REFUSALS: &[&str] = &["bad_request", "not_found", "conflict", "server_error", "bad_gateway"];
 
 // Parsed Rust files and stem manifests of a workspace, leaving `start` crates to `simulated_process`.
 pub struct Tree<'a> {
@@ -106,7 +108,7 @@ impl<'a> Tree<'a> {
         findings.extend(self.response_wrappers());
         findings.extend(self.swallowed_rejections());
         findings.extend(self.format_settings());
-        findings.extend(self.old_settings());
+        findings.extend(self.direct_settings());
         Ok(findings)
     }
 
@@ -765,4 +767,22 @@ fn diff_lines(expected: &[&str], actual: &[&str]) -> Vec<String> {
     drift.extend(expected[i..].iter().map(|line| format!("- {line}")));
     drift.extend(actual[j..].iter().map(|line| format!("+ {line}")));
     drift
+}
+
+// Whether `pat` leads with the tuple struct `name`: `Ok(..)`, `Some(..) | None`.
+fn pat_leads(pat: &Pat, name: &str) -> bool {
+    match pat {
+        Pat::TupleStruct(tuple) => path_ends(&tuple.path, &[name]),
+        Pat::Or(or) => or.cases.first().is_some_and(|case| pat_leads(case, name)),
+        Pat::Paren(paren) => pat_leads(&paren.pat, name),
+        Pat::Guard(guard) => pat_leads(&guard.pat, name),
+        _ => false,
+    }
+}
+
+fn derives(attrs: &[Attribute], name: &str) -> bool {
+    attrs.iter().filter(|attr| attr.path().is_ident("derive")).any(|attr| {
+        attr.parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+            .is_ok_and(|paths| paths.iter().any(|path| path_ends(path, &[name])))
+    })
 }
