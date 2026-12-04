@@ -40,14 +40,14 @@ set -a; source .env; set +a
 cargo run --manifest-path ../emery/Cargo.toml -- specify -v --config examples/emery.toml
 cargo run --manifest-path ../emery/Cargo.toml -- show spec --staged
 
-# Seal the candidate into .emery/vcs/repos/omnia on branch emery/<revision>
+# Seal the candidate into .emery/vcs/repos/omnia on the result branch emery/omnia
 cargo run --manifest-path ../emery/Cargo.toml -- apply --config examples/emery.toml
 cargo run --manifest-path ../emery/Cargo.toml -- show spec --config examples/emery.toml
 
 # Build the plan through emery:omnia and inspect the resulting branch
 cargo run --manifest-path ../emery/Cargo.toml -- build -v --config examples/emery.toml
-git -C .emery/vcs/repos/omnia branch --list 'emery/*'
-git -C .emery/vcs/repos/omnia checkout emery/<revision>
+git -C .emery/vcs/repos/omnia log --oneline --first-parent emery/omnia
+git -C .emery/vcs/repos/omnia checkout emery/omnia
 ```
 
 ## Amend
@@ -55,7 +55,9 @@ git -C .emery/vcs/repos/omnia checkout emery/<revision>
 [`amend/emery.toml`](amend/emery.toml) pairs `emery:typescript` (`scope = "whole"`) over `evals/cases/orders/fixture/` with `emery:omnia`:
 
 ```bash
-# Seal the baseline revision from the whole fixture (--fresh if a lineage already exists)
+# Seal the baseline revision from the whole fixture into its own target,
+# `orders`; `specify` drafts into a new target only, so remove
+# .emery/vcs/repos/orders to walk it again
 cargo run --manifest-path ../emery/Cargo.toml -- specify -v --apply --config examples/amend/emery.toml
 
 # Remove `cancel` (lines 67–75) from OrderService so only `place` and `read` remain

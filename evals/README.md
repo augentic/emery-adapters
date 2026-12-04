@@ -132,9 +132,9 @@ Passing `--build [--target <node|omnia>] [--budget <N>] [case|adapter..]` extend
 
 ### How `--build` stages and runs
 
-1. **Isolated target repository per run:** Before each run `N`, the runner writes a `[target]` table in `emery.toml` referencing `eval:<target>@<version>` with `name = "run-N"` and no `repository` URL.
-2. **Sealing (`emery apply`):** `emery apply --config emery.toml` initializes a fresh Git repository at `.emery/vcs/repos/run-N`, commits `spec/{spec,design,plan}.json` as the root `Revision <id>` commit, and creates branch `emery/<revision>`. Logs are saved to `run-N.apply.stdout` and `run-N.apply.stderr`.
-3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/<revision>`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+1. **Isolated target per run:** Before each run `N`'s `emery specify`, the runner writes a `[target]` table in `emery.toml` referencing `eval:<target>@<version>` with `name = "run-N"` and no `repository` URL, so each run specifies against a new target and its candidate is staged for it.
+2. **Sealing (`emery apply`):** `emery apply --config emery.toml` initializes a fresh Git repository at `.emery/vcs/repos/run-N`, commits `spec/{spec,design,plan}.json` as the root `Revision <id>` commit, and points the result branch `emery/run-N` at it. Logs are saved to `run-N.apply.stdout` and `run-N.apply.stderr`.
+3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/run-N`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
 
 ### Toolchain requirements and worker grants
 
@@ -242,11 +242,11 @@ To compare target adapter changes or model settings without re-running `emery sp
 cargo run -p evals -- --rebuild 2026-10-09T18-15-59Z --target omnia express-orders
 ```
 
-The runner clones `.emery/vcs/repos/run-1` at its initial `Revision <id>` commit (without the previous `emery/<revision>` build branch), rewrites `[target]` in `emery.toml` for the selected target adapter, and reuses the source card's specification metrics in the new scorecard.
+The runner clones `.emery/vcs/repos/run-1` at its initial `Revision <id>` commit (without the previous run's result branch `emery/run-1`, so the engine reads the revision at the head on first use), rewrites `[target]` in `emery.toml` for the selected target adapter, and reuses the source card's specification metrics in the new scorecard.
 
 ### Wave-level resume (`--resume --at`)
 
-`--resume <card> --at <wave> [--target <name>] [case|adapter..]` copies the repository from `<card>` and resets the `emery/<revision>` branch to the final commit of `<wave> - 1` before invoking `emery build`:
+`--resume <card> --at <wave> [--target <name>] [case|adapter..]` copies the repository from `<card>` and resets the result branch `emery/run-1` to the final commit of `<wave> - 1` before invoking `emery build`:
 
 ```bash
 cargo run -p evals -- --resume 2026-10-21T06-28-53Z --at 3 --target omnia express-orders

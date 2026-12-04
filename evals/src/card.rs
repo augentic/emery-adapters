@@ -61,7 +61,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
                 ""
             };
             format!(
-                " · RESUME: each plan is `run-1`'s of `target/eval/{card}/`, its label moved to \
+                " · RESUME: each plan is `run-1`'s of `target/eval/{card}/`, its result branch moved to \
                  the last commit of wave {} and built on from wave {wave} ({}){admitted}; the \
                  specify columns and completions repeat that card's",
                 wave - 1,
@@ -713,7 +713,7 @@ fn build_findings(
     Ok(())
 }
 
-// How the build ended: where the label stands, or the failure's code, exit,
+// How the build ended: where the result branch stands, or the failure's code, exit,
 // and first line; then, for a build that resumed, where it resumed from.
 fn build_ending(f: &mut Formatter<'_>, run: &Run, build: &Build, merged: usize) -> fmt::Result {
     let total_slices = build.scheduled_count(run.slices());
@@ -721,7 +721,7 @@ fn build_ending(f: &mut Formatter<'_>, run: &Run, build: &Build, merged: usize) 
     match (&build.failure, build.exit) {
         (_, Some(0)) => {
             let envelope = build.envelope.as_ref();
-            let label = envelope.and_then(|out| out["label"].as_str()).unwrap_or("");
+            let branch = envelope.and_then(|out| out["branch"].as_str()).unwrap_or("");
             let head = envelope.and_then(|out| out["head"].as_str()).unwrap_or("");
             let resumed = if build.rewound.is_some() {
                 build.resumption()
@@ -733,7 +733,7 @@ fn build_ending(f: &mut Formatter<'_>, run: &Run, build: &Build, merged: usize) 
             };
             writeln!(
                 f,
-                "\nBuild: {merged}/{total_slices} slices merged in {} waves in {}s{resumed}; `{label}` at `{}`",
+                "\nBuild: {merged}/{total_slices} slices merged in {} waves in {}s{resumed}; `{branch}` at `{}`",
                 build.waves(),
                 build.wall.as_secs(),
                 short(head),
@@ -765,7 +765,8 @@ fn build_ending(f: &mut Formatter<'_>, run: &Run, build: &Build, merged: usize) 
         };
         writeln!(
             f,
-            "\nResumed from `{}` at wave {}: the label moved to `{}` ({}), the chain naming \
+            "\nResumed from `{}` at wave {}: the result branch moved to `{}` ({}), the chain \
+             naming \
              {slices}; built this run: {}",
             rewound.card,
             rewound.wave,

@@ -4,4 +4,5 @@ path = "../../evals/cases/orders/fixture/"
 scope = "whole"
 
 [target]
+name = "orders"
 adapter = "emery:omnia@0.12.0"
