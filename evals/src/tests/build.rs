@@ -25,7 +25,7 @@ const LANDED: &str = r#"{
   "verified": ["aaaaaaaa", "bbbbbbbb", "cccccccc"],
   "repaired": [2],
   "head": "cccccccc",
-  "label": "emery/feb4bd36",
+  "branch": "emery/target",
   "repository": "./.emery/vcs/repos/target"
 }"#;
 
@@ -163,7 +163,8 @@ fn build_metrics() {
 }
 
 // A run's repository as the engine leaves it: the `Revision` root the
-// head stays on, and the label a build moved over the slices it merged.
+// head stays on, and the result branch a build moved over the slices it
+// merged.
 #[test]
 fn clone_sealed_root() {
     let root = scratch("sealed-root", &[("spec/spec.json", "{}\n")]);
@@ -176,7 +177,7 @@ fn clone_sealed_root() {
     git(&root, &["checkout", "--quiet", "--detach"]).unwrap();
     fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
     commit("Initialise");
-    git(&root, &["branch", "emery/feb4bd36"]).unwrap();
+    git(&root, &["branch", "emery/run-1"]).unwrap();
     git(&root, &["checkout", "--quiet", "main"]).unwrap();
     let project = scratch("sealed-root-rebuilt", &[]);
     let clone = repository(&project, 1);
@@ -186,25 +187,25 @@ fn clone_sealed_root() {
     let branches = git(&clone, &["branch", "--all", "--format=%(refname:short)"]).unwrap();
     let tracked = git(&clone, &["ls-files"]).unwrap();
     let other = clone_root(&root.join("missing"), &repository(&project, 2), "feb4bd36");
-    git(&root, &["reset", "--quiet", "--hard", "emery/feb4bd36"]).unwrap();
+    git(&root, &["reset", "--quiet", "--hard", "emery/run-1"]).unwrap();
     let moved = clone_root(&root, &repository(&project, 3), "feb4bd36");
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&project).unwrap();
 
     assert_eq!(clone, project.join(".emery/vcs/repos/run-1"));
     assert_eq!(subject, "Revision feb4bd36");
-    assert_eq!(branches, "main", "neither the label nor a remote stands in the clone");
+    assert_eq!(branches, "main", "no result branch or remote stands in the clone");
     assert_eq!(tracked, "spec/spec.json");
     assert!(other.is_err(), "a repository nothing sealed is refused");
     let moved = moved.unwrap_err().to_string();
     assert!(moved.contains("holds `Initialise` at its head"), "{moved}");
 }
 
-// `apply` labels the `Revision` commit before `build` runs, and a build
-// that fails in wave 1 before any slice merges leaves only `Initialise`
-// over it in `.emery/vcs/integration`; neither commit is a build's, so
-// the run's history and tree are empty until a slice merges, and an
-// earlier run's integration copy is never read as this run's.
+// `apply` points the result branch at the `Revision` commit before `build`
+// runs, and a build that fails in wave 1 before any slice merges leaves only
+// `Initialise` over it in `.emery/vcs/integration`; neither commit is a
+// build's, so the run's history and tree are empty until a slice merges, and
+// an earlier run's integration copy is never read as this run's.
 #[test]
 fn unbuilt_history() {
     let project = scratch("unbuilt-root", &[]);
@@ -221,9 +222,9 @@ fn unbuilt_history() {
         git(dir, &["init", "--quiet", "--initial-branch=main"]).unwrap();
     }
     commit(&repo1, "spec.json", "Revision aaaaaaaa\n\nRevision: aaaaaaaa");
-    git(&repo1, &["branch", "emery/aaaaaaaa"]).unwrap();
+    git(&repo1, &["branch", "emery/run-1"]).unwrap();
     commit(&repo2, "spec.json", "Revision bbbbbbbb\n\nRevision: bbbbbbbb");
-    git(&repo2, &["branch", "emery/bbbbbbbb"]).unwrap();
+    git(&repo2, &["branch", "emery/run-2"]).unwrap();
     commit(&integration, "spec.json", "Revision aaaaaaaa\n\nRevision: aaaaaaaa");
     commit(&integration, "init.txt", "Initialise");
 
@@ -270,7 +271,7 @@ fn build_failures() {
         + &timed("verify", "ok", 1_000)
         + "2026-10-09T03:53:16Z  INFO emery_sdk::target: verified passed=false failures=2\n\
                        {\n  \"error\": \"verify-failed\",\n  \"message\": \"wave 2 failed; SLICE-002 merged \
-                       in it stays committed in `.emery/vcs/integration`; `emery/feb4` stays at `aaaa`: \
+                       in it stays committed in `.emery/vcs/integration`; `emery/run-1` stays at `aaaa`: \
                        verification failed:\\n- check 2 (tsc): src/orders/index.ts(3,1): error TS2304\\n- \
                        check 3 (npm test): not run\",\n  \"exit-code\": 1\n}\n\
                        2026-10-09T03:53:17Z  INFO omnia_core::runtime::command: wasi:cli/run exited code=1\n";
@@ -400,7 +401,7 @@ const SCHEDULED_ENVELOPE: &str = r#"{
             {"wave": 3, "slices": ["SLICE-003"], "head": "bbbb"}
         ],
         "head": "bbbb",
-        "label": "emery/feb4bd36",
+        "branch": "emery/run-1",
         "repository": "./.emery/vcs/repos/run-1"
     }"#;
 

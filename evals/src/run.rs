@@ -596,6 +596,10 @@ impl Display for Writes {
 pub fn run(
     project: &Path, settings: &Settings, case: &Case, n: usize, rung: Rung, tag: &str,
 ) -> io::Result<Run> {
+    // a build run specifies against a target of its own, new until it seals
+    if let Some(target) = settings.target {
+        retarget(project, settings, target, n)?;
+    }
     let started = Instant::now();
     let rust_log = settings.rust_log(case);
     let output = emery(project, settings, &rust_log, rung, SPECIFY, Turns::Live)?;
@@ -662,10 +666,9 @@ pub fn run(
     // plan
     let revision = envelope.as_ref().and_then(|out| out["revision"].as_str());
     if let Some(revision) = revision
-        && let Some(target) = settings.target
+        && settings.target.is_some()
         && run.passed()
     {
-        retarget(project, settings, target, n)?;
         apply(project, settings, case, tag, revision)?;
         eprintln!("eval: `{}` run {n} building at {}", case.name, settings.build_rung);
         let built = build(project, settings, case, n, tag, revision, run.spec.as_ref())?;

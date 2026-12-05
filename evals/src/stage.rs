@@ -98,16 +98,22 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 pub const TARGET_NAME: &str = "target";
 
 // The repository the engine creates for run `n` of a case, under `[target]
-// name = "run-N"`. One repository per run: `apply` seals a revision over the
-// current one where a repository holds it, so a second run sealing into the
-// first's would build over the first's tree, and a greenfield build needs a
-// repository of its own.
+// name = "run-N"`. One repository per run: `specify` drafts into a new target
+// alone, so a second run specifying against the first's would be refused,
+// and a greenfield build needs a repository of its own.
 pub fn repository(project: &Path, n: usize) -> PathBuf {
     project.join(format!(".emery/vcs/repos/run-{n}"))
 }
 
+// The result branch of run `n`'s target, which `apply` and `build` move in
+// its repository.
+pub fn branch(n: usize) -> String {
+    format!("emery/run-{n}")
+}
+
 // Points the project's `emery.toml` at run `n`'s repository and stages
-// `target`'s component in the store. Both targets scaffold a whole tree, so
+// `target`'s component in the store, before the run's `specify`, so the
+// candidate is staged for that target. Both targets scaffold a whole tree, so
 // no URL is named and `apply` creates the repository beneath the project.
 pub fn retarget(project: &Path, settings: &Settings, target: Target, n: usize) -> io::Result<()> {
     let path = project.join("emery.toml");

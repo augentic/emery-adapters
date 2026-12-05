@@ -15,7 +15,8 @@ use crate::plan::format_wave_shape;
 use crate::reference::Reference;
 use crate::run::{Completion, Run, ShellUse, Tokens, completions, tail};
 use crate::stage::{
-    RUN_1, Restaged, SeedRepo, TARGET_NAME, export_tip, git, repository, restaged, seed_drift,
+    RUN_1, Restaged, SeedRepo, TARGET_NAME, branch, export_tip, git, repository, restaged,
+    seed_drift,
 };
 use crate::{Settings, Turns, emery};
 
@@ -124,11 +125,11 @@ pub fn build(
 // clones and working copies, the repository the earlier run sealed and built
 // into, and the earlier build's files; that repository is cloned at its root
 // commit alone, the `Revision` commit holding the three documents, so the
-// engine reads the revision from the head's tree, finds no label, and builds
-// every slice over the root; the `[target]` table of `emery.toml` is
-// rewritten for this invocation's target; and the run's specify is read back
-// from the files the earlier run kept, exactly as `run` read them, so the
-// card's specify columns repeat the source card's.
+// engine finds no result branch yet, reads the revision from the head's tree
+// as on first use, and builds every slice over the root; the `[target]` table
+// of `emery.toml` is rewritten for this invocation's target; and the run's
+// specify is read back from the files the earlier run kept, exactly as `run`
+// read them, so the card's specify columns repeat the source card's.
 pub fn rebuilt(
     eval_dir: &Path, card: &str, card_name: &str, case: &Case, settings: &Settings,
 ) -> io::Result<Run> {
@@ -142,22 +143,22 @@ pub fn rebuilt(
     Ok(run)
 }
 
-// Builds the plan `run-1` of `case` committed under `card` on from `wave`.
-// The staged project is copied as `rebuilt` copies it, with the repository
-// the earlier build created, and the label `emery/<revision>` in it is moved
-// to the last commit of wave `wave - 1`, a merge of that wave or its seal,
-// so the engine resumes there: the slices the chain names are not built
-// again, the plan's other slices are built in waves over that tree, and the
-// first slice this invocation's model builds is one of `wave`'s. A slice of
-// an earlier wave that merged nothing is not in the chain, so the engine
-// would build it again, a wave of its own verified again before `wave`'s
-// slice; every such slice but the first is sealed over the moved label as
-// an empty commit under the engine's own message, so one seed verify stands
-// before the slice. Before the label is moved, the component's template is
-// read against the tree at that commit for the `omnia` target, and a seed
-// the template has moved under is refused with the drift unless `drifted`
-// admits it. The run records the card, the wave, the commit resumed from,
-// and the slices resumed, the sealed ones among them.
+// Builds the plan `run-1` of `case` committed under `card` on from `wave`. The
+// staged project is copied as `rebuilt` copies it, with the repository the
+// earlier build created, and the result branch `emery/run-1` in it is moved to
+// the last commit of wave `wave - 1`, a merge of that wave or its seal, so the
+// engine resumes there: the slices the chain names are not built again, the
+// plan's other slices are built in waves over that tree, and the first slice
+// this invocation's model builds is one of `wave`'s. A slice of an earlier
+// wave that merged nothing is not in the chain, so the engine would build it
+// again, a wave of its own verified again before `wave`'s slice; every such
+// slice but the first is sealed over the moved branch as an empty commit under
+// the engine's own message, so one seed verify stands before the slice. Before
+// the branch is moved, the component's template is read against the tree at
+// that commit for the `omnia` target, and a seed the template has moved under
+// is refused with the drift unless `drifted` admits it. The run records the
+// card, the wave, the commit resumed from, and the slices resumed, the sealed
+// ones among them.
 pub fn resumed(
     eval_dir: &Path, card: &str, wave: usize, drifted: bool, card_name: &str, case: &Case,
     settings: &Settings,
@@ -168,7 +169,7 @@ pub fn resumed(
         mut run,
     } = restaged(eval_dir, card, card_name, case, settings, SeedRepo::ExistingChain)?;
     let repository = repository(&project, 1);
-    let label = format!("emery/{revision}");
+    let label = branch(1);
     let chain = log(&repository, &format!("refs/heads/{label}"));
     if chain.is_empty() {
         return Err(io::Error::other(format!(
@@ -235,7 +236,7 @@ pub fn resumed(
         let commit = git(&repository, &["commit-tree", &tree, "-p", &head, "-m", &message])?;
         git(&repository, &["update-ref", &format!("refs/heads/{label}"), &commit])?;
         eprintln!(
-            "eval: `{}` sealed `{} {}` of wave {} over the label, merged as nothing",
+            "eval: `{}` sealed `{} {}` of wave {} over the result branch, merged as nothing",
             case.name, slice.id, slice.name, slice.wave
         );
         slices.push(slice.id.clone());
@@ -282,7 +283,8 @@ pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, Str
     let build = Build::recorded(project, N, RUN_1, Target::Omnia, revision)?;
     let tree = Tree::left(project, N, revision, &build).ok_or_else(|| {
         io::Error::other(format!(
-            "`{RUN_1}` left no tree: its build set no label and no integration copy of its own stands"
+            "`{RUN_1}` left no tree: its build moved no result branch and no integration copy of \
+             its own stands"
         ))
     })?;
 
@@ -323,8 +325,8 @@ pub struct Build {
     // the failure envelope the binary wrote among its log lines
     pub failure: Option<Failure>,
     pub completions: Vec<Completion>,
-    // the first-parent chain the build left, newest first: the label the
-    // run set, or the integration copy a failed run left behind
+    // the first-parent chain the build left, newest first: the result branch
+    // the run moved, or the integration copy a failed run left behind
     pub history: Vec<Landed>,
     pub tail: String,
     // the host's own pass over the tree the chain stands at; none where the
@@ -748,8 +750,8 @@ pub struct SliceMetrics {
 }
 
 // Where a `--resume` build started: the card whose chain it resumed, the
-// wave it resumed at, the commit the label was moved to, and the slices
-// that chain names, which the engine resumed rather than built.
+// wave it resumed at, the commit the result branch was moved to, and the
+// slices that chain names, which the engine resumed rather than built.
 pub struct Rewound {
     pub card: String,
     pub wave: usize,
@@ -776,7 +778,7 @@ impl Empty {
     // The message the engine seals a slice under, as `emery_engine::vcs::Message`
     // spells it, over `base`: the first line `<id> <name>`, then the nine
     // trailers, every one present, so the engine's resume reads the slice
-    // back from the label's chain.
+    // back from the result branch's chain.
     pub fn message(&self, revision: &str, base: &str) -> String {
         format!(
             "{id} {name}\n\nSlice: {id}\nPart: {part}\nRevision: {revision}\nBudget: \
@@ -1053,14 +1055,14 @@ pub fn failure(stderr: &str) -> Option<Failure> {
 }
 
 // The chain the build of run `n` left, read where it stands: the integration
-// copy a failed run leaves for inspection, else the label a landed run set
-// in the repository the engine created for the run. The project is staged
-// once for every run of a case and the integration copy sits at one path, so
-// the copy standing may be an earlier run's, left by a build that failed
-// after cutting it, when this run's failed before it cut one, and the label
-// `apply` set before the build holds the `Revision` commit alone: either
-// chain is this build's only where it holds a slice merge or a wave seal of
-// this revision. A chain holding neither is empty.
+// copy a failed run leaves for inspection, else the result branch a landed run
+// moved in the repository the engine created for the run. The project is
+// staged once for every run of a case and the integration copy sits at one
+// path, so the copy standing may be an earlier run's, left by a build that
+// failed after cutting it, when this run's failed before it cut one, and the
+// branch `apply` set before the build holds the `Revision` commit alone:
+// either chain is this build's only where it holds a slice merge or a wave
+// seal of this revision. A chain holding neither is empty.
 pub fn history(project: &Path, n: usize, revision: &str) -> Vec<Landed> {
     let integration = project.join(".emery/vcs/integration");
     if integration.is_dir() {
@@ -1073,9 +1075,9 @@ pub fn history(project: &Path, n: usize, revision: &str) -> Vec<Landed> {
     if !repository.is_dir() {
         return Vec::new();
     }
-    let labelled = log(&repository, &format!("refs/heads/emery/{revision}"));
-    if labelled.iter().any(|landed| landed.built(revision)) {
-        return labelled;
+    let result = log(&repository, &format!("refs/heads/{}", branch(n)));
+    if result.iter().any(|landed| landed.built(revision)) {
+        return result;
     }
     Vec::new()
 }
@@ -1125,20 +1127,20 @@ pub fn chain(text: &str) -> Vec<Landed> {
         .collect()
 }
 
-// Where a build left its tree: the label in the repository the engine created
-// for the run once the run landed, else the integration copy's head a failed
-// run leaves, read only where its chain is this run's.
+// Where a build left its tree: the result branch in the repository the engine
+// created for the run once the run landed, else the integration copy's head a
+// failed run leaves, read only where its chain is this run's.
 pub enum Tree {
-    Label { repository: PathBuf, label: String },
+    Branch { repository: PathBuf, branch: String },
     Integration(PathBuf),
 }
 
 impl Tree {
     pub fn left(project: &Path, n: usize, revision: &str, build: &Build) -> Option<Self> {
         if build.landed() {
-            return Some(Self::Label {
+            return Some(Self::Branch {
                 repository: repository(project, n),
-                label: format!("emery/{revision}"),
+                branch: branch(n),
             });
         }
         let integration = project.join(".emery/vcs/integration");
@@ -1147,16 +1149,16 @@ impl Tree {
         {
             return Some(Self::Integration(integration));
         }
-        (!build.history.is_empty()).then(|| Self::Label {
+        (!build.history.is_empty()).then(|| Self::Branch {
             repository: repository(project, n),
-            label: format!("emery/{revision}"),
+            branch: branch(n),
         })
     }
 
     // The repository to read and the tip within it.
     pub fn at(&self) -> (&Path, &str) {
         match self {
-            Self::Label { repository, label } => (repository, label),
+            Self::Branch { repository, branch } => (repository, branch),
             Self::Integration(copy) => (copy, "HEAD"),
         }
     }
@@ -1165,7 +1167,7 @@ impl Tree {
 impl Display for Tree {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Label { label, .. } => write!(f, "the label `{label}`"),
+            Self::Branch { branch, .. } => write!(f, "the result branch `{branch}`"),
             Self::Integration(_) => f.write_str("the integration copy's head"),
         }
     }
