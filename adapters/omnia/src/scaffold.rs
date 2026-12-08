@@ -19,7 +19,7 @@ use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole}
 
 use self::lists::{Lists, Placement, Topics};
 pub use self::reference::{Gate, Inbound, Wire, registration};
-use self::reference::{Idiom, Role, Rules};
+use self::reference::{Homes, Idiom, Role, Rules};
 use self::stem::{Kind, Stem, lines_of};
 pub use self::work::Work;
 use crate::{layout, syntax};
@@ -34,7 +34,9 @@ pub struct Plan {
     lists: Lists,
     roles: BTreeSet<Role>,
     idioms: BTreeSet<Idiom>,
-    wire: Option<Wire>,
+    // Each stem's wire, where the design says its inbound payload is no
+    // JSON.
+    wires: BTreeMap<String, Wire>,
     inbound: Option<Inbound>,
     // The stems the inbound stream holds to a registration whose crate
     // already registers a topic.
@@ -48,6 +50,16 @@ pub struct Plan {
 }
 
 impl Plan {
+    fn wire(&self, stem: &str) -> Option<Wire> {
+        self.wires.get(stem).copied()
+    }
+
+    fn shared_wire<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Option<Wire> {
+        let mut wires = stems.into_iter().map(|stem| self.wire(stem));
+        let first = wires.next()?;
+        wires.all(|wire| wire == first).then_some(first).flatten()
+    }
+
     // Writes each stem's files the tree lacks and adds each placed line to
     // its list, every list written once with its lines in order.
     pub fn write(mut self, root: &Path) -> Result<Scaffold, Error> {
@@ -130,8 +142,6 @@ impl Scaffold {
         let mut topics = Topics::read(root)?;
         let idioms = reference::idioms(work);
         let roles = reference::roles(work);
-        let wire = reference::wire(work);
-        let inbound = reference::inbound(work);
         let route_rules = Rules::read(work);
         let Sorted {
             plans,
@@ -139,6 +149,19 @@ impl Scaffold {
             relaid,
             skips,
         } = Sorted::of(work);
+        let homes: Homes = work
+            .touched
+            .iter()
+            .map(|requirement| {
+                let home = relaid
+                    .iter()
+                    .find(|relaid| relaid.id == requirement.id)
+                    .map_or_else(|| stem_of(requirement).to_owned(), |relaid| relaid.stem.clone());
+                (requirement.id.as_str(), home)
+            })
+            .collect();
+        let wires = reference::wires(work, &homes);
+        let inbound = reference::inbound(work, &homes);
 
         let mut lists = Lists::default();
         let mut stems = Vec::new();
@@ -153,7 +176,7 @@ impl Scaffold {
             resolve_gate(root, &existing, gate, &mut stems)?;
         }
         for stem in &mut stems {
-            stem.extend();
+            stem.extend(&work.retired);
             stem.place_lines(root, &mut lists)?;
         }
         let exports =
@@ -163,7 +186,7 @@ impl Scaffold {
                 Vec::new()
             };
         let consumed = match &inbound {
-            Some(inbound) => consumed(root, inbound, &stems)?,
+            Some(inbound) => consumed(root, inbound)?,
             None => BTreeSet::new(),
         };
         Ok(Plan {
@@ -174,7 +197,7 @@ impl Scaffold {
             lists,
             roles,
             idioms,
-            wire,
+            wires,
             inbound,
             consumed,
             gate,
@@ -230,10 +253,15 @@ impl Scaffold {
         &self.plan.existing
     }
 
-    // The wire format the design says the build's inbound stream carries,
+    // The wire format the design says `stem`'s inbound stream carries,
     // where it is no JSON.
-    pub const fn wire(&self) -> Option<Wire> {
-        self.plan.wire
+    pub fn wire(&self, stem: &str) -> Option<Wire> {
+        self.plan.wire(stem)
+    }
+
+    // The one wire every stem of `stems` carries, where they agree on one.
+    pub fn shared_wire<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Option<Wire> {
+        self.plan.shared_wire(stems)
     }
 
     // The inbound stream the design lists for the build's requirements,
@@ -443,9 +471,9 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
 
 // Stems the inbound stream binds whose crate already registers a topic.
 // Files `syn` refuses register nothing.
-fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<String>, Error> {
+fn consumed(root: &Path, inbound: &Inbound) -> Result<BTreeSet<String>, Error> {
     let mut consumed = BTreeSet::new();
-    for stem in inbound.held(stems.iter().map(Stem::name)) {
+    for stem in &inbound.stems {
         let sources = root.join("crates").join(layout::crate_dir(stem)).join("src");
         for source in layout::sources(&sources)? {
             let text = layout::read(&source)?;

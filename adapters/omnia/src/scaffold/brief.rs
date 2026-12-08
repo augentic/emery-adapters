@@ -31,20 +31,9 @@ impl Scaffold {
         let mut text = String::new();
         for stem in &self.plan.stems {
             stem.brief_files(budget, &mut text);
-            stem.brief_markers(&mut text, self.plan.wire);
+            stem.brief_markers(&mut text, self.plan.wire(stem.name()));
         }
-        if let Some(wire) = self.plan.wire {
-            let _ = writeln!(
-                text,
-                "The design says the inbound stream's payload is {wire}: a consumer this build \
-                 registers goes through `.topic_with(topic::<NAME>, <handler>, decode)` over a \
-                 `{decoder}` of the part that reads the payload through the format's `serde` \
-                 reader{reader}, since `.topic(..)` decodes JSON and refuses every delivery of \
-                 another format.\n",
-                decoder = Wire::decoder("<Input>"),
-                reader = wire.reader()
-            );
-        }
+        self.brief_wires(&mut text);
         self.brief_inbound(&mut text);
         if !self.plan.start.is_empty() {
             let _ = writeln!(
@@ -78,6 +67,39 @@ impl Scaffold {
         text.trim_end().to_owned()
     }
 
+    // The wire each stem's inbound payload carries where it is no JSON,
+    // unqualified where every stem of the build carries the one wire.
+    fn brief_wires(&self, text: &mut String) {
+        let stems: Vec<&str> = self.plan.stems.iter().map(Stem::name).collect();
+        let shared = self.plan.shared_wire(stems.iter().copied());
+        let mut by_wire: Vec<(Wire, Vec<&str>)> = Vec::new();
+        for (stem, wire) in &self.plan.wires {
+            match by_wire.iter_mut().find(|(seen, _)| seen == wire) {
+                Some((_, stems)) => stems.push(stem),
+                None => by_wire.push((*wire, vec![stem])),
+            }
+        }
+        for (wire, stems) in by_wire {
+            let (whose, there) = if shared == Some(wire) {
+                (String::new(), "")
+            } else {
+                let crates: Vec<String> =
+                    stems.iter().map(|stem| format!("`crates/{}/`", crate_dir(stem))).collect();
+                (format!(" in {}", crates.join(" and ")), " there")
+            };
+            let _ = writeln!(
+                text,
+                "The design says the inbound stream's payload{whose} is {wire}: a consumer this \
+                 build registers{there} goes through `.topic_with(topic::<NAME>, <handler>, \
+                 decode)` over a `{decoder}` of the part that reads the payload through the \
+                 format's `serde` reader{reader}, since `.topic(..)` decodes JSON and refuses \
+                 every delivery of another format.\n",
+                decoder = Wire::decoder("<Input>"),
+                reader = wire.reader()
+            );
+        }
+    }
+
     // The inbound stream the design lists for the build's requirements: the
     // stems the bullet holds to a registration and the recipe, and, for a
     // stem whose crate already registers a topic, that the stream is
@@ -87,7 +109,8 @@ impl Scaffold {
         let Some(inbound) = &self.plan.inbound else { return };
         let mut open = Vec::new();
         let mut consumed = Vec::new();
-        for stem in inbound.held(self.plan.stems.iter().map(Stem::name)) {
+        for stem in &inbound.stems {
+            let stem = stem.as_str();
             if self.consumes(stem) {
                 continue;
             }
@@ -111,7 +134,7 @@ impl Scaffold {
                  constant spelling the topic the bullet names for the stream.\n",
                 lead = inbound.lead,
                 crates = crates.join(" or "),
-                registration = registration(self.plan.wire)
+                registration = registration(self.plan.shared_wire(open.iter().copied()))
             );
         }
         for stem in consumed {

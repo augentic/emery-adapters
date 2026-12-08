@@ -399,33 +399,44 @@ impl<'a> Tree<'a> {
         ))
     }
 
+    // Each stem is held to its own wire, so one stem's format never moves
+    // another stem's JSON consumer off the SDK's decoder.
     fn default_decoders(&self, scaffold: &Scaffold) -> Option<String> {
-        let wire = scaffold.wire()?;
         let mut lines = Vec::new();
-        for module in self.parts_of(scaffold) {
-            let Some(file) = module.file() else { continue };
-            for number in syntax::json_registrations(file) {
-                lines.push(format!(
-                    "{}:{number}: `{}` decodes the delivery as JSON, and the design says the \
-                     inbound stream carries {wire}",
-                    module.path,
-                    module.line(number)
-                ));
+        let mut wired = Vec::new();
+        for stem in scaffold.stems() {
+            let Some(wire) = scaffold.wire(stem) else { continue };
+            let prefix = format!("crates/{}/src/", layout::crate_dir(stem));
+            for module in self.modules.iter().filter(|module| module.part_under(&prefix).is_some())
+            {
+                let Some(file) = module.file() else { continue };
+                for number in syntax::json_registrations(file) {
+                    lines.push(format!(
+                        "{}:{number}: `{}` decodes the delivery as JSON, and the design says the \
+                         inbound stream carries {wire}",
+                        module.path,
+                        module.line(number)
+                    ));
+                    wired.push(stem);
+                }
             }
         }
         if lines.is_empty() {
             return None;
         }
         lines.sort();
+        let (carries, reader) = scaffold.shared_wire(wired).map_or_else(
+            || ("the format each line names".to_owned(), String::new()),
+            |wire| (wire.to_string(), wire.reader()),
+        );
         Some(format!(
             "`.topic(topic::<NAME>, <handler>)` registers the SDK's decoder, which reads each \
              delivery as JSON and refuses a payload of any other format as malformed; the \
-             design says this build's inbound stream carries {wire}, so register the consumer \
+             design says this build's inbound stream carries {carries}, so register the consumer \
              through `.topic_with(topic::<NAME>, <handler>, decode)` over a `{decoder}` of the \
              part that reads the payload through the format's `serde` reader{reader}, as the \
              translation's consumed-message row spells it, through `edit_files`:\n{lines}",
             decoder = Wire::decoder("<Input>"),
-            reader = wire.reader(),
             lines = lines.join("\n")
         ))
     }
@@ -435,7 +446,8 @@ impl<'a> Tree<'a> {
     fn unconsumed_streams(&self, scaffold: &Scaffold) -> Option<String> {
         let inbound = scaffold.inbound()?;
         let mut lines = Vec::new();
-        for stem in inbound.held(scaffold.stems()) {
+        let mut open = Vec::new();
+        for stem in &inbound.stems {
             let prefix = format!("crates/{}/src/", layout::crate_dir(stem));
             let own: Vec<&Module> =
                 self.modules.iter().filter(|module| module.path.starts_with(&prefix)).collect();
@@ -452,6 +464,7 @@ impl<'a> Tree<'a> {
                 .and_then(Module::file)
                 .and_then(syntax::handlers_from)
                 .unwrap_or(1);
+            open.push(stem.as_str());
             lines.push(format!(
                 "{entry}:{number}: `Handlers::from([..])` lists no part consuming the inbound \
                  stream the design lists (\"{}\")",
@@ -467,7 +480,7 @@ impl<'a> Tree<'a> {
              these stems: the trigger is the stream's deliveries setting off the requirements its bullet cites, \
              never a route in its place, a `start` crate, or a requirement of the registration's \
              own; {}:\n{}",
-            registration(scaffold.wire()),
+            registration(scaffold.shared_wire(open)),
             lines.join("\n")
         ))
     }

@@ -78,7 +78,8 @@ impl Tree<'_> {
         }
         let mut lines = Vec::new();
         for stem in scaffold.stems() {
-            if !(scaffold.consumes(stem) || scaffold.inbound().is_some()) {
+            let bound = scaffold.inbound().is_some_and(|inbound| inbound.stems.contains(stem));
+            if !(scaffold.consumes(stem) || bound) {
                 continue;
             }
             let own: Vec<&Skip> = skips.iter().filter(|skip| skip.stem == stem).collect();

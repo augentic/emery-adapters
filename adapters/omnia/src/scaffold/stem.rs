@@ -47,6 +47,10 @@ pub struct Stem {
     // The top-level function names already declared in the held module and
     // test file before this build's scaffold extends them.
     held_fns: BTreeSet<String>,
+    // What a whole write keeps of the held module and test file as they
+    // stood before this build, its retirements aside.
+    held_module_keeps: Vec<String>,
+    held_test_keeps: Vec<String>,
 }
 
 impl Stem {
@@ -74,6 +78,8 @@ impl Stem {
             lines: Vec::new(),
             unanchored_registrations: Vec::new(),
             held_fns: BTreeSet::new(),
+            held_module_keeps: Vec::new(),
+            held_test_keeps: Vec::new(),
         }
     }
 
@@ -307,7 +313,13 @@ impl Stem {
 
     // Extends the held module and test file in place, registering new
     // routes and topics in `handlers()` where `syn` locates the chain.
-    pub fn extend(&mut self) {
+    pub fn extend(&mut self, retired: &BTreeSet<String>) {
+        if self.module.held {
+            self.held_module_keeps = syntax::standing_keeps(self.module.text(), retired);
+        }
+        if let Some(tests) = self.tests.as_ref().filter(|file| file.held) {
+            self.held_test_keeps = syntax::standing_keeps(tests.text(), retired);
+        }
         if self.module.held {
             let extended = self.extend_module(self.module.text());
             self.module.extend(extended.text);
@@ -389,13 +401,14 @@ impl Stem {
     }
 
     // Keeps each requirement id and named declaration (`fn read`, `struct
-    // ReadOutput`, `const ORDERS_ID`) so entry and test references resolve.
-    // An unextended held part belongs to an earlier build alone.
+    // ReadOutput`, `const ORDERS_ID`) so entry and test references resolve,
+    // and what a held module held before, so an earlier build's code is
+    // never dropped by a whole write.
     fn module_tokens(&self) -> Vec<String> {
+        let mut tokens = self.held_module_keeps.clone();
         if !self.module.laid() {
-            return Vec::new();
+            return tokens;
         }
-        let mut tokens = Vec::new();
         for handler in &self.handlers {
             tokens.extend(handler.stated.iter().map(|stated| stated.id.clone()));
             tokens.push(format!("fn {}", handler.name));
@@ -433,13 +446,15 @@ impl Stem {
     // Each scenario's requirement id and its test's name, which the check
     // looks the scenario up by.
     fn test_tokens(&self) -> Vec<String> {
-        if !self.tests.as_ref().is_some_and(File::laid) {
-            return Vec::new();
+        let mut tokens = self.held_test_keeps.clone();
+        if self.tests.as_ref().is_some_and(File::laid) {
+            tokens.extend(
+                self.scenarios
+                    .iter()
+                    .flat_map(|test| [test.id.clone(), format!("fn {}", test.name)]),
+            );
         }
-        self.scenarios
-            .iter()
-            .flat_map(|test| [test.id.clone(), format!("fn {}", test.name)])
-            .collect()
+        tokens
     }
 
     // Keyed markers for the gate, handlers, consumers, and functions. An

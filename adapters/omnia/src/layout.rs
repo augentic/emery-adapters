@@ -352,17 +352,7 @@ pub fn named_ids(root: &Path) -> Result<BTreeSet<String>, Error> {
     let mut ids = BTreeSet::new();
     for dir in crates(root)? {
         for source in sources(&root.join("crates").join(dir).join("src"))? {
-            let text = read(&source)?;
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find("REQ-") {
-                let after = &rest[at + 4..];
-                let digits =
-                    after.len() - after.trim_start_matches(|ch: char| ch.is_ascii_digit()).len();
-                if digits > 0 {
-                    ids.insert(format!("REQ-{}", &after[..digits]));
-                }
-                rest = &after[digits..];
-            }
+            ids.extend(syntax::requirement_ids(&read(&source)?));
         }
     }
     Ok(ids)

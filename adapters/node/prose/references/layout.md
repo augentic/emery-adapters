@@ -18,6 +18,7 @@ src/
     <more>.ts            the module's own files, re-exported from its index
 test/
   <stem>.test.ts         one test per acceptance scenario of the stem's requirements
+  <stem>/<part>.test.ts  a part's tests, for a stem held in parts
 ```
 
 - `<stem>` is the first segment of a requirement's dotted id: `orders` for `orders.create`, `start` for `start.listen`.
@@ -85,7 +86,7 @@ So a stem wires itself into the application by exporting `register` from its own
 
 ## The tests
 
-`test/<stem>.test.ts` over Node's own runner:
+`test/<stem>.test.ts` over Node's own runner, or `test/<stem>/<part>.test.ts` for a part of a stem held in parts:
 
 ```ts
 import { test } from "node:test";

@@ -364,6 +364,64 @@ pub fn item_head(item: &Item) -> Option<ItemHead> {
     })
 }
 
+// What a whole write of a held file keeps of what stood in it: each
+// top-level declaration's head and each requirement id the file names. An
+// item spans from its leading comments and attributes to the next item's,
+// and one naming a requirement in `retired` is kept no more, nor is that id.
+// A file `syn` refuses keeps nothing.
+pub fn standing_keeps(text: &str, retired: &BTreeSet<String>) -> Vec<String> {
+    let Ok(file) = parse(text) else { return Vec::new() };
+    let lines: Vec<&str> = text.lines().collect();
+    let heads: Vec<ItemHead> = file.items.iter().filter_map(item_head).collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(heads.len());
+    for (index, head) in heads.iter().enumerate() {
+        let floor = index.checked_sub(1).map_or(0, |before| heads[before].line);
+        let mut start = head.line.saturating_sub(1).max(floor);
+        while start > floor {
+            let above = lines.get(start - 1).map_or("", |line| line.trim_start());
+            if !(above.starts_with("//") || above.starts_with("#[")) {
+                break;
+            }
+            start -= 1;
+        }
+        starts.push(start);
+    }
+    let mut keeps = Vec::new();
+    for (index, head) in heads.iter().enumerate() {
+        let end = starts.get(index + 1).copied().unwrap_or(lines.len());
+        let span = lines.get(starts[index]..end).unwrap_or_default();
+        if span.iter().any(|line| retired.iter().any(|id| names_id(line, id))) {
+            continue;
+        }
+        if !(head.head.starts_with("impl") || head.head.ends_with('!')) {
+            keeps.push(head.head.clone());
+        }
+    }
+    keeps.extend(requirement_ids(text).into_iter().filter(|id| !retired.contains(id)));
+    keeps
+}
+
+// Whether `line` names `id` whole, so `REQ-1` is not read in `REQ-12`.
+fn names_id(line: &str, id: &str) -> bool {
+    line.match_indices(id)
+        .any(|(at, _)| !line[at + id.len()..].starts_with(|ch: char| ch.is_ascii_digit()))
+}
+
+// Every `REQ-<digits>` id `text` names.
+pub fn requirement_ids(text: &str) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("REQ-") {
+        let after = &rest[at + 4..];
+        let digits = after.len() - after.trim_start_matches(|ch: char| ch.is_ascii_digit()).len();
+        if digits > 0 {
+            ids.insert(format!("REQ-{}", &after[..digits]));
+        }
+        rest = &after[digits..];
+    }
+    ids
+}
+
 pub fn head_line(expr: &Expr) -> Option<usize> {
     match expr {
         Expr::Call(call) => head_line(&call.func),

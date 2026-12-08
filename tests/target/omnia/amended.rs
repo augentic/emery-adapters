@@ -2,7 +2,10 @@ use super::{
     OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER,
     assert_parses, omnia_tree, omnia_work, scaffold_work, scenario,
 };
-use crate::{Edit, OMNIA, ScriptedModel, edit_files, files_under, routed, text, work_for};
+use crate::{
+    Edit, File, OMNIA, Scratch, ScriptedModel, edit_files, files_under, routed, text, work_for,
+    write_files,
+};
 
 // A later build over a stem the tree holds extends the held module and test
 // file in place rather than writing a numbered sibling.
@@ -184,4 +187,77 @@ async fn amended_routes() {
                       was not added: register the handler in the router chain through \
                       `edit_files`.";
     assert!(brief.contains(unanchored), "the brief names the unanchored registration: {brief}");
+}
+
+// A whole write over an extended module keeps what an earlier build left in
+// it: one dropping the earlier handler is refused, unless the assignment
+// retires that handler's requirement.
+#[tokio::test]
+async fn amended_guard() {
+    const MODULE: &str = "crates/orders/src/orders.rs";
+    let report = r#"{"covered": ["REQ-003"], "written": ["crates/orders/src/orders.rs"]}"#;
+    let mut second = work_for(&["orders.count"]);
+    second.requirements[0].id = "REQ-003".to_owned();
+    second.requirements[0].statement = "Counts the orders.".to_owned();
+    let count = "REQ-003 orders.count: the behaviour";
+    let rewritten = |held: &str| {
+        let renamed =
+            held.replace("async fn read(", "async fn fetch(").replace("get(read)", "get(fetch)");
+        format!(
+            "{renamed}\n// REQ-003 orders.count: Counts the orders.\n/// Counts the orders.\n///\n/// \
+             # Errors\n///\n/// As the requirement states.\npub fn count() -> Result<()> {{\n    \
+             Ok(())\n}}\n"
+        )
+    };
+
+    // the earlier handler is the earlier build's, so the write is refused
+    let project = omnia_tree().await;
+    let held = first_build(&project).await;
+    let model = ScriptedModel::answering([report]).calling(
+        0,
+        [
+            write_files([File::new(MODULE, rewritten(&held))]),
+            edit_files([Edit::new(MODULE, count, "pub fn count() -> Result<()> {\n    Ok(())\n}")]),
+        ],
+    );
+    OMNIA.build_work(&project, &model, &second).await.expect("the edited module is accepted");
+    model.assert_exhausted();
+    let refused = model
+        .exchanges()
+        .into_iter()
+        .find(|exchange| exchange.tool == "write_files")
+        .and_then(|exchange| exchange.outcome.err())
+        .expect("the whole write is refused");
+    assert!(
+        refused.contains("drops what the skeleton holds: `fn read`"),
+        "the refusal names the earlier handler: {refused}"
+    );
+    assert!(text(&project, MODULE).contains("async fn read("), "the earlier handler stands");
+
+    // retiring the handler's requirement lets the write drop it
+    let project = omnia_tree().await;
+    let held = first_build(&project).await;
+    let mut retiring = second.clone();
+    retiring.retired = omnia_work().requirements;
+    let model = ScriptedModel::answering([report])
+        .calling(0, [write_files([File::new(MODULE, rewritten(&held))])]);
+    OMNIA.build_work(&project, &model, &retiring).await.expect("the retiring write is accepted");
+    model.assert_exhausted();
+    assert!(!text(&project, MODULE).contains("async fn read("), "the retired handler is gone");
+}
+
+// Builds `omnia_work` over `project` with its markers filled, answering the
+// module it leaves.
+async fn first_build(project: &Scratch) -> String {
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
+    let model = ScriptedModel::answering([report]).calling(
+        0,
+        [edit_files([
+            Edit::new("crates/orders/src/orders.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
+            Edit::new("crates/orders/tests/orders.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+        ])],
+    );
+    OMNIA.build_work(project, &model, &omnia_work()).await.expect("first build builds");
+    model.assert_exhausted();
+    text(project, "crates/orders/src/orders.rs")
 }

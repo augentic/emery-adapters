@@ -24,6 +24,9 @@ pub struct Work {
     // decision under one `##` heading, each citing the requirements it
     // governs, so a paragraph that cites none speaks to every part.
     pub design: String,
+    // The ids of the requirements the assignment retires, whose code a
+    // whole write may drop.
+    pub retired: BTreeSet<String>,
 }
 
 impl Work {
@@ -47,10 +50,17 @@ impl Work {
             .filter(|requirement| !named.contains(&requirement.id))
             .map(|requirement| requirement.id.clone())
             .collect();
+        let retired = assignment
+            .operations
+            .iter()
+            .filter(|operation| matches!(operation, Operation::Retire { .. }))
+            .map(|operation| operation.id().to_owned())
+            .collect();
         Ok(Self {
             touched,
             laid,
             design: design(&assignment.decisions),
+            retired,
         })
     }
 

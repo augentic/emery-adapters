@@ -21,7 +21,7 @@ First, in `$WORKSPACE`, in this order:
 
 Then answer one check per obligation the brief lists:
 
-- **A scenario of an added, changed, or kept requirement:** its test in `test/<stem>.test.ts` passed on the `npm test` run. Name the test, and quote its line of the output. A scenario with no test is failed.
+- **A scenario of an added, changed, or kept requirement:** its test in `test/<stem>.test.ts`, or in `test/<stem>/<part>.test.ts` for a stem held in parts, passed on the `npm test` run. Name the test, and quote its line of the output. A scenario with no test is failed.
 - **A retired requirement:** its behaviour is gone. `grep -rn` the subject and the route or message it served under `src/` and `test/`; anything left standing for it alone is failed.
 - **A decision:** the code of each requirement it governs follows it. Read the module and quote the import or call that shows it.
 

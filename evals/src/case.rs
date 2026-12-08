@@ -233,7 +233,7 @@ impl Behaviour {
     pub fn expected_status(&self) -> Option<String> {
         let status = self.status.as_deref()?;
         if status == CONFLICT {
-            return Some(outcome(Some(UNRESOLVED)));
+            return Some(Outcome::Refused(UNRESOLVED).to_string());
         }
         Some(
             self.loser.as_ref().map_or_else(
@@ -243,14 +243,13 @@ impl Behaviour {
         )
     }
 
-    // Whether a run refused with `code`, or staged where none, reconciled
-    // the behaviour as expected: a `conflict` refused as unresolved, any
-    // other status staged.
-    pub fn decided(&self, code: Option<&str>) -> bool {
+    // Whether a run's outcome reconciled the behaviour as expected: a
+    // `conflict` refused as unresolved, any other status staged.
+    pub fn decided(&self, outcome: Outcome<'_>) -> bool {
         match self.status.as_deref() {
             None => true,
-            Some(CONFLICT) => code == Some(UNRESOLVED),
-            Some(_) => code.is_none(),
+            Some(CONFLICT) => outcome == Outcome::Refused(UNRESOLVED),
+            Some(_) => outcome == Outcome::Staged,
         }
     }
 }
@@ -260,10 +259,24 @@ impl Behaviour {
 const CONFLICT: &str = "conflict";
 const UNRESOLVED: &str = "proposal-unresolved";
 
-// What a run refused with `code`, or staged where none, made of its sources,
-// spelled as `Behaviour::expected_status` spells it.
-pub fn outcome(code: Option<&str>) -> String {
-    code.map_or_else(|| "staged".to_owned(), |code| format!("refused `{code}`"))
+// What one `specify` run made of its sources: a proposal staged and read
+// back, a refusal under the engine's recovery code, or a failure that staged
+// nothing and named no code, a killed run's among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome<'a> {
+    Staged,
+    Refused(&'a str),
+    Failed,
+}
+
+impl Display for Outcome<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Staged => f.write_str("staged"),
+            Self::Refused(code) => write!(f, "refused `{code}`"),
+            Self::Failed => f.write_str("failed with no proposal and no code"),
+        }
+    }
 }
 
 #[derive(Deserialize)]

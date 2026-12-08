@@ -6,7 +6,7 @@ use std::fmt::{self, Display, Formatter};
 use emery_sdk::{Anchor, Claim, ClaimKind};
 use serde_json::Value;
 
-use crate::case::{Behaviour, Case, Expected, ExpectedClaim, ExpectedSurface, Item, outcome};
+use crate::case::{Behaviour, Case, Expected, ExpectedClaim, ExpectedSurface, Item};
 use crate::run::Run;
 
 pub struct Report<'a> {
@@ -364,10 +364,10 @@ pub fn behaviours(expected: &[Behaviour], run: &Run) -> Behaviours {
         let label = behaviour.label();
         if let Some(status) = behaviour.expected_status() {
             graded.status_expected += 1;
-            if behaviour.decided(run.code()) {
+            if behaviour.decided(run.outcome()) {
                 graded.status_met += 1;
             } else {
-                let found = outcome(run.code());
+                let found = run.outcome();
                 graded.status_wrong.push(format!("{label} (expected {status}, got {found})"));
             }
         }

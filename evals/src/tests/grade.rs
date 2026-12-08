@@ -120,6 +120,19 @@ fn behaviour_grading() {
     );
     assert_eq!(graded.met, 0, "a refused run stages no requirement to hold a behaviour");
 
+    // a run killed before it printed an envelope, or one failing with no
+    // code, staged nothing, so it meets neither a divergence nor a conflict
+    for run in [run_from(None, "", None), run_from(Some(3), "thread 'main' panicked\n", None)] {
+        let graded = behaviours(&expected.behaviours, &run);
+        assert_eq!((graded.status_met, graded.status_expected), (0, 2));
+        assert!(
+            graded.status_wrong[0]
+                .contains("expected staged (divergence), got failed with no proposal and no code"),
+            "{:?}",
+            graded.status_wrong
+        );
+    }
+
     let expected = case(
                     "[[source]]\nname = \"docs\"\nadapter = \"documentation\"\nfixture = \"d\"\n\n\
                      [[source]]\nname = \"code\"\nadapter = \"typescript\"\nfixture = \"c\"\n\n\

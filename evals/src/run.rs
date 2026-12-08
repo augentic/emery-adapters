@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::build::{Build, Failure, build, failure, strings};
-use crate::case::{Behaviour, Case, ExpectedClaim};
+use crate::case::{Behaviour, Case, ExpectedClaim, Outcome};
 use crate::grade::{Holders, Stated, citations, cites, held, mechanism, stem, under};
 use crate::stage::retarget;
 use crate::{Rung, Settings, Turns, emery};
@@ -93,6 +93,15 @@ impl Run {
     // The recovery code the engine refused the run with, if it was refused.
     pub fn code(&self) -> Option<&str> {
         self.failure.as_ref().map(|failure| failure.code.as_str())
+    }
+
+    // What the run made of its sources: staged where its proposal was read
+    // back, else refused under the engine's code, else failed.
+    pub fn outcome(&self) -> Outcome<'_> {
+        if self.spec.is_some() {
+            return Outcome::Staged;
+        }
+        self.code().map_or(Outcome::Failed, Outcome::Refused)
     }
 
     // The label of the completion a failed run died in: the one the backend
@@ -650,6 +659,7 @@ fn facts_text(facts: &BTreeMap<String, String>) -> String {
 // spends no turn: the run fails at the first completion, after the facts
 // are logged.
 pub fn facts(project: &Path, settings: &Settings, case: &Case) -> io::Result<String> {
+    retarget(project, settings, 1)?;
     let rust_log = settings.rust_log(case);
     let rung =
         settings.ladder.first().copied().ok_or_else(|| io::Error::other("EVAL_LADDER: no rung"))?;

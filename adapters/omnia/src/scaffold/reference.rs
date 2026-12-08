@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use emery_sdk::target::Requirement;
 use emery_sdk::words;
 
 use super::Work;
@@ -17,7 +18,7 @@ pub use self::idioms::{Idiom, idioms, skips};
 pub use self::passages::{Laid, Needs, passages};
 pub use self::roles::{Role, roles};
 pub use self::rules::{Gate, Rules};
-pub use self::stream::{Inbound, Wire, inbound, registration, wire};
+pub use self::stream::{Homes, Inbound, Wire, inbound, registration, wires};
 
 // The blocks of `text`: the runs of lines between blank lines outside a
 // fence, so a signature's blank lines stay within its block.
@@ -43,12 +44,6 @@ pub fn blocks(text: &str) -> Vec<&str> {
         blocks.push(text[from..].trim_end());
     }
     blocks
-}
-
-// The ids of every requirement the build touches, so it reads what the
-// design says of each.
-fn part_ids(work: &Work) -> BTreeSet<String> {
-    work.ids().map(str::to_owned).collect()
 }
 
 fn spells(text: &str, words: &[&str]) -> bool {
@@ -89,7 +84,13 @@ fn own_words(work: &Work) -> BTreeSet<String> {
 }
 
 fn own_texts(work: &Work) -> impl Iterator<Item = &str> {
-    work.touched.iter().flat_map(|requirement| {
+    texts_of(&work.touched)
+}
+
+fn texts_of<'r>(
+    requirements: impl IntoIterator<Item = &'r Requirement>,
+) -> impl Iterator<Item = &'r str> {
+    requirements.into_iter().flat_map(|requirement| {
         [requirement.subject.as_str(), requirement.statement.as_str()].into_iter().chain(
             requirement.scenarios.iter().flat_map(|scenario| {
                 scenario

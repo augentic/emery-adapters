@@ -13,7 +13,8 @@ use crate::case::Case;
 // and the engine's state and the repositories its runs build in stay with
 // the case — and each adapter's component into the binary's store under the
 // `eval:` reference the project names. Each source's tree sits under its
-// name; each run adds its `[target]` table before it runs.
+// name; each run, and the facts read, adds its `[target]` table before its
+// `specify`, which refuses a project naming no target.
 pub fn stage(dir: &Path, case: &Case, settings: &Settings) -> io::Result<PathBuf> {
     let project = dir.join(&case.name);
     if project.exists() {

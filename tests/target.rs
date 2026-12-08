@@ -230,6 +230,8 @@ struct Work {
     // The ids of `requirements` the base holds already: kept on a first
     // build, else changed.
     held: Vec<String>,
+    // The requirements the base holds that the proposal withdraws.
+    retired: Vec<Requirement>,
     design: String,
 }
 
@@ -251,6 +253,9 @@ impl Work {
                 });
             }
         }
+        operations.extend(self.retired.iter().map(|requirement| Operation::Retire {
+            old: emery_sdk::target::Item::Requirement(requirement.clone()),
+        }));
         operations.extend(decisions.iter().map(|decision| Operation::Add {
             id: decision.id.clone(),
         }));
@@ -365,6 +370,7 @@ fn work_for(subjects: &[&str]) -> Work {
         base: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         requirements,
         held: Vec::new(),
+        retired: Vec::new(),
         design: String::new(),
     }
 }

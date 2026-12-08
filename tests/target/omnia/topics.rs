@@ -774,3 +774,89 @@ async fn assert_function_skip_unchecked() {
     OMNIA.build_work(&project, &model, &functional).await.expect("a function's refusal passes");
     model.assert_exhausted();
 }
+
+// A stream one stem's decision describes as XML holds that stem alone to a
+// decoder: another stem's consumer keeps the SDK's JSON registration.
+#[tokio::test]
+async fn wire_per_stem() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.on-placed", "invoices.on-issued"]);
+    work.requirements[0].trigger = Some(Trigger::Message("order-placed".to_owned()));
+    work.requirements[1].trigger = Some(Trigger::Message("invoice-issued".to_owned()));
+    work.design = XML_STREAM_DESIGN.to_owned();
+    let report = r#"{"covered": ["REQ-001", "REQ-002"], "written": ["crates/orders/src/orders.rs", "crates/invoices/src/invoices.rs"]}"#;
+    let model = ScriptedModel::answering([report]).calling(
+        0,
+        [edit_files([
+            Edit::new(
+                "crates/orders/src/orders.rs",
+                "REQ-001 orders.on-placed: the consumer",
+                "Ok(())",
+            ),
+            Edit::new(
+                "crates/invoices/src/invoices.rs",
+                "REQ-002 invoices.on-issued: the consumer",
+                "Ok(())",
+            ),
+        ])],
+    );
+    let _ = OMNIA.build_work(&project, &model, &work).await;
+    let brief = model.seen().swap_remove(0).messages.swap_remove(0);
+
+    assert!(
+        brief.contains(
+            "The design says the inbound stream's payload in `crates/orders/` is XML: a consumer \
+             this build registers there goes through"
+        ),
+        "the XML stream is the orders stem's: {brief}"
+    );
+    assert!(!brief.contains("in `crates/invoices/` is"), "invoices reads JSON: {brief}");
+    assert!(
+        brief.contains(
+            "Where the payload is not JSON, register it through \
+             `.topic_with(topic::INVOICE_ISSUED, on_on_issued, decode)`"
+        ),
+        "the invoices consumer is told the conditional: {brief}"
+    );
+
+    let correction = correction(&model);
+    assert!(
+        correction.contains("crates/orders/src/orders.rs:")
+            && correction.contains(
+                "decodes the delivery as JSON, and the design says the inbound stream carries XML"
+            ),
+        "the orders consumer is held to a decoder: {correction}"
+    );
+    assert!(
+        !correction.lines().any(|line| {
+            line.starts_with("crates/invoices/") && line.contains("decodes the delivery as JSON")
+        }),
+        "the invoices consumer is not: {correction}"
+    );
+}
+
+// A stream citing a changed requirement binds the stem that holds it, never
+// the other stems of the build.
+#[tokio::test]
+async fn inbound_changed() {
+    let project = omnia_tree().await;
+    project.write(
+        "crates/invoices/src/invoices.rs",
+        "//! REQ-002 invoices.on-issued\n\npub fn on_issued() {}\n",
+    );
+    let mut work = work_for(&["orders.get-id.return-order", "invoices.on-issued"]);
+    work.held = vec!["REQ-002".to_owned()];
+    work.design = "# Design\n\n## APIs and integrations\n\n**Inbound stream (consumer)** — topic \
+                   `invoice-issued` from `KAFKA_SOURCE_TOPIC`; deliveries set off REQ-002.\n"
+        .to_owned();
+    let brief = brief_of(&project, &work).await;
+
+    assert!(
+        brief.contains("so the stream is consumed by a registration in `crates/invoices/`:"),
+        "the stream binds the stem holding its requirement: {brief}"
+    );
+    assert!(
+        !brief.contains("registration in `crates/orders/`"),
+        "the orders stem is not held to it: {brief}"
+    );
+}
