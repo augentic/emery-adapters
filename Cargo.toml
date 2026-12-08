@@ -95,9 +95,7 @@ omnia-wasi-model = "0.39.0"
 omnia-wasi-otel = "0.39.0"
 
 [patch.crates-io]
-# HACK: a temporary sibling override until augentic/emery#482 lands on
-# `main`, when this returns to the `main` branch; CI cannot resolve it.
-emery-sdk = { path = "../../../../../emery/.delta/worktrees/kh92vz2t7err/emery/crates/sdk" }
+emery-sdk = { git = "https://github.com/augentic/emery", branch = "main" }
 
 [profile.release]
 lto = true
