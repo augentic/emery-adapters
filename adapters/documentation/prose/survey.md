@@ -32,7 +32,7 @@ A subject's `anchor` is where the document introduces it, in the claim `path` gr
 
 ## Stems
 
-The stem is the first segment of every `requirement`, `criterion`, and `retire` id the subject's extraction answers, and the engine slices the build plan by it, so two runs over one tree must name the same stems, and two documents about one subject the same one. Derive each by this convention, lowercase kebab-case, and by nothing else:
+The stem is the first segment of every `requirement`, `criterion`, and `retire` id the subject's extraction answers, and a target groups the code it builds by it, so two runs over one tree must name the same stems, and two documents about one subject the same one. Derive each by this convention, lowercase kebab-case, and by nothing else:
 
 - the stem is the **domain noun** for the subject as the documents spell it — the word they use for the thing when they are not heading a section: `orders`, `membership`, `returns`, `password-reset`, `invoices`; plural where the documents say the plural, singular where they say the singular;
 - a heading is a phrase about the noun, and the noun is what is kept: *Resetting a forgotten password* → `password-reset`; *Returning a tool* and *Late returns policy* and *Returns* → `returns`; *Joining Toolshed*, *Membership*, and *Membership eligibility policy* → `membership`; *Signing in* → `sign-in`;
@@ -40,7 +40,7 @@ The stem is the first segment of every `requirement`, `criterion`, and `retire` 
 - a decision record's stem is the thing the decision governs — *Append-only entries* → `entries`; *Idempotent posting* → `posting`; *Amounts in minor units* → `amounts` — not the record's number and not `decisions`;
 - never an operation, a state, or a story of the noun: `orders`, not `order-placement` or `order-cancellation`; `invoices`, not `payments` or `invoice-reminders` — the caller tells the parts apart by the headings you anchor them at;
 - never a file name, a directory name, or a document kind: not `guides`, `reference`, `policies`, `adr`, `stories`, `docs`, `readme`;
-- never the technology's: a page on the secrets the system keeps in one vault is `secrets`, not `key-vault`; a decision record choosing the broker is the thing the events are, `orders` or `events`, not `kafka` — a stem is a slice of the build, whose platform is the target's to choose, as [claims.md](claims.md) has it, and the caller returns a stem naming a technology to rename.
+- never the technology's: a page on the secrets the system keeps in one vault is `secrets`, not `key-vault`; a decision record choosing the broker is the thing the events are, `orders` or `events`, not `kafka` — a stem is a unit of the build, whose platform is the target's to choose, as [claims.md](claims.md) has it, and the caller returns a stem naming a technology to rename.
 
 Subjects on one noun share one stem — the guide, the reference page, and the policy on returns are three subjects under `returns` — and the caller tells them apart by the headings you anchored them at.
 
@@ -108,8 +108,8 @@ Five subjects. The guide and the policy each treat one subject throughout, so ea
 - **Naming every heading.** `## At the counter` and `## Returning late` are parts of returning a tool; a subject is the thing, not each section about it.
 - **Cutting by directory or kind.** `guides/*` is not a subject, nor `policies/*`, nor "the reference"; a subject is what the system does, wherever it is written up.
 - **A stem from a path.** `guides`, `reference`, `adr`, `stories` are where the documents sit, not what they are about.
-- **A stem per heading.** *Returning a tool* and *Late returns policy* are both `returns`; a different stem for each breaks the one subject across two build slices.
-- **A stem per operation or story.** *Placing an order* and *Cancelling an order* are `orders`; *Recording a payment* and *Voiding an invoice* are `invoices`. A stem finer than the thing's noun breaks one subject across build slices and names its parts differently run to run.
+- **A stem per heading.** *Returning a tool* and *Late returns policy* are both `returns`; a different stem for each breaks the one subject across two units of the build.
+- **A stem per operation or story.** *Placing an order* and *Cancelling an order* are `orders`; *Recording a payment* and *Voiding an invoice* are `invoices`. A stem finer than the thing's noun breaks one subject across units of the build and names its parts differently run to run.
 - **Anchoring inside the body.** The anchor is the heading or the first line, where the subject is introduced, not a line that states a rule about it; the rules are the extract call's.
 - **Inventing a subject.** A readme, an index, a glossary, a changelog, a build guide is listed under `unreached`; a tree of nothing else is answered `surfaces: []`.
 - **Extracting.** This call names subjects and nothing else; claims are the extract call's.

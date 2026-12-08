@@ -1,16 +1,16 @@
 //! Renders the scorecard: a row per attempt, its notes, the ladder, and the stability across runs.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter, Write as _};
 
 use emery_sdk::ClaimKind;
 use serde_json::Value;
 
-use crate::build::{Build, Integrated};
+use crate::build::Build;
 use crate::grade::{Attempt, Behaviours, Report, SourceGrade, citations, cited_alike, stem};
 use crate::run::Run;
-use crate::{Again, Backend, Rung, Settings};
+use crate::{Backend, Rung, Settings};
 
 pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, name: &str) -> String {
     let ladder: Vec<String> = settings.ladder.iter().map(Rung::to_string).collect();
@@ -19,60 +19,23 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
         .iter()
         .map(|(adapter, path)| format!("adapter `{adapter}` `{}`", path.display()))
         .collect();
-    let built = settings.target.map_or_else(String::new, |target| {
-        let jobs = settings
-            .jobs
-            .map_or_else(|| "the engine's default".to_owned(), |jobs| format!("`--jobs {jobs}`"));
-        let budget =
-            settings.budget.map_or_else(String::new, |budget| format!(", `--budget {budget}`"));
+    let built = if settings.build {
         format!(
-            " · each landed plan built through `{}` into a repository the engine created under \
-             {jobs}{budget} at {} (`EVAL_BUILD_RUNG`)",
-            target.name(),
+            " · each staged proposal built through `{}` at {} (`EVAL_BUILD_RUNG`)",
+            settings.target.name(),
             settings.build_rung
         )
-    });
+    } else {
+        String::new()
+    };
     let mut budget = String::new();
     for (knob, value) in &settings.knobs {
         let _ = write!(budget, " · `{knob}={value}`");
     }
-    let rebuilt = settings.again.as_ref().map_or_else(String::new, |again| match again {
-        Again::Rebuild { card } => format!(
-            " · REBUILD: each plan is `run-1`'s of `target/eval/{card}/`, built again fresh; the \
-             specify columns and completions repeat that card's"
-        ),
-        Again::Resume { card, wave, drifted } => {
-            let commits: Vec<String> = reports
-                .iter()
-                .filter_map(|report| {
-                    let rewound =
-                        report.runs.first()?.first()?.run.build.as_ref()?.rewound.as_ref()?;
-                    Some(format!(
-                        "`{}` from `{}` ({})",
-                        report.case.name,
-                        short(&rewound.commit),
-                        rewound.subject
-                    ))
-                })
-                .collect();
-            let admitted = if *drifted {
-                "; the seed admitted by `--drifted`, the template having moved under it"
-            } else {
-                ""
-            };
-            format!(
-                " · RESUME: each plan is `run-1`'s of `target/eval/{card}/`, its result branch moved to \
-                 the last commit of wave {} and built on from wave {wave} ({}){admitted}; the \
-                 specify columns and completions repeat that card's",
-                wave - 1,
-                commits.join(", ")
-            )
-        }
-    });
     let mut card = format!(
         "# Eval {started}\n\nmodel `{}` (`{}`) · backend {} · emery `{}` · {} · {} runs per case \
          · ladder {} (`{}`/`{}`, climbed on a `timeout` or `inactive` \
-         completion; the columns are the first rung's){budget}{built}{rebuilt} · runs \
+         completion; the columns are the first rung's){budget}{built} · runs \
          under `target/eval/{name}/`\n",
         settings.model,
         settings.backend.model_var(),
@@ -92,7 +55,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
                 report,
                 ladder: &settings.ladder,
                 backend: settings.backend,
-                built: settings.target.is_some(),
+                built: settings.build,
             }
         );
     }
@@ -100,149 +63,16 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
     card
 }
 
-// A ratio in hundredths as the card spells it, `1.40×`.
-pub fn factor(hundredths: usize) -> String {
-    format!("{}.{:02}×", hundredths / 100, hundredths % 100)
-}
-
 // A commit as the card spells it: its first eight characters.
 pub fn short(commit: &str) -> &str {
     commit.get(..8).unwrap_or(commit)
-}
-
-pub fn plan_shape_section(f: &mut impl fmt::Write, runs: &[Vec<Attempt>]) -> fmt::Result {
-    let relevant: Vec<(bool, &Attempt)> = runs
-        .iter()
-        .flat_map(|attempts| {
-            attempts.iter().enumerate().map(|(index, attempt)| (index > 0, attempt))
-        })
-        .filter(|(_, attempt)| {
-            attempt.run.plan.is_some()
-                || attempt.run.completions.iter().any(|c| c.label == "slicing")
-        })
-        .collect();
-    if relevant.is_empty() {
-        return Ok(());
-    }
-    let legacy = relevant
-        .iter()
-        .any(|(_, attempt)| attempt.run.plan.is_some() && !attempt.grade.plan.uses_edges);
-    let edge_headers = if legacy {
-        "type-backed edges | unbacked edges | unbacked onto start"
-    } else {
-        "derived edges | named edges | onto typeless"
-    };
-    writeln!(
-        f,
-        "\n## Plan shape\n\n\
-         | run | slicing | cap exhausted | parts | waves | widest | merged stems | {edge_headers} |\n\
-         | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
-    )?;
-    for (climbed, attempt) in relevant {
-        let label = if climbed {
-            format!("{} @ {}", attempt.run.n, attempt.run.rung)
-        } else {
-            attempt.run.n.to_string()
-        };
-        let shape = &attempt.grade.plan;
-        let (first, second, third) = if legacy {
-            (shape.type_backed_cell(), shape.unbacked_cell(), shape.unbacked_start)
-        } else {
-            (shape.derived_cell(), shape.named_cell(), shape.onto_typeless)
-        };
-        writeln!(
-            f,
-            "| {label} | {} | {} | {} | {} | {} | {} | {first} | {second} | {third} |",
-            attempt.run.slicing_cell(),
-            attempt.run.cap_exhausted,
-            shape.parts,
-            shape.wave_shape,
-            shape.widest,
-            shape.merged_cell(),
-        )?;
-    }
-    Ok(())
-}
-
-pub fn schedule_section(f: &mut impl fmt::Write, runs: &[Vec<Attempt>]) -> fmt::Result {
-    let built: Vec<(bool, &Attempt, &Build)> = runs
-        .iter()
-        .flat_map(|attempts| {
-            attempts.iter().enumerate().filter_map(|(index, attempt)| {
-                Some((index > 0, attempt, attempt.run.build.as_ref()?))
-            })
-        })
-        .collect();
-    if built.is_empty() {
-        return Ok(());
-    }
-    writeln!(f, "\n## Schedule")?;
-    for (climbed, attempt, build) in built {
-        let label = if climbed {
-            format!("{} @ {}", attempt.run.n, attempt.run.rung)
-        } else {
-            attempt.run.n.to_string()
-        };
-        let metrics = build.slice_metrics(attempt.run.spec.as_ref());
-        let budget_text = match (build.budget, build.budget_source.as_deref()) {
-            (Some(budget), Some(source)) => format!("budget {budget} ({source})"),
-            (Some(budget), None) => format!("budget {budget}"),
-            (None, _) => "budget default".to_owned(),
-        };
-        let over: Vec<String> =
-            build.over_budget().into_iter().map(|slice| format!("`{}`", slice.id)).collect();
-        let over_text = if over.is_empty() {
-            "0 over budget".to_owned()
-        } else {
-            format!("{} over budget ({})", over.len(), over.join(", "))
-        };
-        writeln!(
-            f,
-            "\nRun {label}: {budget_text} · {} slices in {} waves · widest {} · {over_text}\n",
-            metrics.len(),
-            build.schedule_waves(),
-            build.schedule_widest(),
-        )?;
-        if metrics.is_empty() {
-            continue;
-        }
-        writeln!(
-            f,
-            "| slice | part | wave | req | scenarios | over budget | duration | input | cached | output | reasoning |\n\
-             | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
-        )?;
-        for slice in &metrics {
-            let position = if slice.count > 1 {
-                format!(" ({}/{})", slice.index, slice.count)
-            } else {
-                String::new()
-            };
-            let over = if slice.over_budget { "yes" } else { "no" };
-            writeln!(
-                f,
-                "| `{}` `{}`{position} | `{}` | {} | {} | {} | {over} | {}s | {} | {} | {} | {} |",
-                slice.id,
-                slice.name,
-                slice.part,
-                slice.wave,
-                slice.requirements,
-                slice.scenario_count,
-                slice.duration.as_secs(),
-                slice.tokens.input,
-                slice.tokens.cached,
-                slice.tokens.output,
-                slice.tokens.reasoning,
-            )?;
-        }
-    }
-    Ok(())
 }
 
 struct Card<'a> {
     report: &'a Report<'a>,
     ladder: &'a [Rung],
     backend: Backend,
-    // whether the run built each plan, so the rows carry the build columns
+    // whether the run built each proposal, so the rows carry the build columns
     built: bool,
 }
 
@@ -292,7 +122,7 @@ impl Display for Card<'_> {
 
         // one row per run, at the first rung
         let build_columns = if self.built {
-            " built | verified | build wall | speedup | covered | host checks | scenarios named |"
+            " build | build wall | covered | checks | host checks | scenarios named |"
         } else {
             ""
         };
@@ -300,10 +130,10 @@ impl Display for Card<'_> {
             f,
             "| run | exit | wall | completions | input | cached | output | reasoning | claims | \
              req | crit | recall req | recall crit | recall dec | surfaces | stems | behaviours | \
-             conflicts | divergences | unknown | covered | then [unknown] | slices | waves | \
-             design blocks (types) | mechanism | leaks |{build_columns}"
+             added | changed | retired | then [unknown] | decisions | mechanism | leaks |\
+             {build_columns}"
         )?;
-        writeln!(f, "|{}", " --- |".repeat(if self.built { 34 } else { 27 }))?;
+        writeln!(f, "|{}", " --- |".repeat(if self.built { 30 } else { 24 }))?;
         for attempts in runs {
             if let Some(first) = attempts.first() {
                 row(f, first, case.expected.sources.len() > 1)?;
@@ -321,11 +151,6 @@ impl Display for Card<'_> {
             }
         }
 
-        plan_shape_section(f, runs)?;
-        if self.built {
-            schedule_section(f, runs)?;
-        }
-
         // where each run landed on the ladder
         if self.ladder.len() > 1 {
             ladder(f, runs, self.ladder, self.backend)?;
@@ -338,7 +163,6 @@ impl Display for Card<'_> {
 fn row(f: &mut Formatter<'_>, attempt: &Attempt, named: bool) -> fmt::Result {
     let Attempt { run, grade } = attempt;
     let tokens = run.tokens();
-    let (blocks, types) = run.design_blocks();
     let stems = per_source(&grade.sources, named, |source| {
         if source.missing_stems.is_empty() && source.extra_stems.is_empty() {
             "exact".to_owned()
@@ -356,7 +180,7 @@ fn row(f: &mut Formatter<'_>, attempt: &Attempt, named: bool) -> fmt::Result {
     write!(
         f,
         "| {} | {} | {}s | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | \
-         {} | {} | {} | {} | {} | {} | {} ({}) | {mechanism} | {} |",
+         {} | {} | {} | {} | {mechanism} | {} |",
         run.n,
         match (run.exit, run.died_in()) {
             (Some(0), _) => "0".to_owned(),
@@ -379,15 +203,11 @@ fn row(f: &mut Formatter<'_>, attempt: &Attempt, named: bool) -> fmt::Result {
         surfaces,
         stems,
         grade.behaviours,
-        run.status("conflict"),
-        run.status("divergence"),
-        run.status("unknown"),
-        run.covered(),
+        run.changed("add"),
+        run.changed("change"),
+        run.changed("retire"),
         run.unknown_outcomes(),
-        run.slices(),
-        run.waves(),
-        blocks,
-        types,
+        run.decisions(),
         grade.leaks.len(),
     )
 }
@@ -404,51 +224,35 @@ fn per_source(
         .join(" · ")
 }
 
-// The seven build cells after a row's own: what the build merged, verified,
-// took, saved over a serial walk, and covered, then what the host's checks
-// and the tests say of the tree it left; `—` where no plan was built, and
-// in the last two where the build left no tree.
+// The six build cells after a row's own: how the build ended, how long it
+// took, what it covered and the checks its verdict carried, then what the
+// host's checks and the tests say of the candidate it left; `—` where no
+// proposal was built, and in the last two where no candidate stands.
 fn build_cells(f: &mut Formatter<'_>, attempt: &Attempt) -> fmt::Result {
-    let run = &attempt.run;
-    let Some(build) = &run.build else {
-        return write!(f, " — | — | — | — | — | — | — |");
+    let Some(build) = &attempt.run.build else {
+        return write!(f, " — | — | — | — | — | — |");
     };
-    let integrated = build.integrated();
-    let total_slices = build.scheduled_count(run.slices());
-    let total_waves = build.schedule_wave_count(run.wave_count());
-    let resolved = integrated.iter().filter(|slice| !slice.resolved.is_empty()).count();
-    let mut merged = format!("{}/{total_slices}", integrated.len());
-    if resolved > 0 {
-        let _ = write!(merged, " ~{resolved}");
-    }
-    if let Some(code) = build.code() {
-        let _ = write!(merged, " `{code}`");
-    }
-    let verified = format!("{}/{}", build.verified(), build.waves());
+    let ended = build.code().map_or_else(
+        || if build.landed() { "ok".to_owned() } else { "—".to_owned() },
+        |code| format!("`{code}`"),
+    );
     let wall = match build.exit {
         Some(0) => format!("{}s", build.wall.as_secs()),
         Some(code) => format!("{}s exit {code}", build.wall.as_secs()),
         None => format!("{}s killed", build.wall.as_secs()),
     };
-    // a landed build reads against the plan's factor; one that did not says
-    // how far it got, since a partial path compares with nothing
-    let against = match (build.landed(), total_waves) {
-        (_, 0) => String::new(),
-        (true, waves) => format!(" (plan {})", factor(total_slices * 100 / waves)),
-        (false, waves) => format!(" ({} of {waves} waves)", build.waves()),
-    };
-    let speedup = build
-        .speedup()
-        .map_or_else(|| "—".to_owned(), |speedup| format!("{}{against}", factor(speedup)));
     let (covered, all) = build.covered();
+    let checks = if build.landed() {
+        build.checks().len().to_string()
+    } else {
+        let refused = build.verify_failures().len();
+        if refused > 0 { format!("{refused} unmet") } else { "—".to_owned() }
+    };
     let (host, scenarios) = build.fidelity.as_ref().map_or_else(
         || ("—".to_owned(), "—".to_owned()),
         |fidelity| (fidelity.host_cell(), fidelity.scenarios_cell()),
     );
-    write!(
-        f,
-        " {merged} | {verified} | {wall} | {speedup} | {covered}/{all} | {host} | {scenarios} |"
-    )
+    write!(f, " {ended} | {wall} | {covered}/{all} | {checks} | {host} | {scenarios} |")
 }
 
 fn notes(f: &mut Formatter<'_>, attempt: &Attempt, climbed: bool) -> fmt::Result {
@@ -530,7 +334,7 @@ fn notes(f: &mut Formatter<'_>, attempt: &Attempt, climbed: bool) -> fmt::Result
         )?;
     }
     if let Some(build) = &run.build {
-        build_notes(f, run, build)?;
+        build_notes(f, build)?;
     }
 
     Ok(())
@@ -566,73 +370,26 @@ fn mechanism_notes(
     Ok(())
 }
 
-// The build beneath its run: how it ended, each wave's slices as they
-// merged, what the model resolved, what the verify refused, what was left
-// uncovered, the chain the repository holds, and the turns it spent.
-fn build_notes(f: &mut Formatter<'_>, run: &Run, build: &Build) -> fmt::Result {
-    let integrated = build.integrated();
-    let tokens = build.tokens();
-    build_ending(f, run, build, integrated.len())?;
-
-    // each wave's slices, as they merged, and what its verify sealed
-    let waves: BTreeSet<usize> = integrated.iter().map(|slice| slice.wave).collect();
-    let turns = build.wave_turns();
-    let repairs = build.repairs();
-    for wave in waves {
-        let slices: Vec<String> = integrated
-            .iter()
-            .filter(|slice| slice.wave == wave)
-            .map(|slice| {
-                let merged = slice.commit.as_deref().map_or_else(
-                    || "nothing to merge".to_owned(),
-                    |c| format!("merged {}", short(c)),
-                );
-                format!(
-                    "{} {} (covered {}/{}, {} files, {merged})",
-                    slice.id,
-                    slice.name,
-                    slice.covered.len(),
-                    slice.requirements.len(),
-                    slice.files.len()
-                )
-            })
-            .collect();
-        let spent = wave
-            .checked_sub(1)
-            .and_then(|k| turns.get(k))
-            .map_or_else(String::new, |turns| turns.spent(repairs.get(&wave)));
-        writeln!(f, "- wave {wave}: {}{spent}", slices.join(", "))?;
-    }
-    build_findings(f, build, &integrated, &repairs)?;
-
-    // the chain, newest first
-    if !build.history.is_empty() {
-        let lines: Vec<String> = build
-            .history
-            .iter()
-            .map(|landed| {
-                let files = match landed.files.len() {
-                    0 => String::new(),
-                    n => format!(" ({n} files)"),
-                };
-                format!("{} {}{files}", short(&landed.commit), landed.subject)
-            })
-            .collect();
-        writeln!(f, "- history: {}", lines.join(" · "))?;
-    }
+// The build beneath its run: how it ended, what it wrote and left
+// uncovered, the checks its verdict carried or refused, what the host's
+// checks say of the candidate, and the turns it spent.
+fn build_notes(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
+    build_ending(f, build)?;
+    build_findings(f, build)?;
 
     // the turns
+    let tokens = build.tokens();
     writeln!(
         f,
-        "- build turns: {} completions, {} input, {} cached, {} output ({} reasoning); serial {}s, \
-         critical path {}s",
+        "- build turns: {} completions, {} input, {} cached, {} output ({} reasoning); build {}s, \
+         verify {}s",
         build.completions.len(),
         tokens.input,
         tokens.cached,
         tokens.output,
         tokens.reasoning,
-        build.serial().as_secs(),
-        build.critical().as_secs(),
+        build.spent("build").as_secs(),
+        build.spent("verify").as_secs(),
     )?;
     for completion in &build.completions {
         let writes = if completion.writes.any() {
@@ -640,10 +397,21 @@ fn build_notes(f: &mut Formatter<'_>, run: &Run, build: &Build) -> fmt::Result {
         } else {
             String::new()
         };
+        let shell = &completion.shell;
+        let shelled = if shell.calls == 0 {
+            String::new()
+        } else {
+            format!(
+                "; shell {}s over {} calls, {} KB back",
+                shell.time.as_secs(),
+                shell.calls,
+                shell.bytes / 1024
+            )
+        };
         writeln!(
             f,
             "- build completion `{}` {} in {}s: {} input, {} cached, {} output ({} \
-             reasoning){writes}",
+             reasoning){writes}{shelled}",
             completion.label,
             completion.outcome,
             completion.duration.as_secs(),
@@ -657,46 +425,38 @@ fn build_notes(f: &mut Formatter<'_>, run: &Run, build: &Build) -> fmt::Result {
     Ok(())
 }
 
-// What the build's waves left to read: the slices whose merge the model
-// resolved and the paths, the waves the verify repaired and the files each
-// sealed, the verify's refusals, the uncovered ids per slice, and what the
-// host's checks say of the tree.
-fn build_findings(
-    f: &mut Formatter<'_>, build: &Build, integrated: &[Integrated],
-    repairs: &BTreeMap<usize, Vec<String>>,
-) -> fmt::Result {
-    for slice in integrated.iter().filter(|slice| !slice.resolved.is_empty()) {
+// What the build left to read: the paths it wrote, the records it left
+// uncovered, the checks its verdict carried or refused, and what the host's
+// checks say of the candidate.
+fn build_findings(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
+    let written = build.written();
+    if !written.is_empty() {
+        writeln!(f, "- written: {} paths", written.len())?;
+    }
+    let uncovered = build.uncovered();
+    if !uncovered.is_empty() {
+        writeln!(f, "- uncovered: {}", uncovered.join(", "))?;
+    }
+    for check in build.checks() {
+        let scenario =
+            check["scenario"].as_u64().map_or_else(String::new, |n| format!(" scenario {n}"));
         writeln!(
             f,
-            "- resolved: {} at {}, combined by the model and merged again",
-            slice.id,
-            slice.resolved.join(", ")
+            "- check `{}` of {}{scenario}: {}",
+            check["name"].as_str().unwrap_or(""),
+            check["obligation"].as_str().unwrap_or("?"),
+            check["status"].as_str().unwrap_or("?"),
         )?;
-    }
-    let repaired = build.repaired();
-    if !repaired.is_empty() {
-        let waves: Vec<String> = repaired
-            .iter()
-            .map(|wave| match repairs.get(wave) {
-                Some(files) if files.is_empty() => format!("wave {wave} (lock only)"),
-                Some(files) => format!("wave {wave} ({})", files.join(", ")),
-                None => format!("wave {wave}"),
-            })
-            .collect();
-        writeln!(f, "- repaired by the verify: {}", waves.join(", "))?;
     }
     for failure in build.verify_failures() {
         writeln!(f, "- verify refused: {failure}")?;
     }
-    for slice in integrated.iter().filter(|slice| !slice.uncovered().is_empty()) {
-        writeln!(f, "- uncovered: {} {}", slice.id, slice.uncovered().join(", "))?;
-    }
     if let Some(fidelity) = &build.fidelity {
         let agree = match (build.landed(), fidelity.clean()) {
-            (true, true) => "the host's checks agree with the verdicts",
-            (true, false) => "the host's checks disagree with the passed verdicts",
-            (false, true) => "the host's checks pass the tree the run left",
-            (false, false) => "the host's checks fail the tree the run left",
+            (true, true) => "the host's checks agree with the verdict",
+            (true, false) => "the host's checks disagree with the passed verdict",
+            (false, true) => "the host's checks pass the candidate the run left",
+            (false, false) => "the host's checks fail the candidate the run left",
         };
         writeln!(
             f,
@@ -709,73 +469,49 @@ fn build_findings(
         if let Some(comparison) = &fidelity.reference {
             writeln!(f, "- {} (`{}`)", comparison.finding(), fidelity.file)?;
         }
+    } else if build.landed() {
+        writeln!(
+            f,
+            "- host checks: none, a new target's candidate is discarded with its throwaway \
+             repository once its verdict passes"
+        )?;
     }
     Ok(())
 }
 
-// How the build ended: where the result branch stands, or the failure's code, exit,
-// and first line; then, for a build that resumed, where it resumed from.
-fn build_ending(f: &mut Formatter<'_>, run: &Run, build: &Build, merged: usize) -> fmt::Result {
-    let total_slices = build.scheduled_count(run.slices());
+// How the build ended: the candidate it committed, or the failure's code,
+// exit, and first line.
+fn build_ending(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
     let exit = build.exit.map_or_else(|| "killed".to_owned(), |code| format!("exit {code}"));
     match (&build.failure, build.exit) {
         (_, Some(0)) => {
             let envelope = build.envelope.as_ref();
-            let branch = envelope.and_then(|out| out["branch"].as_str()).unwrap_or("");
-            let head = envelope.and_then(|out| out["head"].as_str()).unwrap_or("");
-            let resumed = if build.rewound.is_some() {
-                build.resumption()
-            } else {
-                envelope
-                    .and_then(|out| out["resumed"].as_array())
-                    .filter(|resumed| !resumed.is_empty())
-                    .map_or_else(String::new, |resumed| format!(", {} resumed", resumed.len()))
-            };
+            let candidate = envelope.and_then(|out| out["candidate"].as_str()).unwrap_or("");
+            let (covered, all) = build.covered();
             writeln!(
                 f,
-                "\nBuild: {merged}/{total_slices} slices merged in {} waves in {}s{resumed}; `{branch}` at `{}`",
-                build.waves(),
+                "\nBuild: covered {covered}/{all} in {}s; candidate `{}`, {} checks passed",
                 build.wall.as_secs(),
-                short(head),
-            )?;
+                short(candidate),
+                build.checks().len(),
+            )
         }
         (Some(failure), _) => {
             let first = failure.message.lines().next().unwrap_or("");
             writeln!(
                 f,
-                "\nBuild failed `{}` ({exit}) after {}s, {merged}/{total_slices} slices merged{}: {first}",
+                "\nBuild failed `{}` ({exit}) after {}s: {first}",
                 failure.code,
                 build.wall.as_secs(),
-                build.resumption(),
-            )?;
+            )
         }
         (None, _) => writeln!(
             f,
-            "\nBuild failed ({exit}) after {}s with no envelope{}:\n\n```\n{}\n```",
+            "\nBuild failed ({exit}) after {}s with no envelope:\n\n```\n{}\n```",
             build.wall.as_secs(),
-            build.resumption(),
             build.tail
-        )?,
+        ),
     }
-    if let Some(rewound) = &build.rewound {
-        let slices = if rewound.slices.is_empty() {
-            "no slice".to_owned()
-        } else {
-            rewound.slices.join(", ")
-        };
-        writeln!(
-            f,
-            "\nResumed from `{}` at wave {}: the result branch moved to `{}` ({}), the chain \
-             naming \
-             {slices}; built this run: {}",
-            rewound.card,
-            rewound.wave,
-            short(&rewound.commit),
-            rewound.subject,
-            build.built().iter().map(|slice| slice.id.as_str()).collect::<Vec<_>>().join(", ")
-        )?;
-    }
-    Ok(())
 }
 
 // One source's survey: the surfaces its adapter logged, what it placed
@@ -986,9 +722,8 @@ fn pairwise<'r, T: Ord>(
 // The requirements every pair of runs anchors alike, as one line in the
 // `pairwise` shape: the pairs the engine's re-mine diff would match — the
 // same stem and a cited `path` in common, one to one, the pair sharing the
-// most anchors first — over the requirements the two revisions hold together.
-// Reads the `sources[].path` that `emery show --format json` carries from
-// grammar `4`; a revision stored under an earlier grammar matches none.
+// most anchors first — over the requirements the two proposals hold together,
+// read from the citations `emery show amendment` carries.
 fn anchored(f: &mut Formatter<'_>, runs: &[&Run]) -> fmt::Result {
     let mut cells = Vec::new();
     for (left, first) in runs.iter().enumerate() {

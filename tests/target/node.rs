@@ -1,7 +1,7 @@
-use super::{File, NODE, files_under, scratch, slice, symlink};
+use super::{File, NODE, files_under, scratch, symlink, work};
 
-const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/reading/package.json", "src/orders/reading/index.ts", "src/orders/index.ts", "src/index.ts", "test/orders/reading.test.ts"]}"#;
-const TYPESCRIPT_FAILED: &str = r#"{"passed": false, "failures": ["check 3 (npm test): 1 failing: an order with no items is refused"]}"#;
+const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/package.json", "src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
+const TYPESCRIPT_FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "npm test", "status": "failed", "output": "1 failing: an order is returned by its id"}]}"#;
 
 // The three root files the node target's initialisation scaffolds, as the crate
 // embeds them.
@@ -12,18 +12,17 @@ const NODE_SEED: [(&str, &str); 3] = [
 ];
 
 // The three root files are scaffolded by the initialisation, before the
-// slice's turn, and the slice writes its own directory and lines beside them,
-// reporting none of the root.
+// build's turn, and the build writes the stem's directory and its entry line
+// beside them, reporting none of the root.
 #[tokio::test]
 async fn node() {
     let written = [
-        File::new("src/orders/reading/package.json", "{ \"name\": \"@app/orders-reading\" }\n"),
-        File::new("src/orders/reading/index.ts", "export function getOrder() {}\n"),
-        File::new("src/orders/index.ts", "export * as reading from \"./reading/index.ts\";\n"),
+        File::new("src/orders/package.json", "{ \"name\": \"@app/orders\" }\n"),
+        File::new("src/orders/index.ts", "export function getOrder() {}\n"),
         File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
-        File::new("test/orders/reading.test.ts", "import { test } from \"node:test\";\n"),
+        File::new("test/orders.test.ts", "import { test } from \"node:test\";\n"),
     ];
-    let project = NODE.built(&slice(), &written, &[], TYPESCRIPT_REPORT).await;
+    let project = NODE.built(&work(), &written, &[], TYPESCRIPT_REPORT).await;
 
     for (path, content) in NODE_SEED {
         assert_eq!(
@@ -36,11 +35,6 @@ async fn node() {
         project.read("src/index.ts").as_deref(),
         Some("export * as orders from \"./orders/index.ts\";\n".as_bytes()),
         "the entry holds the stem's one line"
-    );
-    assert_eq!(
-        project.read("src/orders/index.ts").as_deref(),
-        Some("export * as reading from \"./reading/index.ts\";\n".as_bytes()),
-        "the stem's list holds the part's one line"
     );
 }
 
@@ -86,5 +80,5 @@ async fn init() {
 async fn verify() {
     let project = scratch();
     project.write("package.json", "{}");
-    NODE.failed(&project, TYPESCRIPT_FAILED).await;
+    NODE.failed(&project, &work(), TYPESCRIPT_FAILED).await;
 }

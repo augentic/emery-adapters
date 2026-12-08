@@ -3,9 +3,9 @@
 # code refuses only an empty order (L10-L15 against orders.ts#L40-L42), and
 # the doc lets only a pending order be cancelled where the code refuses only
 # a shipped one (L21-L23, L30-L32 against orders.ts#L67-L74). Each is one
-# requirement with two agreement classes of different kinds, so its status
-# is `divergence` with the doc's statement winning and the code's as the
-# loser note. The doc also drops the not-found sentence, so "reading an
+# requirement with two agreement classes of different kinds, a `divergence`
+# the authority rule settles: the run is staged, the doc's statement
+# winning over the code's. The doc also drops the not-found sentence, so "reading an
 # unknown order is not-found" is code-only, and keeps the opaque id, which
 # is doc-only.
 

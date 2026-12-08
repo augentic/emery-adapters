@@ -6,7 +6,7 @@ use std::path::Path;
 
 use emery_sdk::target::capability::{self, Task};
 use emery_sdk::target::{
-    DesignType, MergeRule, MergeStrategy, Outcome, Report, Requirement, Scenario, Slice, Verdict,
+    Assignment, Decision, Operation, Outcome, Report, Requirement, Scenario, Verdict,
 };
 use emery_sdk::{Standing, Trigger, standing};
 use omnia_sdk::command::Response;
@@ -20,8 +20,8 @@ async fn scenario() -> Response {
 
     let args = Arguments::read();
     match &*args.slices() {
-        [] => exercise(&[slice()]).await,
-        ["serial"] => exercise(&[first_serial_slice(), second_serial_slice()]).await,
+        [] => exercise(&[first()]).await,
+        ["amended"] => exercise(&[first(), amended()]).await,
         ["scenario", json] => {
             let task: Task =
                 serde_json::from_str(json).unwrap_or_else(|err| panic!("task JSON: {err}: {json}"));
@@ -45,44 +45,28 @@ async fn scenario() -> Response {
                 Err(error) => failure(error),
             };
         }
-        ["metadata", expected @ ..] => {
-            let declared: Vec<String> = metadata
-                .budget
-                .map(|budget| format!("budget={budget}"))
-                .into_iter()
-                .chain(metadata.merge_rules.iter().map(format_rule))
-                .collect();
-            assert_eq!(
-                declared, expected,
-                "the budget and merge rules the metadata declares, in order"
-            );
-        }
-        other => {
-            panic!(
-                "no argument, `serial`, `scenario <task-json>`, or `metadata [budget=<n>] \
-                 <glob>=<strategy>..`; got {other:?}"
-            )
-        }
+        other => panic!("no argument, `amended`, or `scenario <task-json>`; got {other:?}"),
     }
     Response::success(Vec::new())
 }
 
-async fn exercise(slices: &[Slice]) {
+// The init, then each assignment built and verified in the engine's order.
+async fn exercise(assignments: &[Assignment]) {
     assert_eq!(run(&Task::Init).await, Outcome::Initialised, "an init answers an initialised tree");
 
-    for slice in slices {
-        let outcome = run(&Task::Build(slice.clone())).await;
+    for assignment in assignments {
+        let outcome = run(&Task::Build(assignment.clone())).await;
         let Outcome::Built(report) = outcome else {
             panic!("a build answers a report, not {outcome}");
         };
-        check_report(&report, slice);
-    }
+        check_report(&report, assignment);
 
-    let outcome = run(&Task::Verify).await;
-    let Outcome::Verified(verdict) = outcome else {
-        panic!("a verify answers a verdict, not {outcome}");
-    };
-    check_verdict(&verdict);
+        let outcome = run(&Task::Verify(assignment.clone())).await;
+        let Outcome::Verified(verdict) = outcome else {
+            panic!("a verify answers a verdict, not {outcome}");
+        };
+        check_verdict(&verdict, assignment);
+    }
 }
 
 async fn run(task: &Task) -> Outcome {
@@ -91,8 +75,8 @@ async fn run(task: &Task) -> Outcome {
         .unwrap_or_else(|err| panic!("{task} over the lent workspace failed: {err}"))
 }
 
-fn check_report(report: &Report, slice: &Slice) {
-    let findings = report.findings(slice);
+fn check_report(report: &Report, assignment: &Assignment) {
+    let findings = report.findings(assignment);
     assert!(findings.is_empty(), "report gate findings:\n{}", findings.join("\n"));
     for path in &report.written {
         assert_eq!(
@@ -103,89 +87,77 @@ fn check_report(report: &Report, slice: &Slice) {
     }
 }
 
-fn check_verdict(verdict: &Verdict) {
-    let findings = verdict.findings();
+fn check_verdict(verdict: &Verdict, assignment: &Assignment) {
+    let findings = verdict.findings(assignment);
     assert!(findings.is_empty(), "verdict gate findings:\n{}", findings.join("\n"));
-    assert!(verdict.passed, "the scripted verdict passes");
-}
-
-fn format_rule(rule: &MergeRule) -> String {
-    let strategy = match rule.strategy {
-        MergeStrategy::Union => "union",
-        MergeStrategy::Ours => "ours",
-        MergeStrategy::Theirs => "theirs",
-    };
-    format!("{}={strategy}", rule.paths)
+    let unmet = verdict.unmet(assignment);
+    assert!(unmet.is_empty(), "the scripted verdict meets the assignment:\n{}", unmet.join("\n"));
 }
 
 // One requirement under the `orders` stem, served at a typed route its
-// statement does not spell.
-fn slice() -> Slice {
-    Slice {
-        id: "SLICE-001".to_owned(),
-        part: "PART-001".to_owned(),
-        name: "orders".to_owned(),
-        index: 1,
-        count: 1,
-        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-        requirements: vec![Requirement {
-            id: "REQ-001".to_owned(),
-            subject: "orders.create".to_owned(),
-            statement: vec!["Creates an order from at least one item in the body.".to_owned()],
-            scenarios: vec![Scenario {
-                name: "An order is created".to_owned(),
-                given: vec!["an item".to_owned()],
-                when: "an order is placed with it".to_owned(),
-                then: "the order is answered".to_owned(),
-                and: Vec::new(),
-            }],
-            trigger: Some(Trigger::http("POST /orders").expect("valid route")),
+// statement does not spell, and the decision that governs it, both added to a
+// new target.
+fn first() -> Assignment {
+    Assignment {
+        proposal: "proposal-1".to_owned(),
+        base: None,
+        operations: vec![
+            Operation::Add {
+                id: "REQ-001".to_owned(),
+            },
+            Operation::Add {
+                id: "ADR-001".to_owned(),
+            },
+        ],
+        keep: Vec::new(),
+        requirements: vec![create()],
+        decisions: vec![Decision {
+            id: "ADR-001".to_owned(),
+            title: "Order storage".to_owned(),
+            requirements: vec!["REQ-001".to_owned()],
+            context: "Orders outlive a request.".to_owned(),
+            decision: "Orders are kept in the key-value store.".to_owned(),
         }],
-        types: vec![DesignType {
-            key: "orders.Order".to_owned(),
-            signature: "interface Order { id: string; items: string[] }".to_owned(),
-        }],
-        brief: vec!["Create an order from its items.".to_owned()],
-        spec: "# Specification\n\n## Requirement: orders.create\n\nID: REQ-001\n\nPOST /orders \
-               creates an order from at least one item in the body.\n"
-            .to_owned(),
-        design: "# Design\n\n## Type: orders.Order\n\nAn id and its items.\n".to_owned(),
-        plan: "## Part: orders\n\nID: PART-001\nRequirements: REQ-001\nTypes: orders.Order\n\
-               Depends on: none\n"
-            .to_owned(),
     }
 }
 
-fn first_serial_slice() -> Slice {
-    Slice { count: 2, ..slice() }
+// A later proposal over the first build's commit, adding a read beside the
+// create the tree already holds.
+fn amended() -> Assignment {
+    Assignment {
+        proposal: "proposal-2".to_owned(),
+        base: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+        operations: vec![Operation::Add {
+            id: "REQ-002".to_owned(),
+        }],
+        requirements: vec![
+            create(),
+            Requirement {
+                id: "REQ-002".to_owned(),
+                subject: "orders.read".to_owned(),
+                statement: "Reads an order by its id.".to_owned(),
+                trigger: Some(Trigger::http("GET /orders/{id}").expect("valid route")),
+                scenarios: vec![Scenario {
+                    given: vec!["an order 42".to_owned()],
+                    when: "an order is read by its id".to_owned(),
+                    then: "the order is answered".to_owned(),
+                }],
+            },
+        ],
+        ..first()
+    }
 }
 
-fn second_serial_slice() -> Slice {
-    Slice {
-        id: "SLICE-002".to_owned(),
-        index: 2,
-        count: 2,
-        requirements: vec![Requirement {
-            id: "REQ-002".to_owned(),
-            subject: "orders.read".to_owned(),
-            statement: vec!["Reads an order by its id.".to_owned()],
-            scenarios: vec![Scenario {
-                name: "An order is read".to_owned(),
-                given: vec!["an order 42".to_owned()],
-                when: "GET /orders/42 is called".to_owned(),
-                then: "the order is answered".to_owned(),
-                and: Vec::new(),
-            }],
-            trigger: Some(Trigger::http("GET /orders/{id}").expect("valid route")),
+fn create() -> Requirement {
+    Requirement {
+        id: "REQ-001".to_owned(),
+        subject: "orders.create".to_owned(),
+        statement: "Creates an order from at least one item in the body.".to_owned(),
+        trigger: Some(Trigger::http("POST /orders").expect("valid route")),
+        scenarios: vec![Scenario {
+            given: vec!["an item".to_owned()],
+            when: "an order is placed with it".to_owned(),
+            then: "the order is answered".to_owned(),
         }],
-        types: Vec::new(),
-        brief: vec!["Create and read an order.".to_owned()],
-        spec: "# Specification\n\n## Requirement: orders.read\n\nID: REQ-002\n\nGET /orders/{id} \
-               reads an order by its id.\n"
-            .to_owned(),
-        plan: "## Part: orders\n\nID: PART-001\nRequirements: REQ-001, REQ-002\nTypes: \
-               orders.Order\nDepends on: none\n"
-            .to_owned(),
-        ..slice()
     }
 }

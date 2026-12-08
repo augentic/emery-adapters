@@ -32,7 +32,7 @@ Every adapter is a Rust crate under `adapters/<kind>` that compiles to a standal
 
 ### Source adapters
 
-A source adapter implements the `source-adapter` world (`metadata` and `extract`). During `emery specify` or `emery amend`, the engine invokes `extract` for each configured source and reconciles the returned `Evidence` claims into a unified specification, design, and build plan.
+A source adapter implements the `source-adapter` world (`metadata` and `extract`). During `emery specify`, the engine invokes `extract` for each configured source and reconciles the returned `Evidence` claims into a proposal of the target's next specification (`spec.json`) and design (`design.json`).
 
 | Crate | Source kind | Default rank | What it extracts |
 | --- | --- | --- | --- |
@@ -43,12 +43,12 @@ A source adapter implements the `source-adapter` world (`metadata` and `extract`
 
 ### Target adapters
 
-A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build`, the engine initializes the target layout once, builds each slice in an isolated Git worktree, merges slices using the adapter's merge rules, and verifies each integrated wave.
+A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build`, the engine hands the adapter one assignment: the requirements and decisions the proposal adds, changes, or retires, with the proposed pair as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it, answering one check per obligation.
 
 | Crate | Target output | Layout and verification |
 | --- | --- | --- |
-| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per slice under `src/<stem>/` with `node:test` suites under `test/`. Verifies waves with `npm install`, `npx tsc --noEmit`, and `npm test`. |
-| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies waves with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
+| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per stem under `src/<stem>/` with `node:test` suites under `test/`. Verifies with `npm install`, `npx tsc --noEmit`, and `npm test`. |
+| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.2.0) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
 
 ## Rust test loop
 
@@ -79,20 +79,20 @@ cargo build --workspace --target wasm32-wasip3 --release
 mkdir -p ~/.emery/adapters
 cp target/wasm32-wasip3/release/emery_documentation.wasm ~/.emery/adapters/emery_documentation@0.12.0.wasm
 
-# 3. Extract and stage a specification, then inspect it
+# 3. Extract claims, stage a proposal, then review it
 emery specify --config examples/documentation/emery.toml
-emery show spec --staged
+emery show amendment --config examples/documentation/emery.toml
 ```
 
 ## Graded live eval
 
-The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It runs `emery specify` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery apply` and `emery build` (`--build`) to verify generated code. See [evals/README.md](evals/README.md) for details.
+The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It runs `emery specify` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery build` of each proposal (`--build`) to grade the generated code. See [evals/README.md](evals/README.md) for details.
 
 ```bash
 cargo run -p evals -- orders express-orders                  # grade specific cases
 cargo run -p evals -- python                                 # grade all cases for one source adapter
-cargo run -p evals -- --build express-orders                 # specify, apply, and build through emery:node
-cargo run -p evals -- --build --target omnia express-orders  # specify, apply, and build through emery:omnia
+cargo run -p evals -- --build express-orders                 # specify and build through emery:node
+cargo run -p evals -- --build --target omnia express-orders  # specify and build through emery:omnia
 ```
 
 ## Adapter development loop
@@ -121,7 +121,7 @@ Report bugs or questions in [GitHub Issues](https://github.com/augentic/emery-ad
 ## Further reading
 
 - Contributor setup, prompt rules, engine pinning, and release publishing: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Live walkthrough (`specify`, `apply`, `build`, `amend`): [examples/README.md](examples/README.md)
+- Live walkthrough (`specify`, `show amendment`, `build`): [examples/README.md](examples/README.md)
 - Live evaluation harness and scorecard metrics: [evals/README.md](evals/README.md)
 - Workspace architecture and coding invariants: [AGENTS.md](AGENTS.md)
 

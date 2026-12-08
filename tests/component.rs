@@ -4,11 +4,9 @@
 
 mod support;
 
-use std::collections::BTreeSet;
-
 use emery_sdk::Doc;
 use emery_sdk::survey::{Inventory, Surface};
-use emery_sdk::target::{MergeStrategy, TargetAdapter};
+use emery_sdk::target::TargetAdapter;
 use omnia_test::Seen;
 use omnia_test::host::{Scratch, ScriptedModel, scratch};
 use support::{Edit, File, edit_files, granted, leads, text, write_files};
@@ -25,10 +23,10 @@ const CLAIM: &str =
     r#"{"claims":[{"kind":"requirement","id":"orders.create","statement":"Creates an order."}]}"#;
 
 const REPORT: &str =
-    r#"{"covered": ["REQ-001"], "written": ["src/orders/index.ts", "src/index.ts"]}"#;
-const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
-// The handler and test markers the omnia adapter scaffolds for the slice the
-// driver hands it, and the bodies the scripted turn puts in their place.
+    r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts"]}"#;
+const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
+// The handler and test markers the omnia adapter scaffolds for the assignment
+// the driver hands it, and the bodies the scripted turn puts in their place.
 const OMNIA_HANDLER_MARKER: &str = r#"    let _ = &input;
     todo!("REQ-001 orders.create: the handler")
 "#;
@@ -36,8 +34,8 @@ const OMNIA_HANDLER_FILLED: &str = r#"    let CreateInput {} = input;
     let _ = omnia_sdk::keyvalue::default().await?.read("orders").await?;
     Ok(Json(CreateOutput {}))
 "#;
-const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 An order is created: unfilled"]
-async fn an_order_is_created() {
+const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+async fn an_order_is_placed_with_it() {
     let runtime = boot(backends().await).await;
     let request = Request::post("/orders")
         .header(CONTENT_TYPE, "application/json")
@@ -46,14 +44,19 @@ async fn an_order_is_created() {
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 An order is created: arrange, act, assert")
+    todo!("REQ-001 scenario 1: arrange, act, assert")
 }
 "#;
-const OMNIA_TEST_FILLED: &str = r"async fn an_order_is_created() {
+const OMNIA_TEST_FILLED: &str = r"async fn an_order_is_placed_with_it() {
     assert_eq!(1 + 1, 2);
 }
 ";
-const PASSED: &str = r#"{"passed": true, "failures": []}"#;
+// The verdict meeting the driver's first assignment: the one scenario of
+// `REQ-001` and the decision that governs it.
+const PASSED: &str = r#"{"checks": [
+    {"name": "REQ-001 scenario 1", "obligation": "REQ-001", "scenario": 1, "command": "true", "status": "passed", "output": ""},
+    {"name": "ADR-001 is followed", "obligation": "ADR-001", "command": "true", "status": "passed", "output": ""}
+]}"#;
 
 // The survey answer a surveying adapter's first turn is scripted with: one
 // surface at the anchor that registers it, nothing unreached.
@@ -104,50 +107,9 @@ async fn built<A: TargetAdapter>(
     seen
 }
 
-// Every file the template scaffolds as a list is union-merged; static seed
-// files are not; the glob rules are a stem's manifest and its entry.
-fn omnia_union_rules_follow_template() {
-    let metadata = emery_omnia::Adapter::metadata();
-    let union: Vec<&str> = metadata
-        .rules
-        .iter()
-        .filter(|rule| rule.strategy == MergeStrategy::Union)
-        .map(|rule| rule.paths.as_str())
-        .collect();
-    let listed: BTreeSet<&str> = omnia_template::ENTRIES
-        .iter()
-        .filter(|entry| entry.role == omnia_template::Role::Listed)
-        .map(|entry| entry.path)
-        .collect();
-
-    for path in &listed {
-        assert!(union.contains(path), "the listed `{path}` is merged as a union: {union:?}");
-    }
-    let (globs, plain): (Vec<&str>, Vec<&str>) = union.iter().partition(|rule| rule.contains('*'));
-    assert_eq!(
-        plain.into_iter().collect::<BTreeSet<_>>(),
-        listed,
-        "every union rule over one path is a file the template scaffolds as a list"
-    );
-    assert_eq!(
-        globs,
-        ["crates/*/Cargo.toml", "crates/*/src/lib.rs"],
-        "the glob rules are a stem's manifest and its entry"
-    );
-    for entry in omnia_template::ENTRIES {
-        if entry.role == omnia_template::Role::Static {
-            assert!(
-                !union.contains(&entry.path),
-                "the static `{}` is merged under no rule",
-                entry.path
-            );
-        }
-    }
-}
-
 fn assert_omnia_brief(brief: &str) {
     for needle in [
-        "What the adapter scaffolded for this slice before this turn:",
+        "What the adapter scaffolded for this build before this turn:",
         "cargo check --target wasm32-wasip3",
         "- `crates/orders/build.rs`, `crates/orders/guest.rs`, \
          `crates/orders/tests/support/mod.rs`: scaffolded, the stem's component harness \
@@ -339,26 +301,11 @@ async fn emery_python() {
     );
 }
 
-// The metadata lowers the budget and the merge rules; the init scaffolds the
-// root manifests in the lent tree with no turn, the build writes the mount
-// through `write_files`, its turns carry the worker grant, and its report and
-// the verdict lift back to the driver.
+// The init scaffolds the root manifests in the lent tree with no turn, the
+// build writes the mount through `write_files`, its turns carry the worker
+// grant, and its report and the verdict lift back to the driver.
 #[tokio::test]
 async fn emery_node() {
-    support::build(
-        test_programs::TARGET_EMERY_NODE,
-        &scratch(),
-        &[
-            "metadata",
-            "budget=12",
-            "package-lock.json=ours",
-            "src/index.ts=union",
-            "**/index.ts=union",
-        ],
-        ScriptedModel::default(),
-    )
-    .await;
-
     let project = scratch();
     let written = write_files([
         File::new("src/orders/index.ts", "export function createOrder() {}\n"),
@@ -384,34 +331,15 @@ async fn emery_node() {
     );
 }
 
-// The metadata lowers the budget and the six rules in order; the init
-// scaffolds the template in the lent tree with no turn, the build scaffolds
-// the slice's skeleton from the typed slice the driver lowered — the stem's
-// crate and its lines in the seeded lists — before its turn, the handler from
-// the typed route the driver lowered, which the turn fills with the test
-// through `edit_files`, its turns carry the worker grant, and
-// its report and the verdict lift back to the driver, the verify's check
+// The init scaffolds the template in the lent tree with no turn, the build
+// scaffolds the assignment's skeleton from the typed assignment the driver
+// lowered — the stem's crate and its lines in the seeded lists — before its
+// turn, the handler from the typed route the driver lowered, which the turn
+// fills with the test through `edit_files`, its turns carry the worker grant,
+// and its report and the verdict lift back to the driver, the verify's check
 // finding the static files standing as the template spells them.
 #[tokio::test]
 async fn emery_omnia() {
-    support::build(
-        test_programs::TARGET_EMERY_OMNIA,
-        &scratch(),
-        &[
-            "metadata",
-            "budget=12",
-            "Cargo.lock=ours",
-            "Cargo.toml=union",
-            "src/lib.rs=union",
-            "crates/common/src/topic.rs=union",
-            "crates/*/Cargo.toml=union",
-            "crates/*/src/lib.rs=union",
-        ],
-        ScriptedModel::default(),
-    )
-    .await;
-    omnia_union_rules_follow_template();
-
     let project = scratch();
     let edits = edit_files([
         Edit::new("crates/orders/src/orders.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
@@ -474,12 +402,12 @@ async fn emery_omnia() {
     );
 }
 
-// Two serial slices of one part built over one tree: the first scaffolds the
-// part and lays its owned design type, and the second extends the held module
-// and test file in place with its route, handler, and test without rewriting
-// the first slice's code or creating a numbered module.
+// Two proposals built over one tree: the first scaffolds the stem's part, and
+// the second, adding a read beside the create the code already names, extends
+// the held module and test file in place with its route, handler, and test
+// without laying the create again or creating a numbered module.
 #[tokio::test]
-async fn emery_omnia_serial() {
+async fn emery_omnia_amended() {
     let project = scratch();
     let first_edits = edit_files([
         Edit::new(
@@ -489,7 +417,7 @@ async fn emery_omnia_serial() {
         ),
         Edit::new(
             "crates/orders/tests/orders.rs",
-            "REQ-001 An order is created: arrange, act, assert",
+            "REQ-001 scenario 1: arrange, act, assert",
             OMNIA_TEST_FILLED.trim_end(),
         ),
     ]);
@@ -501,41 +429,43 @@ async fn emery_omnia_serial() {
         ),
         Edit::new(
             "crates/orders/tests/orders.rs",
-            "REQ-002 An order is read: arrange, act, assert",
-            "async fn an_order_is_read() {\n    assert_eq!(2 + 2, 4);\n}",
+            "REQ-002 scenario 1: arrange, act, assert",
+            "async fn an_order_is_read_by_its_id() {\n    assert_eq!(2 + 2, 4);\n}",
         ),
     ]);
     let second_report = r#"{"covered": ["REQ-002"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
-    let model = ScriptedModel::answering([OMNIA_REPORT, second_report, PASSED])
+    let second_passed = r#"{"checks": [{"name": "REQ-002 scenario 1", "obligation": "REQ-002", "scenario": 1, "command": "true", "status": "passed", "output": ""}]}"#;
+    let model = ScriptedModel::answering([OMNIA_REPORT, PASSED, second_report, second_passed])
         .calling(0, [first_edits])
-        .calling(1, [second_edits]);
+        .calling(2, [second_edits]);
 
     let model =
-        support::build(test_programs::TARGET_EMERY_OMNIA, &project, &["serial"], model).await;
+        support::build(test_programs::TARGET_EMERY_OMNIA, &project, &["amended"], model).await;
 
     let seen = model.seen();
-    assert_eq!(seen.len(), 3, "two build completions, then the verify");
+    assert_eq!(seen.len(), 4, "each proposal's build completion, then its verify");
     assert!(
-        seen[1].messages[0].contains("Build slice 2 of 2 of part `orders` (PART-001) as SLICE-002"),
-        "the second turn opens with the serial slice position: {}",
-        seen[1].messages[0]
-    );
-    assert!(
-        seen[1].messages[0].contains("- `crates/orders/src/orders.rs`: held, extended."),
+        seen[2].messages[0].contains("- `crates/orders/src/orders.rs`: held, extended."),
         "the brief names the held module as extended: {}",
-        seen[1].messages[0]
+        seen[2].messages[0]
     );
     let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
-        "pub struct Order {",
         "Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))",
         "pub(crate) async fn create(Json(input): Json<CreateInput>) -> Result<Json<CreateOutput>>",
         "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>>",
     ] {
         assert!(module.contains(carried), "the extended module carries `{carried}`: {module}");
     }
+    assert_eq!(
+        module.matches("REQ-001 orders.create").count(),
+        1,
+        "the create is laid once: {module}"
+    );
     let tests = text(&project, "crates/orders/tests/orders.rs");
-    for carried in ["async fn an_order_is_created()", "async fn an_order_is_read()"] {
+    for carried in
+        ["async fn an_order_is_placed_with_it()", "async fn an_order_is_read_by_its_id()"]
+    {
         assert!(tests.contains(carried), "the extended test file carries `{carried}`: {tests}");
     }
     assert!(!tests.contains("#[ignore"), "both scenario tests are filled: {tests}");

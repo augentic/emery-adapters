@@ -1,4 +1,4 @@
-//! One stem's share of a slice: its files, held or to scaffold, the items its part declares, and its lines in the lists.
+//! One stem's share of a build: its files, held or to scaffold, the items its part declares, and its lines in the lists.
 
 mod file;
 mod item;
@@ -6,12 +6,12 @@ mod item;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use emery_sdk::target::{DesignType, Marker, Requirement, Slice};
+use emery_sdk::target::{Marker, Requirement};
 use emery_sdk::{Error, Route};
 
 use self::file::HarnessFiles;
 pub use self::file::{File, Kind, lines_of};
-pub use self::item::{Act, Consumer, Data, Function, Handler, Param, Stated, Test, Type};
+pub use self::item::{Act, Consumer, Function, Handler, Param, Stated, Test};
 use super::gate::{Gated, Gating};
 use super::lists::{Line, Lists, Place, TopicConstant, Topics};
 use super::names::{Names, flat, number, pascal, screaming, snake};
@@ -19,7 +19,6 @@ use super::reference::Gate;
 use super::render::{self, dependency_line, topic_constant};
 use super::settings::Settings;
 use super::trigger;
-use super::types::{self, DesignKey};
 use crate::layout::{ENTRY, StemCrate, TOPIC_DEPENDENCY, TOPICS};
 use crate::syntax::{self, PathConst};
 
@@ -27,12 +26,6 @@ pub struct Stem {
     member: StemCrate,
     pub part: String,
     pub doc: Vec<String>,
-    // The slice's brief whole, where a setting the part reads may be
-    // spelled beside the requirements.
-    brief: String,
-    // Whether the slice is a later serial slice (`index > 1`) of its part,
-    // extending a held module and test file in place.
-    serial: bool,
     pub manifest: File,
     pub harness: HarnessFiles,
     pub entry: File,
@@ -46,35 +39,28 @@ pub struct Stem {
     pub handlers: Vec<Handler>,
     pub consumers: Vec<Consumer>,
     pub functions: Vec<Function>,
-    pub types: Vec<Type>,
-    // The data files of the tables among the types, each read by a fn of
-    // the module.
-    pub data: Vec<Data>,
     pub scenarios: Vec<Test>,
     pub lines: Vec<Line>,
     // Registrations in a held module's `handlers()` whose chain could not
     // be located by syntax, left for the turn to wire.
     pub unanchored_registrations: Vec<String>,
     // The top-level function names already declared in the held module and
-    // test file before this slice's scaffold extends them.
+    // test file before this build's scaffold extends them.
     held_fns: BTreeSet<String>,
+    // What a whole write keeps of the held module and test file as they
+    // stood before this build, its retirements aside.
+    held_module_keeps: Vec<String>,
+    held_test_keeps: Vec<String>,
 }
 
 impl Stem {
-    pub fn new(name: &str, slice: &Slice) -> Self {
-        let part = part_of(&slice.name, name);
-        let doc = match slice.brief.first() {
-            Some(paragraph) if !paragraph.trim().is_empty() => {
-                paragraph.lines().map(|line| line.trim_end().to_owned()).collect()
-            }
-            _ => vec![format!("The `{part}` part of the `{name}` stem.")],
-        };
+    pub fn new(name: &str) -> Self {
+        let part = snake(name);
+        let doc = vec![format!("The behaviour of the `{name}` stem.")];
         let member = StemCrate::from_stem(name);
         let root = format!("crates/{}", member.dir);
         Self {
             member,
-            brief: slice.brief.join("\n"),
-            serial: slice.index > 1,
             manifest: File::at(format!("{root}/Cargo.toml")),
             harness: HarnessFiles::new(&root),
             entry: File::at(format!("{root}/src/lib.rs")),
@@ -88,12 +74,12 @@ impl Stem {
             handlers: Vec::new(),
             consumers: Vec::new(),
             functions: Vec::new(),
-            types: Vec::new(),
-            data: Vec::new(),
             scenarios: Vec::new(),
             lines: Vec::new(),
             unanchored_registrations: Vec::new(),
             held_fns: BTreeSet::new(),
+            held_module_keeps: Vec::new(),
+            held_test_keeps: Vec::new(),
         }
     }
 
@@ -117,16 +103,11 @@ impl Stem {
         &self.member.ident
     }
 
-    // Design types reserve their names before handler wrappers, and lay only
-    // once every owned type is named so cross-type fields resolve. Settings
-    // run last once every path and topic constant is known.
-    pub fn plan(
-        &mut self, owned: &[&DesignType], requirements: &[&Requirement], design: &types::Design,
-        topics: &mut Topics,
-    ) {
+    // A held module's and test file's names are taken before anything is
+    // named. Settings run last once every path and topic constant is known.
+    pub fn plan(&mut self, requirements: &[&Requirement], topics: &mut Topics) {
         let mut namespaces = Namespaces::default();
-        let held_paths = if self.serial
-            && self.module.held
+        let held_paths = if self.module.held
             && let Ok(parsed) = syntax::parse(self.module.text())
         {
             let declared = syntax::Declared::of(&parsed);
@@ -138,49 +119,12 @@ impl Stem {
         } else {
             Vec::new()
         };
-        if self.serial
-            && let Some(tests) = self.tests.as_ref().filter(|file| file.held)
+        if let Some(tests) = self.tests.as_ref().filter(|file| file.held)
             && let Ok(parsed) = syntax::parse(tests.text())
         {
             let declared = syntax::Declared::of(&parsed);
             self.held_fns.extend(declared.fns.iter().cloned());
             namespaces.tests.extend(declared.fns);
-        }
-
-        let parsed: Vec<types::Parsed> =
-            owned.iter().map(|design_type| types::read(&design_type.signature)).collect();
-        let names: Vec<String> = owned
-            .iter()
-            .zip(&parsed)
-            .map(|(design_type, item)| {
-                let key = DesignKey::parse(&design_type.key);
-                let declared = item.name.as_deref().unwrap_or(key.name);
-                if let types::Shape::Table(table) = &item.shape
-                    && table.laid_over(&parsed)
-                {
-                    let suffix = key.stem.map_or_else(|| "2".to_owned(), snake);
-                    return namespaces.values.reserve(&snake(declared), &format!("_{suffix}"));
-                }
-                let suffix = key.stem.map_or_else(|| "2".to_owned(), pascal);
-                namespaces.types.reserve(&pascal(declared), &suffix)
-            })
-            .collect();
-        let bodies = types::lay(&parsed, &names, design, &mut namespaces.values);
-        for ((design_type, name), body) in owned.iter().zip(names).zip(bodies) {
-            if let types::Body::Table { json, .. } = &body {
-                self.data.push(Data {
-                    path: format!("crates/{}/{}", self.dir(), render::data_file(&name)),
-                    text: format!("{json}\n"),
-                    key: design_type.key.clone(),
-                    reader: name.clone(),
-                });
-            }
-            self.types.push(Type {
-                name,
-                key: design_type.key.clone(),
-                signature: design_type.signature.clone(),
-                body,
-            });
         }
 
         // group routed requirements by route, consumers by topic, the rest a function each
@@ -204,15 +148,16 @@ impl Stem {
                 });
                 Act::Call
             };
-            for scenario in &requirement.scenarios {
-                let name = flat(&scenario.name);
+            for (number, scenario) in (1..).zip(&requirement.scenarios) {
+                let title = scenario_title(&scenario.when);
                 self.scenarios.push(Test {
-                    name: namespaces.tests.reserve(&snake(&name), &suffix),
+                    name: namespaces.tests.reserve(&snake(&title), &suffix),
                     id: requirement.id.clone(),
                     subject: requirement.subject.clone(),
+                    number,
                     scenario: scenario.clone(),
-                    ignore: format!("{} {name}: unfilled", requirement.id),
-                    marker: format!("{} {name}: arrange, act, assert", requirement.id),
+                    ignore: format!("{} scenario {number}: unfilled", requirement.id),
+                    marker: format!("{} scenario {number}: arrange, act, assert", requirement.id),
                     act: act.clone(),
                 });
             }
@@ -337,15 +282,14 @@ impl Stem {
     }
 
     // Lays `<Part>Settings` when the part has a handler or consumer to load it
-    // and the requirements, scenarios, or brief spell a key.
+    // and the requirements or scenarios spell a key.
     fn settings(
         &mut self, requirements: &[&Requirement], namespaces: &mut Namespaces, topics: &Topics,
     ) {
         if self.handlers.is_empty() && self.consumers.is_empty() {
             return;
         }
-        let texts =
-            requirements.iter().copied().flat_map(requirement_texts).chain([self.brief.as_str()]);
+        let texts = requirements.iter().copied().flat_map(requirement_texts);
         let settings = Settings::spelled(format!("{}Settings", pascal(&self.part)), texts, |key| {
             topics.is_named(key) || namespaces.constants.contains(key)
         });
@@ -367,12 +311,14 @@ impl Stem {
         Ok(())
     }
 
-    // Extends the held module and test file in place for a later serial
-    // slice of a part (`index > 1`), registering new routes and topics in
-    // `handlers()` where `syn` locates the chain.
-    pub fn extend(&mut self) {
-        if !self.serial {
-            return;
+    // Extends the held module and test file in place, registering new
+    // routes and topics in `handlers()` where `syn` locates the chain.
+    pub fn extend(&mut self, retired: &BTreeSet<String>) {
+        if self.module.held {
+            self.held_module_keeps = syntax::standing_keeps(self.module.text(), retired);
+        }
+        if let Some(tests) = self.tests.as_ref().filter(|file| file.held) {
+            self.held_test_keeps = syntax::standing_keeps(tests.text(), retired);
         }
         if self.module.held {
             let extended = self.extend_module(self.module.text());
@@ -455,13 +401,14 @@ impl Stem {
     }
 
     // Keeps each requirement id and named declaration (`fn read`, `struct
-    // ReadOutput`, `const ORDERS_ID`) so entry and test references resolve.
-    // An unextended held part belongs to an earlier slice alone.
+    // ReadOutput`, `const ORDERS_ID`) so entry and test references resolve,
+    // and what a held module held before, so an earlier build's code is
+    // never dropped by a whole write.
     fn module_tokens(&self) -> Vec<String> {
+        let mut tokens = self.held_module_keeps.clone();
         if !self.module.laid() {
-            return Vec::new();
+            return tokens;
         }
-        let mut tokens = Vec::new();
         for handler in &self.handlers {
             tokens.extend(handler.stated.iter().map(|stated| stated.id.clone()));
             tokens.push(format!("fn {}", handler.name));
@@ -480,7 +427,6 @@ impl Stem {
             tokens.push(function.stated.id.clone());
             tokens.push(format!("fn {}", function.name));
         }
-        tokens.extend(self.types.iter().map(Type::declaration));
         if let Some(settings) = &self.settings {
             tokens.push(format!("struct {}", settings.name));
         }
@@ -500,29 +446,24 @@ impl Stem {
     // Each scenario's requirement id and its test's name, which the check
     // looks the scenario up by.
     fn test_tokens(&self) -> Vec<String> {
-        if !self.tests.as_ref().is_some_and(File::laid) {
-            return Vec::new();
+        let mut tokens = self.held_test_keeps.clone();
+        if self.tests.as_ref().is_some_and(File::laid) {
+            tokens.extend(
+                self.scenarios
+                    .iter()
+                    .flat_map(|test| [test.id.clone(), format!("fn {}", test.name)]),
+            );
         }
-        self.scenarios
-            .iter()
-            .flat_map(|test| [test.id.clone(), format!("fn {}", test.name)])
-            .collect()
+        tokens
     }
 
-    // Keyed markers for opaque design types, the gate, handlers, consumers,
-    // and functions. An unextended held part contributes none.
+    // Keyed markers for the gate, handlers, consumers, and functions. An
+    // unextended held part contributes none.
     fn module_markers(&self) -> Vec<Marker> {
         if !self.module.laid() {
             return Vec::new();
         }
-        let mut markers: Vec<Marker> = self
-            .types
-            .iter()
-            .filter(|design_type| design_type.body.is_marker())
-            .map(|design_type| {
-                Marker::new(&design_type.key, format!("pub {} {{}}", design_type.declaration()))
-            })
-            .collect();
+        let mut markers = Vec::new();
         if let Some(gate) = self.laid_gate() {
             markers.push(Marker::new(gate.marker(), render::gate_stub(gate).trim_end()));
         }
@@ -635,16 +576,13 @@ impl Default for Namespaces {
     }
 }
 
-// The slice's name less the stem and the hyphen after it where it leads
-// with them, else the name whole, as a module name.
-fn part_of(slice: &str, stem: &str) -> String {
-    let rest = slice
-        .strip_prefix(stem)
-        .and_then(|rest| rest.strip_prefix('-'))
-        .filter(|rest| !rest.is_empty())
-        .unwrap_or(slice);
-    snake(rest)
+// A scenario's test title: its `WHEN` cut to `TITLE_WORDS` words, so the
+// test reads as what it does.
+fn scenario_title(when: &str) -> String {
+    flat(when).split_whitespace().take(TITLE_WORDS).collect::<Vec<_>>().join(" ")
 }
+
+const TITLE_WORDS: usize = 8;
 
 fn tail(subject: &str) -> &str {
     subject.split_once('.').map_or("", |(_, tail)| tail)
@@ -680,12 +618,13 @@ fn handler_base(group: &[&Requirement], fallback: &str) -> String {
 }
 
 fn requirement_texts(requirement: &Requirement) -> impl Iterator<Item = &str> {
-    requirement.statement.iter().map(String::as_str).chain(requirement.scenarios.iter().flat_map(
+    std::iter::once(requirement.statement.as_str()).chain(requirement.scenarios.iter().flat_map(
         |scenario| {
-            std::iter::once(scenario.name.as_str())
-                .chain(scenario.given.iter().map(String::as_str))
+            scenario
+                .given
+                .iter()
+                .map(String::as_str)
                 .chain([scenario.when.as_str(), scenario.then.as_str()])
-                .chain(scenario.and.iter().map(String::as_str))
         },
     ))
 }
@@ -697,8 +636,7 @@ fn states_status(group: &[&Requirement]) -> bool {
     group
         .iter()
         .flat_map(|requirement| &requirement.scenarios)
-        .flat_map(|scenario| std::iter::once(&scenario.then).chain(&scenario.and))
-        .flat_map(|line| line.split(|ch: char| !ch.is_ascii_alphanumeric()))
+        .flat_map(|scenario| scenario.then.split(|ch: char| !ch.is_ascii_alphanumeric()))
         .any(|word| {
             word.len() == 3
                 && word != "200"

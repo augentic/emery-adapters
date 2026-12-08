@@ -203,10 +203,10 @@ pub struct Item {
 }
 
 // One behaviour the specification states once, however many sources state
-// it: the claims that contribute, each at its source and anchor, the status
-// the engine's authority rule gives the requirement, and, where the status
-// is a disagreement, the source whose statement loses — so a `divergence`
-// between two other sources does not pass for the one planted.
+// it: the claims that contribute, each at its source and anchor, and how the
+// engine's authority rule reconciles them — a `conflict`, sources tied at the
+// top rank disagreeing, refuses the run as `proposal-unresolved`, and a
+// `divergence` is staged with the outranked `loser`'s statement set aside.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Behaviour {
@@ -228,51 +228,55 @@ impl Behaviour {
         format!("{} — {}", claims.join(", "), self.gloss)
     }
 
-    // The status expected, with the loser where one is named: `divergence`,
-    // `divergence losing faq`.
+    // The reconciliation expected: `refused `proposal-unresolved`` for a
+    // `conflict`, `staged over `faq`` for a `divergence` naming its loser.
     pub fn expected_status(&self) -> Option<String> {
-        let status = self.status.as_ref()?;
+        let status = self.status.as_deref()?;
+        if status == CONFLICT {
+            return Some(Outcome::Refused(UNRESOLVED).to_string());
+        }
         Some(
-            self.loser
-                .as_ref()
-                .map_or_else(|| status.clone(), |loser| format!("{status} losing {loser}")),
+            self.loser.as_ref().map_or_else(
+                || format!("staged ({status})"),
+                |loser| format!("staged over `{loser}`"),
+            ),
         )
     }
 
-    // Whether a requirement holding the behaviour carries the status
-    // expected and, where a loser is named, a loser note from that source.
-    pub fn decided(&self, requirement: &Value) -> bool {
-        let Some(status) = &self.status else { return true };
-        requirement["status"] == status.as_str()
-            && self.loser.as_deref().is_none_or(|loser| losers_of(requirement).any(|s| s == loser))
-    }
-
-    // What a requirement holding the behaviour decided, read the way
-    // `expected_status` spells it, so a mismatch reads against it.
-    pub fn outcome(&self, requirement: &Value) -> Option<String> {
-        let status = requirement["status"].as_str()?;
-        if self.loser.is_none() {
-            return Some(status.to_owned());
+    // Whether a run's outcome reconciled the behaviour as expected: a
+    // `conflict` refused as unresolved, any other status staged.
+    pub fn decided(&self, outcome: Outcome<'_>) -> bool {
+        match self.status.as_deref() {
+            None => true,
+            Some(CONFLICT) => outcome == Outcome::Refused(UNRESOLVED),
+            Some(_) => outcome == Outcome::Staged,
         }
-        let losers: BTreeSet<&str> = losers_of(requirement).collect();
-        if losers.is_empty() {
-            return Some(status.to_owned());
-        }
-        let losers: Vec<&str> = losers.into_iter().collect();
-        Some(format!("{status} losing {}", losers.join(", ")))
     }
 }
 
-// The sources whose statements a requirement lists as losers, as `emery show
-// --format json` carries them.
-fn losers_of(requirement: &Value) -> impl Iterator<Item = &str> {
-    requirement["losers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|loser| loser["sources"].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
+// The status of sources tied at the top rank that disagree, and the code the
+// engine refuses such a run with.
+const CONFLICT: &str = "conflict";
+const UNRESOLVED: &str = "proposal-unresolved";
+
+// What one `specify` run made of its sources: a proposal staged and read
+// back, a refusal under the engine's recovery code, or a failure that staged
+// nothing and named no code, a killed run's among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome<'a> {
+    Staged,
+    Refused(&'a str),
+    Failed,
+}
+
+impl Display for Outcome<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Staged => f.write_str("staged"),
+            Self::Refused(code) => write!(f, "refused `{code}`"),
+            Self::Failed => f.write_str("failed with no proposal and no code"),
+        }
+    }
 }
 
 #[derive(Deserialize)]

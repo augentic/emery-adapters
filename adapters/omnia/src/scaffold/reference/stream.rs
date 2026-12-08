@@ -1,12 +1,16 @@
 //! Inbound stream, non-JSON wire format, and consumer registration recipe.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use emery_sdk::target::Slice;
-
-use super::{cited, own_texts, part_ids, section, sentences, spells};
+use super::{cited, section, sentences, spells, texts_of};
 use crate::layout;
+use crate::scaffold::Work;
+
+// The stem each requirement of the build is laid or held under, by id: its
+// own, or for a relaid `start` requirement the stem its route's resource
+// names.
+pub type Homes<'w> = BTreeMap<&'w str, String>;
 
 const XML_READER: &str = "quick_xml::de::from_reader(&delivery.payload[..])";
 const XML_DEPENDENCY: &str = "`quick-xml.workspace = true` in the stem's `[dependencies]`";
@@ -175,46 +179,50 @@ const OUTBOUND_WORDS: &[&str] = &[
     "written",
 ];
 
-// The wire belongs to the part as a whole, read from the design paragraphs
-// that speak to the part before the slice's own text so every slice of the
-// part sees the same wire.
-pub fn wire(slice: &Slice) -> Option<Wire> {
-    let ids = part_ids(slice);
-    let design = ["APIs and integrations", "Technical logic"]
+// Each stem's wire, where it is no JSON. A stem's is read from the design
+// paragraphs citing its requirements or none, then from its requirements'
+// own text, so one stem's stream sets no other stem's decoder.
+pub fn wires(work: &Work, homes: &Homes) -> BTreeMap<String, Wire> {
+    let paragraphs: Vec<&str> = ["APIs and integrations", "Technical logic"]
         .into_iter()
-        .filter_map(|heading| section(&slice.design, heading))
+        .filter_map(|heading| section(&work.design, heading))
         .flat_map(|(_, body)| body.split("\n\n"))
-        .filter(|paragraph| {
-            let cited = cited(paragraph);
-            cited.is_empty() || cited.iter().any(|id| ids.contains(id))
-        });
-    design.chain(own_texts(slice)).find_map(wire_in)
+        .collect();
+    let stems: BTreeSet<&str> =
+        homes.values().map(String::as_str).filter(|stem| !layout::is_start_stem(stem)).collect();
+    stems
+        .into_iter()
+        .filter_map(|stem| {
+            let own = work.touched.iter().filter(|requirement| {
+                homes.get(requirement.id.as_str()).is_some_and(|home| home == stem)
+            });
+            let ids: BTreeSet<&str> =
+                own.clone().map(|requirement| requirement.id.as_str()).collect();
+            let design = paragraphs.iter().copied().filter(|paragraph| {
+                let cited = cited(paragraph);
+                cited.is_empty() || cited.iter().any(|id| ids.contains(id.as_str()))
+            });
+            let wire = design.chain(texts_of(own)).find_map(wire_in)?;
+            Some((stem.to_owned(), wire))
+        })
+        .collect()
 }
 
 pub struct Inbound {
     pub lead: String,
+    // The stems the requirements its paragraph cites are laid or held
+    // under, `start` aside: the stems held to a registration.
     pub stems: BTreeSet<String>,
 }
 
-impl Inbound {
-    // Returns every stem of the slice when the bullet cites none of them.
-    pub fn held<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Vec<&'s str> {
-        let stems: Vec<&str> = stems.into_iter().collect();
-        let cited: Vec<&str> =
-            stems.iter().copied().filter(|stem| self.stems.contains(*stem)).collect();
-        if cited.is_empty() { stems } else { cited }
-    }
-}
-
 // The inbound stream the design's `## APIs and integrations` lists for the
-// part: the first paragraph whose lead sentence speaks of a stream and of a
-// delivery read, not of a message leaving, and which cites an id of the
-// part. An inbound HTTP surface, a status bullet naming the consumer and the
-// producer together, and a stream the design lists for another part alone
-// are passed over.
-pub fn inbound(slice: &Slice) -> Option<Inbound> {
-    let ids = part_ids(slice);
-    let (_, section) = section(&slice.design, "APIs and integrations")?;
+// build: the first paragraph whose lead sentence speaks of a stream and of a
+// delivery read, not of a message leaving, and which cites a requirement of
+// the build outside `start`. An inbound HTTP surface, a status bullet naming
+// the consumer and the producer together, and a stream the design lists for
+// another build alone are passed over.
+pub fn inbound(work: &Work, homes: &Homes) -> Option<Inbound> {
+    let (_, section) = section(&work.design, "APIs and integrations")?;
     section.split("\n\n").find_map(|paragraph| {
         let lead = sentences(paragraph).next()?.trim().trim_end_matches(['.', ';', '!', '?']);
         if !spells(lead, INBOUND_WORDS)
@@ -223,16 +231,15 @@ pub fn inbound(slice: &Slice) -> Option<Inbound> {
         {
             return None;
         }
-        let cited = cited(paragraph);
-        if !cited.iter().any(|id| ids.contains(id)) {
+        let stems: BTreeSet<String> = cited(paragraph)
+            .iter()
+            .filter_map(|id| homes.get(id.as_str()))
+            .filter(|stem| !layout::is_start_stem(stem))
+            .cloned()
+            .collect();
+        if stems.is_empty() {
             return None;
         }
-        let stems = slice
-            .requirements
-            .iter()
-            .filter(|requirement| cited.contains(&requirement.id))
-            .map(|requirement| requirement.stem().to_owned())
-            .collect();
         Some(Inbound {
             lead: lead.to_owned(),
             stems,

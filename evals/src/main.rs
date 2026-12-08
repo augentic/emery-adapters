@@ -1,8 +1,9 @@
 //! Live evaluation runner for shipped source and target adapters.
 //!
 //! Stages cases from `evals/cases/` under `target/eval/<card>/`, runs
-//! `emery specify` and optional `emery build` passes, and writes the graded
-//! scorecard to `target/eval/<card>.md`. See `evals/README.md` for flags.
+//! `emery specify` and, on `--build`, `emery build` of each proposal, and
+//! writes the graded scorecard to `target/eval/<card>.md`. See
+//! `evals/README.md` for flags.
 
 #![expect(
     clippy::print_stdout,
@@ -12,7 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter, Write as _};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,12 +23,11 @@ mod card;
 mod case;
 mod fidelity;
 mod grade;
-mod plan;
 mod reference;
 mod run;
 mod stage;
 
-use self::build::{oracle, rebuilt, resumed};
+use self::build::oracle;
 use self::card::scorecard;
 use self::case::{CASES, Case, cases};
 use self::fidelity::Target;
@@ -38,9 +37,9 @@ use self::run::{Run, facts, run};
 use self::stage::stage;
 
 const LADDER: &str = "600/120,1200/240,2400/480";
-// A build's turn writes a slice and repairs its findings, so it runs at the
-// ladder's second rung from the start rather than losing a slice to the
-// first.
+// A build's turn writes the whole assignment and repairs its findings, so it
+// runs at the ladder's second rung from the start rather than losing the
+// build to the first.
 const BUILD_RUNG: &str = "1200/240";
 
 // The backend the binary answers the model through, read from its file
@@ -116,34 +115,6 @@ impl Backend {
     }
 }
 
-// A build of a card's committed plans again: fresh, or on from a wave of the
-// chain the card's build left. A resume reads the component's template
-// against the seed it resumes before the put and refuses one the template
-// has moved under, unless `drifted` admits it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Again {
-    Rebuild { card: String },
-    Resume { card: String, wave: usize, drifted: bool },
-}
-
-impl Again {
-    // One case's plan built again under the new card, as this mode has it.
-    fn run(
-        &self, eval_dir: &Path, card_name: &str, case: &Case, settings: &Settings,
-    ) -> io::Result<Run> {
-        match self {
-            Self::Rebuild { card } => {
-                eprintln!("eval: case `{}` rebuilt from `{card}`", case.name);
-                rebuilt(eval_dir, card, card_name, case, settings)
-            }
-            Self::Resume { card, wave, drifted } => {
-                eprintln!("eval: case `{}` resumed from `{card}` at wave {wave}", case.name);
-                resumed(eval_dir, card, *wave, *drifted, card_name, case, settings)
-            }
-        }
-    }
-}
-
 struct Settings {
     // the repository root, which every fixture path is relative to
     root: PathBuf,
@@ -154,17 +125,14 @@ struct Settings {
     // every component the run stages: each adapter a selected case runs
     // under and, on `--build`, the target
     wasm: BTreeMap<String, PathBuf>,
-    // the target adapter a `--build` run builds every plan through
-    target: Option<Target>,
-    // the width cap a `--build` run passes as `--jobs`; none leaves the
-    // engine's default
-    jobs: Option<NonZeroUsize>,
-    // the requirement budget per slice passed as `--budget` to `emery build`;
-    // none leaves the adapter's or engine's default
-    budget: Option<NonZeroUsize>,
+    // the target every run proposes for, which `specify` requires; a
+    // `--build` run builds each proposal through it
+    target: Target,
+    // whether each proposal is built
+    build: bool,
     runs: usize,
     ladder: Vec<Rung>,
-    // the one rung every `emery build` runs at, since a slice's turn writes
+    // the one rung every `emery build` runs at, since a build's turn writes
     // a tree and repairs its findings where a specify turn answers claims
     build_rung: Rung,
     backend: Backend,
@@ -174,15 +142,11 @@ struct Settings {
     // the backend's budget variables the caller set; the runner inherits
     // them, the card names them
     knobs: Vec<(String, String)>,
-
-    // the card whose committed plans this invocation builds again, and how
-    again: Option<Again>,
 }
 
 impl Settings {
     fn from_env(
-        root: &Path, adapters: &BTreeSet<&str>, target: Option<Target>,
-        budget_flag: Option<NonZeroUsize>,
+        root: &Path, adapters: &BTreeSet<&str>, target: Target, build: bool,
     ) -> Result<Self, String> {
         // a relative path is from the repository root, the directory the
         // runner is run from; the binary runs with each staged project as
@@ -198,7 +162,8 @@ impl Settings {
             .map(|home| PathBuf::from(home).join(".emery/adapters"))
             .ok_or("HOME: unset, so the binary's store `~/.emery/adapters` has no home")?;
         let mut wasm = BTreeMap::new();
-        for component in adapters.iter().copied().chain(target.map(Target::name)) {
+        let staged = build.then(|| target.name());
+        for component in adapters.iter().copied().chain(staged) {
             // the crate is `emery-<kind>`; cargo spells the hyphen as an underscore
             let artifact = format!("emery_{component}");
             let name = format!("{}_WASM", artifact.to_uppercase());
@@ -211,19 +176,6 @@ impl Settings {
         let runs = match env::var("EVAL_RUNS") {
             Ok(runs) => runs.parse().map_err(|error| format!("EVAL_RUNS: `{runs}`: {error}"))?,
             Err(_) => 3,
-        };
-        let jobs = match env::var("EVAL_JOBS") {
-            Ok(jobs) => {
-                Some(jobs.parse().map_err(|error| format!("EVAL_JOBS: `{jobs}`: {error}"))?)
-            }
-            Err(_) => None,
-        };
-        let budget = match (budget_flag, env::var("EVAL_BUDGET")) {
-            (Some(budget), _) => Some(budget),
-            (None, Ok(budget)) => {
-                Some(budget.parse().map_err(|error| format!("EVAL_BUDGET: `{budget}`: {error}"))?)
-            }
-            (None, Err(_)) => None,
         };
         let ladder = env::var("EVAL_LADDER").unwrap_or_else(|_| LADDER.to_owned());
         let ladder: Vec<Rung> = ladder
@@ -247,8 +199,7 @@ impl Settings {
             store,
             wasm,
             target,
-            jobs,
-            budget,
+            build,
             runs,
             ladder,
             build_rung,
@@ -257,7 +208,6 @@ impl Settings {
                 .unwrap_or_else(|_| backend.default_model().to_owned()),
             rust_log: env::var("RUST_LOG").ok(),
             knobs,
-            again: None,
         })
     }
 
@@ -273,13 +223,29 @@ impl Settings {
     // every case names it by, replacing the last run's, and answers the
     // reference: the store serves the file before any registry is asked.
     fn stage_component(&self, adapter: &str) -> io::Result<String> {
-        let reference = format!("eval:{adapter}@{}", env!("CARGO_PKG_VERSION"));
+        let reference = Self::reference(adapter);
         fs::create_dir_all(&self.store)?;
         fs::copy(
             self.component(adapter)?,
             self.store.join(format!("eval_{adapter}@{}.wasm", env!("CARGO_PKG_VERSION"))),
         )?;
         Ok(reference)
+    }
+
+    // The `eval:` reference every case names `adapter` by.
+    fn reference(adapter: &str) -> String {
+        format!("eval:{adapter}@{}", env!("CARGO_PKG_VERSION"))
+    }
+
+    // The reference a run's `[target]` names: the target's component staged
+    // where the run builds, else its name alone, since `specify` loads no
+    // target adapter.
+    fn target_reference(&self) -> io::Result<String> {
+        if self.build {
+            self.stage_component(self.target.name())
+        } else {
+            Ok(Self::reference(self.target.name()))
+        }
     }
 
     fn rust_log(&self, case: &Case) -> String {
@@ -389,10 +355,9 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
     let Args {
         filter,
         facts_only,
-        again,
+        build,
         oracle,
         target,
-        budget,
     } = Args::parse(env::args().skip(1))?;
     let cases = cases(root, &filter)?;
     if cases.is_empty() {
@@ -417,27 +382,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let adapters: BTreeSet<&str> = cases.iter().flat_map(|case| case.expected.adapters()).collect();
-    let mut settings = Settings::from_env(root, &adapters, target, budget)?;
-    settings.again = again;
-
-    if let Some(again) = &settings.again {
-        let started = now();
-        let card_name = started.replace(':', "-");
-        let mut reports = Vec::with_capacity(cases.len());
-        for case in &cases {
-            let run = again.run(&eval_dir, &card_name, case, &settings)?;
-            eprintln!("eval: `{}` {}", case.name, run.summary());
-            let attempt = Attempt {
-                grade: grade(&case.expected, &run),
-                run,
-            };
-            reports.push(Report {
-                case,
-                runs: vec![vec![attempt]],
-            });
-        }
-        return write_scorecard(&eval_dir, &settings, &reports, &started, &card_name);
-    }
+    let settings = Settings::from_env(root, &adapters, target, build)?;
     if facts_only {
         for case in &cases {
             let project = stage(&eval_dir.join("facts"), case, &settings)?;
@@ -488,19 +433,16 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 // What the command line asks for: the cases or adapters named, and the
-// mode (`--facts`, `--build`, `--rebuild <card>`, `--resume <card> --at
-// <wave>` with `--drifted` to admit a seed the template has moved under,
-// `--oracle <card>`) with the target a build goes through.
+// mode (`--facts`, `--build`, `--oracle <card>`) with the target each run
+// proposes for.
 struct Args {
     filter: BTreeSet<String>,
     facts_only: bool,
-    again: Option<Again>,
+    build: bool,
     // the card whose `omnia` build the reference's fixtures are driven through
     oracle: Option<String>,
-    // the target a build runs through; none where no build runs
-    target: Option<Target>,
-    // the requirement budget per slice passed as `--budget` to `emery build`
-    budget: Option<NonZeroUsize>,
+    // the target every run proposes for and a build runs through
+    target: Target,
 }
 
 impl Args {
@@ -509,43 +451,25 @@ impl Args {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut argv = argv.into_iter().map(Into::into);
         let mut filter: BTreeSet<String> = BTreeSet::new();
-        let mut rebuild: Option<String> = None;
-        let mut resume: Option<String> = None;
-        let mut at: Option<usize> = None;
         let mut oracle: Option<String> = None;
         let mut target: Option<Target> = None;
-        let mut budget: Option<NonZeroUsize> = None;
         while let Some(arg) = argv.next() {
-            if arg == "--rebuild" {
-                rebuild = Some(argv.next().ok_or("`--rebuild` names a card")?);
-            } else if arg == "--resume" {
-                resume = Some(argv.next().ok_or("`--resume` names a card")?);
-            } else if arg == "--at" {
-                let wave = argv.next().ok_or("`--at` names a wave")?;
-                at = Some(wave.parse().map_err(|error| format!("`--at {wave}`: {error}"))?);
-            } else if arg == "--oracle" {
+            if arg == "--oracle" {
                 oracle = Some(argv.next().ok_or("`--oracle` names a card")?);
             } else if arg == "--target" {
                 let name = argv.next().ok_or("`--target` names a target adapter")?;
                 target = Some(Target::parse(&name)?);
-            } else if arg == "--budget" {
-                let cap = argv.next().ok_or("`--budget` names a requirement budget")?;
-                budget = Some(cap.parse().map_err(|error| format!("`--budget {cap}`: {error}"))?);
             } else {
                 filter.insert(arg);
             }
         }
-        let again = Self::resolve_again(rebuild, resume, at, &mut filter)?;
         let facts_only = filter.remove("--facts");
-        let build = filter.remove("--build") || again.is_some();
+        let build = filter.remove("--build");
         if facts_only && filter.is_empty() {
             return Err("`--facts` names a case or an adapter".into());
         }
         if facts_only && build {
             return Err("`--facts` spends no turn, so it cannot `--build`".into());
-        }
-        if again.is_some() && filter.is_empty() {
-            return Err("`--rebuild` and `--resume` name a case or an adapter".into());
         }
         if oracle.is_some() {
             if filter.is_empty() {
@@ -553,8 +477,8 @@ impl Args {
             }
             if facts_only || build {
                 return Err(
-                    "`--oracle` spends no turn and builds nothing, so it cannot `--facts`, \
-                            `--build`, `--rebuild`, or `--resume`"
+                    "`--oracle` spends no turn and builds nothing, so it cannot `--facts` or \
+                     `--build`"
                         .into(),
                 );
             }
@@ -562,60 +486,15 @@ impl Args {
                 return Err("`--oracle` reads an `omnia` build; `--target` names another".into());
             }
         } else if target.is_some() && !build {
-            return Err(
-                "`--target` chooses what `--build`, `--rebuild`, or `--resume` builds through"
-                    .into(),
-            );
-        }
-        if budget.is_some() && !build {
-            return Err(
-                "`--budget` sets the requirement budget for `--build`, `--rebuild`, or `--resume`"
-                    .into(),
-            );
+            return Err("`--target` chooses what `--build` builds through".into());
         }
         Ok(Self {
             filter,
             facts_only,
-            again,
+            build,
             oracle,
-            target: build.then(|| target.unwrap_or_default()),
-            budget,
+            target: target.unwrap_or_default(),
         })
-    }
-
-    fn resolve_again(
-        rebuild: Option<String>, resume: Option<String>, at: Option<usize>,
-        filter: &mut BTreeSet<String>,
-    ) -> Result<Option<Again>, Box<dyn std::error::Error>> {
-        let again = match (rebuild, resume, at) {
-            (Some(_), Some(_), _) => {
-                return Err(
-                    "`--rebuild` and `--resume` each build a card's plans again; name one".into()
-                );
-            }
-            (Some(card), None, None) => Some(Again::Rebuild { card }),
-            (_, None, Some(_)) => {
-                return Err("`--at` names the wave a `--resume` resumes at".into());
-            }
-            (None, Some(card), Some(wave)) => {
-                if wave < 2 {
-                    return Err(
-                        "`--at` names a wave past the first; a resume at wave 1 is a `--rebuild`"
-                            .into(),
-                    );
-                }
-                let drifted = filter.remove("--drifted");
-                Some(Again::Resume { card, wave, drifted })
-            }
-            (None, Some(_), None) => {
-                return Err("`--resume` names the wave to resume at through `--at`".into());
-            }
-            (None, None, None) => None,
-        };
-        if filter.remove("--drifted") {
-            return Err("`--drifted` admits the seed a `--resume` resumes over".into());
-        }
-        Ok(again)
     }
 }
 

@@ -1,13 +1,14 @@
-//! Handler idioms and skipped-delivery predicates read from the slice's text.
+//! Handler idioms and skipped-delivery predicates read from the build's requirements.
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::{Requirement, Slice};
+use emery_sdk::target::Requirement;
 
 use super::own_words;
+use crate::scaffold::Work;
 
-// Selected from the slice's requirements and brief alone, never the design,
-// since the design's words name what every slice shares.
+// Selected from the build's requirements alone, never the design, since the
+// design's words name what every part shares.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Idiom {
     Probe,
@@ -79,8 +80,7 @@ const NO_EVENT_REACH: usize = 4;
 pub fn skips(requirement: &Requirement) -> bool {
     let words: Vec<String> = requirement
         .statement
-        .iter()
-        .flat_map(|line| line.split(|ch: char| !ch.is_ascii_alphanumeric()))
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
@@ -98,8 +98,8 @@ pub fn skips(requirement: &Requirement) -> bool {
     leads || no_event
 }
 
-pub fn idioms(slice: &Slice) -> BTreeSet<Idiom> {
-    let spelled = own_words(slice);
+pub fn idioms(work: &Work) -> BTreeSet<Idiom> {
+    let spelled = own_words(work);
     IDIOM_WORDS
         .iter()
         .filter(|(_, words)| words.iter().any(|word| spelled.contains(*word)))

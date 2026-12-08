@@ -1,19 +1,19 @@
 use super::{
-    OMNIA_ENTRY, OMNIA_MANIFEST, assert_parses, omnia_function_entry, omnia_seed, omnia_slice,
-    omnia_tree, scaffold_slice, scenario,
+    OMNIA_ENTRY, OMNIA_MANIFEST, assert_parses, omnia_function_entry, omnia_seed, omnia_tree,
+    omnia_work, scaffold_work, scenario,
 };
-use crate::{ErrorKind, OMNIA, ScriptedModel, files_under, routed, slice_for, symlink, text};
+use crate::{ErrorKind, OMNIA, ScriptedModel, files_under, routed, symlink, text, work_for};
 
-// A repair that removed the last part leaves a held entry with no `pub mod` line; the next slice
+// A repair that removed the last part leaves a held entry with no `pub mod` line; the next work
 // inserts its `pub mod` before the first `use`.
 #[tokio::test]
 async fn modless_entry() {
     let project = omnia_tree().await;
     project.write("crates/orders/Cargo.toml", OMNIA_MANIFEST);
-    let entry = omnia_function_entry().replace("pub mod reading;\n\n", "");
+    let entry = omnia_function_entry().replace("pub mod orders;\n\n", "");
     project.write("crates/orders/src/lib.rs", &entry);
 
-    let brief = scaffold_slice(&project, &omnia_slice()).await;
+    let brief = scaffold_work(&project, &omnia_work()).await;
 
     assert_eq!(
         text(&project, "crates/orders/src/lib.rs"),
@@ -21,7 +21,7 @@ async fn modless_entry() {
         "the part's `pub mod` line is placed before the first `use` and its handlers entry in \
          the array"
     );
-    let cited = "- `crates/orders/src/lib.rs`: held, `pub mod reading;` and `reading::handlers()` \
+    let cited = "- `crates/orders/src/lib.rs`: held, `pub mod orders;` and `orders::handlers()` \
                  added to its lists.";
     assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
 }
@@ -37,7 +37,7 @@ async fn symlink_path() {
     let model = ScriptedModel::default();
 
     let refusal = OMNIA
-        .build_slice(&project, &model, &omnia_slice())
+        .build_work(&project, &model, &omnia_work())
         .await
         .expect_err("a link on the way is refused");
     model.assert_exhausted();
@@ -51,7 +51,7 @@ async fn symlink_path() {
     assert_eq!(
         refusal.description(),
         "adapter `adapter`: `crates/orders/src/lib.rs` leads through the symlink \
-         `crates/orders/src`, where the slice's scaffold writes a file",
+         `crates/orders/src`, where the build's scaffold writes a file",
         "the refusal names the path and the link"
     );
     assert_eq!(files_under(project.path()), before, "nothing is written before the refusal");
@@ -63,24 +63,20 @@ async fn symlink_path() {
 #[tokio::test]
 async fn route_typed() {
     let project = omnia_tree().await;
-    let mut slice = slice_for("orders-items", &["orders.items", "orders.lines", "orders.sum"]);
-    slice.requirements[0].statement =
-        vec!["Adding an item from the body appends it to the order.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/items"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "An item is added",
-        &["an order 42"],
-        "an item is added with a sku",
-        "the item is appended",
-    )];
-    slice.requirements[1].statement =
-        vec!["PATCH /orders/:orderId/lines/:lineId changes a line's quantity.".to_owned()];
-    slice.requirements[2].statement = vec!["Sums the order.".to_owned()];
-    slice.requirements[2].trigger = Some(routed("HEAD", "/orders/{id}/sum"));
+    let mut work = work_for(&["orders.items", "orders.lines", "orders.sum"]);
+    work.requirements[0].statement =
+        "Adding an item from the body appends it to the order.".to_owned();
+    work.requirements[0].trigger = Some(routed("POST", "/orders/{id}/items"));
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "an item is added with a sku", "the item is appended")];
+    work.requirements[1].statement =
+        "PATCH /orders/:orderId/lines/:lineId changes a line's quantity.".to_owned();
+    work.requirements[2].statement = "Sums the order.".to_owned();
+    work.requirements[2].trigger = Some(routed("HEAD", "/orders/{id}/sum"));
 
-    scaffold_slice(&project, &slice).await;
+    scaffold_work(&project, &work).await;
 
-    let module = text(&project, "crates/orders/src/items.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "pub(crate) const ORDERS_ID_ITEMS: &str = \"/orders/{id}/items\";\n",
         "    Handlers::new().route(ORDERS_ID_ITEMS, post(items))\n",
@@ -103,27 +99,22 @@ async fn route_typed() {
 #[tokio::test]
 async fn bodiless_post() {
     let project = omnia_tree().await;
-    let mut slice = slice_for("orders-settling", &["orders.pay", "orders.amend"]);
-    slice.requirements[0].statement = vec!["Settles the order by its id.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "An order is paid",
-        &["an order 42"],
-        "POST /orders/42/pay is called",
-        "the order is paid",
-    )];
-    slice.requirements[1].statement = vec!["Amends the order's lines.".to_owned()];
-    slice.requirements[1].trigger = Some(routed("POST", "/orders/{id}/amend"));
-    slice.requirements[1].scenarios = vec![scenario(
-        "An order is amended",
+    let mut work = work_for(&["orders.pay", "orders.amend"]);
+    work.requirements[0].statement = "Settles the order by its id.".to_owned();
+    work.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "POST /orders/42/pay is called", "the order is paid")];
+    work.requirements[1].statement = "Amends the order's lines.".to_owned();
+    work.requirements[1].trigger = Some(routed("POST", "/orders/{id}/amend"));
+    work.requirements[1].scenarios = vec![scenario(
         &["an order 42"],
         "POST /orders/42/amend is called with the lines as its payload",
         "the lines are replaced",
     )];
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
-    let module = text(&project, "crates/orders/src/settling.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "use serde::{Deserialize, Serialize};\n",
         "pub(crate) async fn pay(Path(id): Path<String>) -> Result<Json<PayOutput>> {\n    let _ = \
@@ -136,7 +127,7 @@ async fn bodiless_post() {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
     assert!(!module.contains("PayInput"), "no input is laid for the bodiless route: {module}");
-    let tests = text(&project, "crates/orders/tests/settling.rs");
+    let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in [
         "use axum::http::header::CONTENT_TYPE;\n",
         "    let request = Request::post(format!(\"/orders/{id}/pay\")).body(Bytes::new())\
@@ -171,18 +162,17 @@ async fn bodiless_post() {
 #[tokio::test]
 async fn path_params() {
     let project = omnia_tree().await;
-    let mut slice = slice_for("orders-lines", &["orders.lines.read"]);
-    slice.requirements[0].trigger = Some(routed("GET", "/orders/{id}/lines/{line_id}"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "A line is read",
+    let mut work = work_for(&["orders.lines.read"]);
+    work.requirements[0].trigger = Some(routed("GET", "/orders/{id}/lines/{line_id}"));
+    work.requirements[0].scenarios = vec![scenario(
         &["an order 42 with a line 7"],
         "GET /orders/42/lines/7 is called",
         "the line is answered",
     )];
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
-    let module = text(&project, "crates/orders/src/lines.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "pub(crate) const ORDERS_ID_LINES_LINE_ID: &str = \"/orders/{id}/lines/{line_id}\";\n",
         "    Handlers::new().route(ORDERS_ID_LINES_LINE_ID, get(lines_read))\n",
@@ -192,17 +182,17 @@ async fn path_params() {
     ] {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
-    let tests = text(&project, "crates/orders/tests/lines.rs");
+    let tests = text(&project, "crates/orders/tests/orders.rs");
     assert!(
         tests.contains(
-            "async fn a_line_is_read() {\n    let id = \"<id>\";\n    let line_id = \
+            "async fn get_orders_42_lines_7_is_called() {\n    let id = \"<id>\";\n    let line_id = \
              \"<line_id>\";\n    let runtime = boot(backends().await).await;\n    let request =\n        \
              Request::get(format!(\"/orders/{id}/lines/{line_id}\")).body(Bytes::new()).expect(\"request\");\n    \
              let (status, body) = call(&runtime, request).await;\n"
         ),
         "the test binds each parameter and formats the path from them: {tests}"
     );
-    assert_parses(&project, &["crates/orders/src/lines.rs", "crates/orders/tests/lines.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]);
 
     assert!(
         brief.contains(
@@ -219,16 +209,14 @@ async fn path_params() {
 #[tokio::test]
 async fn routed_start() {
     let project = omnia_tree().await;
-    let mut slice = slice_for(
-        "start",
-        &["start.health-live", "start.common-info", "start.refuse-without-secret"],
-    );
-    slice.requirements[0].statement = vec!["Answers that the process is live.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("GET", "/health/live"));
-    slice.requirements[1].statement = vec!["Answers the build's common metadata.".to_owned()];
-    slice.requirements[1].trigger = Some(routed("GET", "/common/info"));
+    let mut work =
+        work_for(&["start.health-live", "start.common-info", "start.refuse-without-secret"]);
+    work.requirements[0].statement = "Answers that the process is live.".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/health/live"));
+    work.requirements[1].statement = "Answers the build's common metadata.".to_owned();
+    work.requirements[1].trigger = Some(routed("GET", "/common/info"));
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
     assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
     assert_eq!(
@@ -254,7 +242,7 @@ async fn routed_start() {
         omnia_seed("crates/common/src/lib.rs"),
         "the shared `common` entry stands"
     );
-    let module = text(&project, "crates/health/src/start.rs");
+    let module = text(&project, "crates/health/src/health.rs");
     for carried in [
         "pub(crate) const HEALTH_LIVE: &str = \"/health/live\";\n",
         "    Handlers::new().route(HEALTH_LIVE, get(health_live))\n",
@@ -269,7 +257,7 @@ async fn routed_start() {
         "the unrouted `start` requirement is scaffolded nowhere: {module}"
     );
     assert!(
-        text(&project, "crates/common-stem/src/start.rs")
+        text(&project, "crates/common-stem/src/common.rs")
             .contains("pub(crate) const COMMON_INFO: &str = \"/common/info\";\n"),
         "the `common-stem` part carries the route"
     );
@@ -285,8 +273,8 @@ async fn routed_start() {
         assert!(manifest.contains(listed), "the root manifest lists `{listed}`: {manifest}");
     }
     for carried in [
-        "Stem `health`, part `start`:",
-        "Stem `common`, part `start`:",
+        "Stem `health`:",
+        "Stem `common`:",
         "The `start` stem (REQ-003): the seed and the host are `start`, so nothing was scaffolded \
          for it",
         "REQ-001 (`GET /health/live`), stated under `start`, is laid under `crates/health/`, the \

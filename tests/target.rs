@@ -9,20 +9,18 @@ mod omnia;
 mod support;
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use emery_sdk::target::{
-    DesignType, Metadata, Report, Requirement, Scenario, Slice, TargetAdapter, Verdict, capability,
+    Assignment, Decision, Metadata, Operation, Report, Requirement, Scenario, TargetAdapter,
+    Verdict, capability,
 };
 use emery_sdk::{Error, Route, Trigger};
 use omnia_sdk::ErrorKind;
-use omnia_test::host::{Scratch, ScriptedModel, scratch};
+use omnia_test::host::{Lent, Scratch, ScriptedModel, scratch};
 use omnia_test::{Seen, SeenWorker};
 use support::{Adapter, Edit, File, delete_files, edit_files, text, write_files};
-
-const PASSED: &str = r#"{"passed": true, "failures": []}"#;
 
 struct Shipped {
     adapter: Adapter,
@@ -53,19 +51,23 @@ impl Shipped {
     }
 
     async fn build(&self, project: &Scratch, model: &ScriptedModel) -> Result<Report, Error> {
-        self.build_slice(project, model, &slice()).await
+        self.build_work(project, model, &work()).await
     }
 
-    async fn build_slice(
-        &self, project: &Scratch, model: &ScriptedModel, slice: &Slice,
+    async fn build_work(
+        &self, project: &Scratch, model: &ScriptedModel, work: &Work,
     ) -> Result<Report, Error> {
-        let stdout = self.call(project, &capability::Task::Build(slice.clone()), model).await?;
+        let task = capability::Task::Build(work.assignment());
+        let stdout = self.call(project, &task, model).await?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("report JSON: {err}: {stdout}")))
     }
 
-    async fn verify(&self, project: &Scratch, model: &ScriptedModel) -> Result<Verdict, Error> {
-        let stdout = self.call(project, &capability::Task::Verify, model).await?;
+    async fn verify(
+        &self, project: &Scratch, model: &ScriptedModel, work: &Work,
+    ) -> Result<Verdict, Error> {
+        let stdout =
+            self.call(project, &capability::Task::Verify(work.assignment()), model).await?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("verdict JSON: {err}: {stdout}")))
     }
@@ -74,31 +76,33 @@ impl Shipped {
         support::granted(&(self.metadata)().grants)
     }
 
+    // The build turn declares both write tools; the verify turn declares
+    // neither, since it may not change the tree it judges.
     fn assert_turn(&self, request: &Seen, prompt: &str) {
         self.adapter.leads(request, prompt);
+        let writes = prompt == "build.md";
         for tool in ["write_files", "edit_files"] {
-            assert!(
+            assert_eq!(
                 request.tools.iter().any(|declared| declared == tool),
-                "`{prompt}` declares `{tool}`: {:?}",
+                writes,
+                "`{prompt}` declares `{tool}` only where it builds: {:?}",
                 request.tools
             );
         }
     }
 
-    // One initialisation of an empty tree, then one build of `slice` writing
+    // One initialisation of an empty tree, then one build of `work` writing
     // `written` through one `write_files` call where there is any, then the
     // `edits` through one `edit_files` call, and answering `report`, then
-    // one verify passing, with what every target shares asserted: the init
-    // puts no turn; the build turn opens under the embedded `build.md` with
-    // the tree lent and both write tools beside the reference tools, its
-    // brief carrying the slice; what the model wrote through the tools is
-    // what the tree holds and the report names; the verify turn opens under
-    // `verify.md` over the same tree, both tools declared for its repairs;
-    // each turn carries the adapter's worker grant. Answers the tree, for
-    // what the target's own layout must hold.
-    async fn built(
-        &self, slice: &Slice, written: &[File], edits: &[Edit], report: &str,
-    ) -> Scratch {
+    // one verify meeting the assignment, with what every target shares
+    // asserted: the init puts no turn; the build turn opens under the
+    // embedded `build.md` with the tree lent and both write tools beside the
+    // reference tools, its brief carrying the assignment; what the model
+    // wrote through the tools is what the tree holds and the report names;
+    // the verify turn opens under `verify.md` over the same tree with no
+    // write tool; each turn carries the adapter's worker grant. Answers the
+    // tree, for what the target's own layout must hold.
+    async fn built(&self, work: &Work, written: &[File], edits: &[Edit], report: &str) -> Scratch {
         let project = scratch();
         self.init(&project).await.expect("init over the empty tree");
         let mut calls = Vec::new();
@@ -109,17 +113,25 @@ impl Shipped {
             calls.push(edit_files(edits));
         }
         let calls_made = calls.len();
-        let model = ScriptedModel::answering([report, PASSED]).calling(0, calls);
+        let passed = work.passed();
+        let model = ScriptedModel::answering([report, passed.as_str()]).calling(0, calls);
 
         let report =
-            self.build_slice(&project, &model, slice).await.expect("build over the lent tree");
-        let verdict = self.verify(&project, &model).await.expect("verify over the built tree");
+            self.build_work(&project, &model, work).await.expect("build over the lent tree");
+        let verdict =
+            self.verify(&project, &model, work).await.expect("verify over the built tree");
         model.assert_exhausted();
 
-        let findings = report.findings(slice);
+        let assignment = work.assignment();
+        let findings = report.findings(&assignment);
         assert!(findings.is_empty(), "report gate findings:\n{}", findings.join("\n"));
-        assert_eq!(report.covered, ["REQ-001"], "the slice's one requirement is covered");
-        assert!(verdict.passed, "the scripted verdict passes");
+        assert_eq!(report.covered, ["REQ-001"], "the assignment's one requirement is covered");
+        let unmet = verdict.unmet(&assignment);
+        assert!(
+            unmet.is_empty(),
+            "the scripted verdict meets the assignment:\n{}",
+            unmet.join("\n")
+        );
 
         let seen = model.seen();
         assert_eq!(seen.len(), 2, "the init opens none, the build one completion, the verify one");
@@ -132,16 +144,13 @@ impl Shipped {
         }
         assert_eq!(
             model.lent(),
-            [Some(project.path().to_path_buf()), Some(project.path().to_path_buf())],
+            [Some(Lent::at(project.path(), true)), Some(Lent::at(project.path(), true))],
             "the scratch tree is lent to both turns"
         );
         for carried in [
-            "SLICE-001",
-            "PART-001",
-            "orders-reading",
-            "REQ-001",
+            "Build proposal `proposal-1`",
+            "### Add `REQ-001`",
             "0123456789abcdef0123456789abcdef01234567",
-            "## Type: Order",
         ] {
             assert!(
                 seen[0].messages[0].contains(carried),
@@ -179,21 +188,22 @@ impl Shipped {
         project
     }
 
-    // One verify over `project`, answering `failed`: a verdict that fails is
-    // the adapter's answer, carried whole to the caller.
-    async fn failed(&self, project: &Scratch, failed: &str) {
+    // One verify of `work` over `project`, answering `failed`: a verdict
+    // whose check failed is the adapter's answer, carried whole to the
+    // caller, which decides it unmet.
+    async fn failed(&self, project: &Scratch, work: &Work, failed: &str) {
         let model = ScriptedModel::answering([failed]);
 
         let verdict = self
-            .verify(project, &model)
+            .verify(project, &model, work)
             .await
             .expect("a failed verdict is an answer, not an error");
         model.assert_exhausted();
 
-        let findings = verdict.findings();
+        let assignment = work.assignment();
+        let findings = verdict.findings(&assignment);
         assert!(findings.is_empty(), "verdict gate findings:\n{}", findings.join("\n"));
-        assert!(!verdict.passed, "the checks failed");
-        assert_eq!(verdict.failures.len(), 1, "the failure the checks found is listed");
+        assert_eq!(verdict.unmet(&assignment).len(), 1, "the failure the checks found is unmet");
         let seen = model.seen();
         assert_eq!(seen.len(), 1, "one verify turn");
         self.assert_turn(&seen[0], "verify.md");
@@ -210,52 +220,158 @@ const OMNIA: Shipped = Shipped {
     metadata: emery_omnia::Adapter::metadata,
 };
 
-// The slice every build is handed: one requirement under the `orders` stem,
-// stating no route, in a slice named for a part of it.
-fn slice() -> Slice {
-    slice_for("orders-reading", &["orders.get-id.return-order"])
+// What a test builds: the requirements a proposal adds, over a base where
+// it has one, and the design as the test spells it, each paragraph outside a
+// heading or a fence one decision citing the requirement ids it names.
+#[derive(Clone)]
+struct Work {
+    base: Option<String>,
+    requirements: Vec<Requirement>,
+    // The ids of `requirements` the base holds already: kept on a first
+    // build, else changed.
+    held: Vec<String>,
+    // The requirements the base holds that the proposal withdraws.
+    retired: Vec<Requirement>,
+    design: String,
 }
 
-// A slice named `name` over one requirement per subject, `REQ-001` on, each
-// stating the behaviour and no route, with no scenario, its specification
-// cut rendering each under its heading as the engine does.
-fn slice_for(name: &str, subjects: &[&str]) -> Slice {
+impl Work {
+    fn assignment(&self) -> Assignment {
+        let decisions = decisions(&self.design);
+        let first = self.base.is_none();
+        let mut operations = Vec::new();
+        let mut keep = Vec::new();
+        for requirement in &self.requirements {
+            let id = requirement.id.clone();
+            if !self.held.contains(&id) {
+                operations.push(Operation::Add { id });
+            } else if first {
+                keep.push(id);
+            } else {
+                operations.push(Operation::Change {
+                    old: emery_sdk::target::Item::Requirement(requirement.clone()),
+                });
+            }
+        }
+        operations.extend(self.retired.iter().map(|requirement| Operation::Retire {
+            old: emery_sdk::target::Item::Requirement(requirement.clone()),
+        }));
+        operations.extend(decisions.iter().map(|decision| Operation::Add {
+            id: decision.id.clone(),
+        }));
+        Assignment {
+            proposal: "proposal-1".to_owned(),
+            base: self.base.clone(),
+            operations,
+            keep,
+            requirements: self.requirements.clone(),
+            decisions,
+        }
+    }
+
+    // The verdict meeting the assignment: one passing check per obligation
+    // it judges.
+    fn passed(&self) -> String {
+        let assignment = self.assignment();
+        let checks: Vec<serde_json::Value> = assignment
+            .judged()
+            .into_iter()
+            .map(|judged| {
+                serde_json::json!({
+                    "name": judged.to_string(),
+                    "obligation": judged.id,
+                    "scenario": judged.scenario,
+                    "command": "cargo test --workspace",
+                    "status": "passed",
+                    "output": "",
+                })
+            })
+            .collect();
+        serde_json::json!({ "checks": checks }).to_string()
+    }
+}
+
+// The decisions a test's design spells: each block outside a heading or a
+// fence, citing the requirement ids it names.
+fn decisions(design: &str) -> Vec<Decision> {
+    let mut decisions = Vec::new();
+    let mut fenced = false;
+    let mut block: Vec<&str> = Vec::new();
+    let flush = |block: &mut Vec<&str>, decisions: &mut Vec<Decision>| {
+        if block.is_empty() {
+            return;
+        }
+        let text = block.join("\n");
+        block.clear();
+        let mut cited: Vec<String> = Vec::new();
+        for word in text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-')) {
+            if let Some(digits) = word.strip_prefix("REQ-")
+                && !digits.is_empty()
+                && digits.bytes().all(|byte| byte.is_ascii_digit())
+                && !cited.iter().any(|id| id == word)
+            {
+                cited.push(word.to_owned());
+            }
+        }
+        let number = decisions.len() + 1;
+        decisions.push(Decision {
+            id: format!("ADR-{number:03}"),
+            title: format!("Decision {number}"),
+            requirements: cited,
+            context: String::new(),
+            decision: text,
+        });
+    };
+    for line in design.lines() {
+        if line.starts_with("```") {
+            fenced = !fenced;
+            flush(&mut block, &mut decisions);
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if line.trim().is_empty() || line.starts_with('#') || line.starts_with("Type: ") {
+            flush(&mut block, &mut decisions);
+        } else {
+            block.push(line);
+        }
+    }
+    flush(&mut block, &mut decisions);
+    decisions
+}
+
+// The build every build is handed: one requirement under the `orders` stem,
+// stating no route, added to a target whose base commit the brief names.
+fn work() -> Work {
+    work_for(&["orders.get-id.return-order"])
+}
+
+// A build laying nothing: the assignment adds no requirement.
+fn no_work() -> Work {
+    work_for(&[])
+}
+
+// One requirement per subject, `REQ-001` on, each stating the behaviour and
+// no route, with no scenario, added over a base and no design.
+fn work_for(subjects: &[&str]) -> Work {
     let requirements: Vec<Requirement> = subjects
         .iter()
         .enumerate()
         .map(|(index, subject)| Requirement {
             id: format!("REQ-{:03}", index + 1),
             subject: (*subject).to_owned(),
-            statement: vec![format!("The behaviour `{subject}` states.")],
+            statement: format!("The behaviour `{subject}` states."),
             scenarios: Vec::new(),
             trigger: None,
         })
         .collect();
-    let mut spec = "# Specification\n".to_owned();
-    for requirement in &requirements {
-        let _ = write!(
-            spec,
-            "\n### Requirement: {}\n\nID: {}\n\n{}\n",
-            requirement.subject, requirement.id, requirement.statement[0]
-        );
-    }
-    let ids: Vec<&str> = requirements.iter().map(|requirement| requirement.id.as_str()).collect();
-    Slice {
-        id: "SLICE-001".to_owned(),
-        part: "PART-001".to_owned(),
-        name: name.to_owned(),
-        index: 1,
-        count: 1,
-        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-        spec,
-        design: "# Design\n\n## Type: Order\n\nAn id and its items.\n".to_owned(),
-        plan: format!(
-            "## Part: {name}\n\nID: PART-001\nRequirements: [{}]\nTypes: [Order]\n",
-            ids.join(", ")
-        ),
+    Work {
+        base: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
         requirements,
-        types: Vec::new(),
-        brief: Vec::new(),
+        held: Vec::new(),
+        retired: Vec::new(),
+        design: String::new(),
     }
 }
 

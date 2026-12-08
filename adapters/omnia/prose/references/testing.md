@@ -1,6 +1,6 @@
 # Testing
 
-One test per acceptance scenario, in the stem's `tests/<part>.rs` as the [layout](layout.md) places it, driving the stem's precompiled WebAssembly component in process over `omnia_test::host::Backends` (`support::boot(backends).await`), with nothing of the network and nothing live. A stem's tests drive the component with an HTTP request through `omnia_test::host::send` and with a delivery through `omnia_test::host::deliver`, so every route and topic is asserted across the component boundary; the two root rungs (`tests/routes.rs`, `tests/messaging.rs`) build the merged router natively and check that it refuses an unknown path or topic, and nothing of a slice's goes in them.
+One test per acceptance scenario, in the stem's `tests/<part>.rs` as the [layout](layout.md) places it, driving the stem's precompiled WebAssembly component in process over `omnia_test::host::Backends` (`support::boot(backends).await`), with nothing of the network and nothing live. A stem's tests drive the component with an HTTP request through `omnia_test::host::send` and with a delivery through `omnia_test::host::deliver`, so every route and topic is asserted across the component boundary; the two root rungs (`tests/routes.rs`, `tests/messaging.rs`) build the merged router natively and check that it refuses an unknown path or topic, and nothing of a stem's goes in them.
 
 ## The file
 

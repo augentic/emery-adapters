@@ -1,3 +1,7 @@
 [[source]]
 adapter = "emery:typescript@0.12.0"
 path = "../../evals/cases/train/fixture/"
+
+[target]
+name = "typescript"
+adapter = "emery:node@0.12.0"

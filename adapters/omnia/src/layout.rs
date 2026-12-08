@@ -1,4 +1,4 @@
-//! The layout a slice lands in, as data: the lists and their anchors, the stem
+//! The layout a build lands in, as data: the lists and their anchors, the stem
 //! rules, and the reads of a tree the scaffold and the checks share.
 
 mod manifest;
@@ -21,14 +21,14 @@ use crate::syntax;
 pub const ENTRY: &str = "src/lib.rs";
 pub const TOPICS: &str = "crates/common/src/topic.rs";
 
-// The guest and formatter tail of a slice's loop command.
+// The guest and formatter tail of a build's loop command.
 pub const CHECK: &str = "cargo check --target wasm32-wasip3 && cargo +nightly fmt --all -- --check";
 
 // The stem's manifest before `[dependencies]`, as the layout reference
 // spells it: `[package]`, `[lints]`, `[[example]]`, `[build-dependencies]`,
 // `[target..dev-dependencies]`, and the `[dependencies]` header itself.
 // Every line outside `[dependencies]`'s entries stands as scaffolded
-// whichever slice's turn edits the manifest.
+// whichever build's turn edits the manifest.
 const STEM_MANIFEST_HEADER: &str = r#"[package]
 name = "<package>"
 description = "The `<stem>` stem"
@@ -162,7 +162,7 @@ impl TopicTable {
         };
         let parsed = syntax::parse(&text).map_err(|unparsed| {
             bad_request!(
-                "`{TOPICS}` does not parse at line {}, so the slice's topics cannot be read \
+                "`{TOPICS}` does not parse at line {}, so the build's topics cannot be read \
                  against it: {}",
                 unparsed.line,
                 unparsed.message
@@ -344,6 +344,18 @@ pub fn files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     )?;
     found.sort();
     Ok(found)
+}
+
+// Every requirement id a source file of a crate under `crates/` spells,
+// `REQ-` and its digits: the requirements the tree's code already holds.
+pub fn named_ids(root: &Path) -> Result<BTreeSet<String>, Error> {
+    let mut ids = BTreeSet::new();
+    for dir in crates(root)? {
+        for source in sources(&root.join("crates").join(dir).join("src"))? {
+            ids.extend(syntax::requirement_ids(&read(&source)?));
+        }
+    }
+    Ok(ids)
 }
 
 pub fn sources(dir: &Path) -> Result<Vec<PathBuf>, Error> {

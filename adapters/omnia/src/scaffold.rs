@@ -1,4 +1,4 @@
-//! Scaffolds a slice's skeleton before its turn: the stem's crate, the part, its tests, and its lines in every list.
+//! Scaffolds a build's skeleton before its turn: each stem's crate, its part, its tests, and its lines in every list.
 
 mod brief;
 mod gate;
@@ -9,25 +9,22 @@ mod render;
 mod settings;
 mod stem;
 mod trigger;
-mod types;
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use emery_sdk::target::{DesignType, Guarded, Marker, Requirement, Slice};
-use emery_sdk::{
-    Error, NoFollow, Standing, bad_request, push_unique, server_error, standing, unique,
-    write_whole,
-};
+use emery_sdk::target::{Guarded, Marker, Requirement};
+use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole};
 
 use self::lists::{Lists, Placement, Topics};
 pub use self::reference::{Gate, Inbound, Wire, registration};
-use self::reference::{Idiom, Role, Rules};
+use self::reference::{Homes, Idiom, Role, Rules};
 use self::stem::{Kind, Stem, lines_of};
-use self::types::DesignKey;
+pub use self::work::Work;
 use crate::{layout, syntax};
 
-// A slice's skeleton as read against the tree and not yet written: each
+// A build's skeleton as read against the tree and not yet written: each
 // stem's files, held or to scaffold, and each line placed in its list.
 pub struct Plan {
     stems: Vec<Stem>,
@@ -37,15 +34,15 @@ pub struct Plan {
     lists: Lists,
     roles: BTreeSet<Role>,
     idioms: BTreeSet<Idiom>,
-    wire: Option<Wire>,
+    // Each stem's wire, where the design says its inbound payload is no
+    // JSON.
+    wires: BTreeMap<String, Wire>,
     inbound: Option<Inbound>,
-    // Whether the slice is the last of its part's cut.
-    last: bool,
     // The stems the inbound stream holds to a registration whose crate
-    // already registers a topic, at the part's last slice.
+    // already registers a topic.
     consumed: BTreeSet<String>,
     // The gate the design's rules spell, whether or not a route of the
-    // slice falls under it.
+    // build falls under it.
     gate: Option<Gate>,
     rules: Rules,
     exports: Vec<Export>,
@@ -53,10 +50,14 @@ pub struct Plan {
 }
 
 impl Plan {
-    // A slice of `start` requirements alone, none carrying a route, lays no
-    // stem: nothing is scaffolded and no turn is opened for it.
-    pub const fn is_empty(&self) -> bool {
-        self.stems.is_empty()
+    fn wire(&self, stem: &str) -> Option<Wire> {
+        self.wires.get(stem).copied()
+    }
+
+    fn shared_wire<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Option<Wire> {
+        let mut wires = stems.into_iter().map(|stem| self.wire(stem));
+        let first = wires.next()?;
+        wires.all(|wire| wire == first).then_some(first).flatten()
     }
 
     // Writes each stem's files the tree lacks and adds each placed line to
@@ -75,26 +76,6 @@ impl Plan {
                     write_whole(root, &file.path, Standing::File, text.as_bytes())
                         .map_err(|err| server_error!("writing `{}`: {err}", file.path))?;
                     written.push(file.path.clone());
-                }
-            }
-            if stem.module.laid() {
-                for data in &stem.data {
-                    match standing(root, &data.path) {
-                        Ok(Standing::Absent) => {
-                            create(root, &data.path, &data.text)?;
-                            written.push(data.path.clone());
-                        }
-                        Ok(Standing::File) => {}
-                        Err(NoFollow::Io { path, source }) => {
-                            return Err(server_error!("reading `{path}`: {source}"));
-                        }
-                        Err(err) => {
-                            return Err(bad_request!(
-                                "`{}` {err}, where the slice's scaffold writes a data file",
-                                data.path
-                            ));
-                        }
-                    }
                 }
             }
         }
@@ -127,8 +108,8 @@ fn create(root: &Path, path: &str, text: &str) -> Result<(), Error> {
         .map_err(|err| server_error!("creating `{path}`: {err}"))
 }
 
-// The gate's function as the slice reaches it: the module holding it and
-// each handler of the slice that calls it first.
+// The gate's function as the build reaches it: the module holding it and
+// each handler of the build that calls it first.
 pub struct Gatekeeper<'a> {
     pub file: &'a str,
     pub callers: Vec<Caller<'a>>,
@@ -139,7 +120,7 @@ pub struct Caller<'a> {
     pub handler: &'a str,
 }
 
-// A requirement of the slice whose statement says the message it handles
+// A requirement of the build whose statement says the message it handles
 // produces no events, under the stem whose crate handles it.
 pub struct Skip {
     pub stem: String,
@@ -147,7 +128,7 @@ pub struct Skip {
     pub subject: String,
 }
 
-// A slice's skeleton as written, which the turn fills and the check holds
+// A build's skeleton as written, which the turn fills and the check holds
 // the tree to.
 pub struct Scaffold {
     plan: Plan,
@@ -156,31 +137,38 @@ pub struct Scaffold {
 }
 
 impl Scaffold {
-    pub fn plan(slice: &Slice, root: &Path) -> Result<Plan, Error> {
+    pub fn plan(work: &Work, root: &Path) -> Result<Plan, Error> {
         let existing: BTreeSet<String> = layout::crates(root)?.into_iter().collect();
         let mut topics = Topics::read(root)?;
-        let design = types::Design::read(
-            &slice.design,
-            slice.types.iter().map(|design_type| design_type.signature.as_str()),
-        );
-        let idioms = reference::idioms(slice);
-        let roles = reference::roles(slice);
-        let wire = reference::wire(slice);
-        let inbound = reference::inbound(slice);
-        let route_rules = Rules::read(slice);
+        let idioms = reference::idioms(work);
+        let roles = reference::roles(work);
+        let route_rules = Rules::read(work);
         let Sorted {
             plans,
             start,
             relaid,
             skips,
-        } = Sorted::of(slice);
+        } = Sorted::of(work);
+        let homes: Homes = work
+            .touched
+            .iter()
+            .map(|requirement| {
+                let home = relaid
+                    .iter()
+                    .find(|relaid| relaid.id == requirement.id)
+                    .map_or_else(|| stem_of(requirement).to_owned(), |relaid| relaid.stem.clone());
+                (requirement.id.as_str(), home)
+            })
+            .collect();
+        let wires = reference::wires(work, &homes);
+        let inbound = reference::inbound(work, &homes);
 
         let mut lists = Lists::default();
         let mut stems = Vec::new();
         for plan in plans {
             let mut stem = plan.stem;
             stem.read(root, &plan.requirements)?;
-            stem.plan(&plan.owned, &plan.requirements, &design, &mut topics);
+            stem.plan(&plan.requirements, &mut topics);
             stems.push(stem);
         }
         let gate = route_rules.gate();
@@ -188,7 +176,7 @@ impl Scaffold {
             resolve_gate(root, &existing, gate, &mut stems)?;
         }
         for stem in &mut stems {
-            stem.extend();
+            stem.extend(&work.retired);
             stem.place_lines(root, &mut lists)?;
         }
         let exports =
@@ -197,10 +185,9 @@ impl Scaffold {
             } else {
                 Vec::new()
             };
-        let last = slice.index == slice.count;
         let consumed = match &inbound {
-            Some(inbound) if last => consumed(root, inbound, &stems)?,
-            _ => BTreeSet::new(),
+            Some(inbound) => consumed(root, inbound)?,
+            None => BTreeSet::new(),
         };
         Ok(Plan {
             stems,
@@ -210,9 +197,8 @@ impl Scaffold {
             lists,
             roles,
             idioms,
-            wire,
+            wires,
             inbound,
-            last,
             consumed,
             gate,
             rules: route_rules,
@@ -237,11 +223,6 @@ impl Scaffold {
                 keeps.entry(&file.path).or_default().extend(stem.keeps(kind));
                 markers.entry(&file.path).or_default().extend(stem.markers(kind));
             }
-            if stem.module.laid() {
-                for data in &stem.data {
-                    keeps.entry(&data.path).or_default().extend(lines_of(&data.text));
-                }
-            }
             for line in stem.lines.iter().filter(|line| line.placement != Placement::Unanchored) {
                 let tokens =
                     self.plan.lists.get(&line.path).map_or_else(|| lines_of(&line.text), lines_of);
@@ -257,19 +238,8 @@ impl Scaffold {
             .collect()
     }
 
-    // The design keys of types laid into modules the scaffold wrote or
-    // extended, markers included. Unextended held modules contribute none.
-    fn types(&self) -> Vec<String> {
-        self.plan
-            .stems
-            .iter()
-            .filter(|stem| stem.module.laid())
-            .flat_map(|stem| stem.types.iter().map(|design_type| design_type.key.clone()))
-            .collect()
-    }
-
     // The files of the tree once the skeleton was written, which the check
-    // holds the tree to: a file beyond them outside the slice's crates is a
+    // holds the tree to: a file beyond them outside the build's crates is a
     // stray.
     pub const fn listing(&self) -> &BTreeSet<String> {
         &self.listing
@@ -283,25 +253,24 @@ impl Scaffold {
         &self.plan.existing
     }
 
-    // The wire format the design says the slice's inbound stream carries,
+    // The wire format the design says `stem`'s inbound stream carries,
     // where it is no JSON.
-    pub const fn wire(&self) -> Option<Wire> {
-        self.plan.wire
+    pub fn wire(&self, stem: &str) -> Option<Wire> {
+        self.plan.wire(stem)
     }
 
-    // The inbound stream the design lists for the slice's part, where it
-    // lists one.
+    // The one wire every stem of `stems` carries, where they agree on one.
+    pub fn shared_wire<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Option<Wire> {
+        self.plan.shared_wire(stems)
+    }
+
+    // The inbound stream the design lists for the build's requirements,
+    // where it lists one.
     pub const fn inbound(&self) -> Option<&Inbound> {
         self.plan.inbound.as_ref()
     }
 
-    // Whether the slice is the last of its part's cut, after which no slice
-    // of the part registers anything.
-    pub const fn last(&self) -> bool {
-        self.plan.last
-    }
-
-    // The gate the slice's handlers under its prefix call, where the design
+    // The gate the build's handlers under its prefix call, where the design
     // spells one and the laid code calls it.
     pub fn gatekeeper(&self) -> Option<Gatekeeper<'_>> {
         let mut callers = Vec::new();
@@ -321,13 +290,13 @@ impl Scaffold {
         Some(Gatekeeper { file: file?, callers })
     }
 
-    // The requirements of the slice whose statements say the message
+    // The requirements of the build whose statements say the message
     // produces no events.
     pub fn skips(&self) -> &[Skip] {
         &self.plan.skips
     }
 
-    // Whether the slice lays a consumer under `stem`.
+    // Whether the build lays a consumer under `stem`.
     pub fn consumes(&self, stem: &str) -> bool {
         self.plan.stems.iter().any(|laid| laid.name() == stem && !laid.consumers.is_empty())
     }
@@ -341,14 +310,14 @@ impl Scaffold {
                 stem.scenarios.iter().map(move |test| ExpectedTest {
                     path: &file.path,
                     id: &test.id,
-                    scenario: &test.scenario.name,
+                    number: test.number,
                     test: &test.name,
                 })
             })
     }
 }
 
-// The slice's requirements and owned types sorted to their stems.
+// The requirements the build lays, sorted to their stems.
 struct Sorted<'s> {
     plans: Vec<StemPlan<'s>>,
     start: Vec<String>,
@@ -358,15 +327,14 @@ struct Sorted<'s> {
 
 impl<'s> Sorted<'s> {
     // Each requirement to its stem, `start` set aside unless a typed route
-    // names the resource whose crate serves it, and each owned type to the
-    // stem its key leads with, else the first.
-    fn of(slice: &'s Slice) -> Self {
+    // names the resource whose crate serves it.
+    fn of(work: &'s Work) -> Self {
         let mut plans: Vec<StemPlan> = Vec::new();
         let mut start = Vec::new();
         let mut relaid = Vec::new();
         let mut skips = Vec::new();
-        for requirement in &slice.requirements {
-            let own = requirement.stem();
+        for requirement in work.laid() {
+            let own = stem_of(requirement);
             let name = if layout::is_start_stem(own) {
                 let resource = trigger::route(requirement)
                     .and_then(|route| Some((route, trigger::resource(route)?)))
@@ -394,20 +362,9 @@ impl<'s> Sorted<'s> {
             match plans.iter_mut().find(|plan| plan.stem.name() == name) {
                 Some(plan) => plan.requirements.push(requirement),
                 None => plans.push(StemPlan {
-                    stem: Stem::new(&name, slice),
+                    stem: Stem::new(&name),
                     requirements: vec![requirement],
-                    owned: Vec::new(),
                 }),
-            }
-        }
-        for design_type in &slice.types {
-            let stem = DesignKey::parse(&design_type.key).stem;
-            let at = plans
-                .iter()
-                .position(|plan| Some(plan.stem.name()) == stem)
-                .or_else(|| (!plans.is_empty()).then_some(0));
-            if let Some(at) = at {
-                plans[at].owned.push(design_type);
             }
         }
         Self {
@@ -419,11 +376,15 @@ impl<'s> Sorted<'s> {
     }
 }
 
-// One stem's share of the slice before its files are planned.
+// One stem's share of the build before its files are planned.
 struct StemPlan<'s> {
     stem: Stem,
     requirements: Vec<&'s Requirement>,
-    owned: Vec<&'s DesignType>,
+}
+
+// The stem a requirement leads with: its subject's first segment.
+pub fn stem_of(requirement: &Requirement) -> &str {
+    requirement.subject.split('.').next().unwrap_or(&requirement.subject)
 }
 
 // A `start` requirement laid under the crate of its route's resource.
@@ -459,7 +420,7 @@ fn resolve_gate(
 // How many exported functions of other stems the brief lists.
 const MAX_EXPORTS: usize = 24;
 
-// A `pub fn` a stem already in the tree exports, which a slice of another
+// A `pub fn` a stem already in the tree exports, which a build of another
 // stem calls rather than writing again.
 struct Export {
     // The function's path from the crate root, `customers::customers::authenticate`.
@@ -471,7 +432,7 @@ struct Export {
 }
 
 // The `pub fn`s exported by stem crates already in the tree, in crate and
-// path order up to `MAX_EXPORTS`. Stems the slice lays and files `syn`
+// path order up to `MAX_EXPORTS`. Stems the build lays and files `syn`
 // refuses are skipped.
 fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<Vec<Export>, Error> {
     let mut exports = Vec::new();
@@ -510,9 +471,9 @@ fn exports(root: &Path, existing: &BTreeSet<String>, stems: &[Stem]) -> Result<V
 
 // Stems the inbound stream binds whose crate already registers a topic.
 // Files `syn` refuses register nothing.
-fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<String>, Error> {
+fn consumed(root: &Path, inbound: &Inbound) -> Result<BTreeSet<String>, Error> {
     let mut consumed = BTreeSet::new();
-    for stem in inbound.held(stems.iter().map(Stem::name)) {
+    for stem in &inbound.stems {
         let sources = root.join("crates").join(layout::crate_dir(stem)).join("src");
         for source in layout::sources(&sources)? {
             let text = layout::read(&source)?;
@@ -529,6 +490,6 @@ fn consumed(root: &Path, inbound: &Inbound, stems: &[Stem]) -> Result<BTreeSet<S
 pub struct ExpectedTest<'a> {
     pub path: &'a str,
     pub id: &'a str,
-    pub scenario: &'a str,
+    pub number: usize,
     pub test: &'a str,
 }

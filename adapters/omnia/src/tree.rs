@@ -72,7 +72,7 @@ impl<'a> Tree<'a> {
     }
 
     pub fn check_build(&self, scaffold: &Scaffold, report: &Report) -> Result<Vec<String>, Error> {
-        let mut findings = Vec::new();
+        let mut findings = self.static_drift()?;
         findings.extend(self.split_stems(scaffold));
         findings.extend(self.strays(scaffold)?);
         findings.extend(self.markers_left(&report.covered));
@@ -112,7 +112,7 @@ impl<'a> Tree<'a> {
         Ok(findings)
     }
 
-    // Stem crates added by the turn that belong to none of the slice's stems.
+    // Stem crates added by the turn that belong to none of the build's stems.
     fn foreign_crates<'s>(&'s self, scaffold: &'s Scaffold) -> impl Iterator<Item = &'s str> {
         self.stem_crates().filter(|dir| {
             !(scaffold.existing().contains(*dir)
@@ -141,7 +141,7 @@ impl<'a> Tree<'a> {
             lines.push(split.map_or_else(
                 || {
                     format!(
-                        "`crates/{dir}/` is written for `{dir}`, which is no stem of this slice \
+                        "`crates/{dir}/` is written for `{dir}`, which is no stem of this build \
                          ({})",
                         stems.iter().map(|stem| format!("`{stem}`")).collect::<Vec<_>>().join(", ")
                     )
@@ -160,7 +160,7 @@ impl<'a> Tree<'a> {
             return None;
         }
         Some(format!(
-            "a slice writes modules under the crates of its own stems alone, and a stem is one \
+            "a build writes new modules under the crates of its stems, and a stem is one \
              word and is never split at its hyphen into a crate and a part: write each module \
              under `crates/<stem>/src/<part>.rs` for the stem its requirements lead with, remove \
              every file under the other directory through `delete`, and drop its lines from the \
@@ -169,11 +169,20 @@ impl<'a> Tree<'a> {
         ))
     }
 
-    // Skips foreign stem crates and `start` crates so `split_stems` and `simulated_process` report them once.
+    // Skips foreign stem crates and `start` crates so `split_stems` and
+    // `simulated_process` report them once, and a seed file put back, which
+    // `static_drift` holds.
     fn strays(&self, scaffold: &Scaffold) -> Result<Option<String>, Error> {
         let own: Vec<String> = scaffold
             .stems()
             .map(layout::crate_dir)
+            .chain(
+                scaffold
+                    .existing()
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|dir| layout::is_stem_crate(dir)),
+            )
             .chain(self.foreign_crates(scaffold))
             .chain(self.crates.iter().map(String::as_str).filter(|dir| layout::is_start_stem(dir)))
             .map(|dir| format!("crates/{dir}/"))
@@ -181,14 +190,15 @@ impl<'a> Tree<'a> {
         let lines: Vec<String> = layout::listing(self.root)?
             .difference(scaffold.listing())
             .filter(|path| path.as_str() != "Cargo.lock")
+            .filter(|path| omnia_template::entry(path).is_none())
             .filter(|path| !own.iter().any(|dir| path.starts_with(dir.as_str())))
-            .map(|path| format!("{path}: written beside the slice"))
+            .map(|path| format!("{path}: written beside the build's crates"))
             .collect();
         if lines.is_empty() {
             return Ok(None);
         }
         Ok(Some(format!(
-            "a slice lands in its own stems' crates and the lines it adds to the lists, and \
+            "a build lands in the stem crates and the lines it adds to the lists, and \
              nothing beside them: a file written elsewhere in the tree is a stray the engine \
              would seal; remove each through `delete`:\n{}",
             lines.join("\n")
@@ -298,41 +308,41 @@ impl<'a> Tree<'a> {
             };
             let Some(found) = test else {
                 lines.push(format!(
-                    "{}: {} is covered and its scenario `{}` has no test `{}`",
-                    expected.path, expected.id, expected.scenario, expected.test
+                    "{}: {} is covered and its scenario {} has no test `{}`",
+                    expected.path, expected.id, expected.number, expected.test
                 ));
                 continue;
             };
             if !found.attributed {
                 lines.push(format!(
-                    "{}:{}: {} is covered and the test `{}` of its scenario `{}` carries no \
+                    "{}:{}: {} is covered and the test `{}` of its scenario {} carries no \
                      `#[tokio::test]`",
-                    expected.path, found.line, expected.id, expected.test, expected.scenario
+                    expected.path, found.line, expected.id, expected.test, expected.number
                 ));
             }
             if found.ignored {
                 lines.push(format!(
-                    "{}:{}: {} is covered and the test `{}` of its scenario `{}` is ignored",
-                    expected.path, found.line, expected.id, expected.test, expected.scenario
+                    "{}:{}: {} is covered and the test `{}` of its scenario {} is ignored",
+                    expected.path, found.line, expected.id, expected.test, expected.number
                 ));
             }
             if let Some(line) = found.marker {
                 lines.push(format!(
-                    "{}:{line}: {} is covered and the test `{}` of its scenario `{}` holds its \
+                    "{}:{line}: {} is covered and the test `{}` of its scenario {} holds its \
                      marker",
-                    expected.path, expected.id, expected.test, expected.scenario
+                    expected.path, expected.id, expected.test, expected.number
                 ));
             }
             if !found.ignored {
                 for placeholder in &found.placeholders {
                     lines.push(format!(
-                        "{}:{}: {} is covered and the test `{}` of its scenario `{}` leaves \
+                        "{}:{}: {} is covered and the test `{}` of its scenario {} leaves \
                          the placeholder `\"{}\"` unfilled",
                         expected.path,
                         placeholder.line,
                         expected.id,
                         expected.test,
-                        expected.scenario,
+                        expected.number,
                         placeholder.value
                     ));
                 }
@@ -389,45 +399,55 @@ impl<'a> Tree<'a> {
         ))
     }
 
+    // Each stem is held to its own wire, so one stem's format never moves
+    // another stem's JSON consumer off the SDK's decoder.
     fn default_decoders(&self, scaffold: &Scaffold) -> Option<String> {
-        let wire = scaffold.wire()?;
         let mut lines = Vec::new();
-        for module in self.parts_of(scaffold) {
-            let Some(file) = module.file() else { continue };
-            for number in syntax::json_registrations(file) {
-                lines.push(format!(
-                    "{}:{number}: `{}` decodes the delivery as JSON, and the design says the \
-                     inbound stream carries {wire}",
-                    module.path,
-                    module.line(number)
-                ));
+        let mut wired = Vec::new();
+        for stem in scaffold.stems() {
+            let Some(wire) = scaffold.wire(stem) else { continue };
+            let prefix = format!("crates/{}/src/", layout::crate_dir(stem));
+            for module in self.modules.iter().filter(|module| module.part_under(&prefix).is_some())
+            {
+                let Some(file) = module.file() else { continue };
+                for number in syntax::json_registrations(file) {
+                    lines.push(format!(
+                        "{}:{number}: `{}` decodes the delivery as JSON, and the design says the \
+                         inbound stream carries {wire}",
+                        module.path,
+                        module.line(number)
+                    ));
+                    wired.push(stem);
+                }
             }
         }
         if lines.is_empty() {
             return None;
         }
         lines.sort();
+        let (carries, reader) = scaffold.shared_wire(wired).map_or_else(
+            || ("the format each line names".to_owned(), String::new()),
+            |wire| (wire.to_string(), wire.reader()),
+        );
         Some(format!(
             "`.topic(topic::<NAME>, <handler>)` registers the SDK's decoder, which reads each \
              delivery as JSON and refuses a payload of any other format as malformed; the \
-             design says this slice's inbound stream carries {wire}, so register the consumer \
+             design says this build's inbound stream carries {carries}, so register the consumer \
              through `.topic_with(topic::<NAME>, <handler>, decode)` over a `{decoder}` of the \
              part that reads the payload through the format's `serde` reader{reader}, as the \
              translation's consumed-message row spells it, through `edit_files`:\n{lines}",
             decoder = Wire::decoder("<Input>"),
-            reader = wire.reader(),
             lines = lines.join("\n")
         ))
     }
 
-    // Checked only on the part's last slice across each held stem's whole crate, since an earlier slice may already register the topic.
+    // Checked across each held stem's whole crate, since an earlier build
+    // may already register the topic.
     fn unconsumed_streams(&self, scaffold: &Scaffold) -> Option<String> {
         let inbound = scaffold.inbound()?;
-        if !scaffold.last() {
-            return None;
-        }
         let mut lines = Vec::new();
-        for stem in inbound.held(scaffold.stems()) {
+        let mut open = Vec::new();
+        for stem in &inbound.stems {
             let prefix = format!("crates/{}/src/", layout::crate_dir(stem));
             let own: Vec<&Module> =
                 self.modules.iter().filter(|module| module.path.starts_with(&prefix)).collect();
@@ -444,6 +464,7 @@ impl<'a> Tree<'a> {
                 .and_then(Module::file)
                 .and_then(syntax::handlers_from)
                 .unwrap_or(1);
+            open.push(stem.as_str());
             lines.push(format!(
                 "{entry}:{number}: `Handlers::from([..])` lists no part consuming the inbound \
                  stream the design lists (\"{}\")",
@@ -454,13 +475,12 @@ impl<'a> Tree<'a> {
             return None;
         }
         Some(format!(
-            "the host runs a stem through its `handlers()` alone, and this slice is the last of \
-             its part, so the inbound stream the design's `## APIs and integrations` lists for \
-             the part is consumed by a registration in one of these stems now or never: the \
-             trigger is the stream's deliveries setting off the requirements its bullet cites, \
+            "the host runs a stem through its `handlers()` alone, so the inbound stream the \
+             design lists for this build's requirements is consumed by a registration in one of \
+             these stems: the trigger is the stream's deliveries setting off the requirements its bullet cites, \
              never a route in its place, a `start` crate, or a requirement of the registration's \
              own; {}:\n{}",
-            registration(scaffold.wire()),
+            registration(scaffold.shared_wire(open)),
             lines.join("\n")
         ))
     }

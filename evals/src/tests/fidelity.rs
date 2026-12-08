@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use super::scratch;
-use crate::build::Integrated;
 use crate::fidelity::{
     Fidelity, HostCheck, MountedRoute, Named, Route, Scenario, Target, cargo_test_counts,
     declared_rust_tests, declared_tests, named_by, reexported, routes, scenarios_of, tap_counts,
@@ -158,36 +157,23 @@ fn scenario_matching() {
     assert_eq!(named_by("a paid order ships to the address", &names), Some(Named::Fuzzy));
     assert_eq!(named_by("an order is cancelled", &names), None);
 
-    let slice = |name: &str, requirements: &[&str], covered: &[&str]| Integrated {
-        id: format!("SLICE-{name}"),
-        name: name.to_owned(),
-        wave: 1,
-        requirements: requirements.iter().map(|id| (*id).to_owned()).collect(),
-        covered: covered.iter().map(|id| (*id).to_owned()).collect(),
-        files: Vec::new(),
-        commit: None,
-        resolved: Vec::new(),
-    };
-    let integrated = [
-        slice("start", &["REQ-001", "REQ-002"], &["REQ-002"]),
-        slice("orders", &["REQ-003"], &["REQ-003"]),
-    ];
     let spec = serde_json::json!([
         {"id": "REQ-001", "subject": "start.connect-brokers",
-         "scenarios": [{"name": "The brokers are connected", "then": "[unknown]"}]},
+         "scenarios": [{"given": [], "when": "the brokers are connected", "then": "[unknown]"}]},
         {"id": "REQ-002", "subject": "start.read-settings",
-         "scenarios": [{"name": "The settings are read", "then": "they are held"}]},
+         "scenarios": [{"given": [], "when": "the settings are read", "then": "they are held"}]},
         {"id": "REQ-003", "subject": "orders.read",
          "scenarios": [
-             {"name": "An order is answered", "then": "200"},
-             {"name": "A missing order is refused", "then": "404"},
+             {"given": ["an order 42"], "when": "an order is answered", "then": "200"},
+             {"given": [], "when": "a missing order is refused", "then": "404"},
          ]},
         {"id": "REQ-004", "subject": "payments.charge",
-         "scenarios": [{"name": "A card is charged", "then": "200"}]},
+         "scenarios": [{"given": [], "when": "a card is charged", "then": "200"}]},
     ]);
     let names = vec!["the settings are read".to_owned(), "an order is answered".to_owned()];
+    let covered = ["REQ-002".to_owned(), "REQ-003".to_owned()];
 
-    let counted = scenarios_of(spec.as_array().unwrap(), &integrated, &names);
+    let counted = scenarios_of(spec.as_array().unwrap(), &covered, &names);
     let stems: Vec<&str> = counted.iter().map(|scenario| scenario.stem.as_str()).collect();
     assert_eq!(stems, ["start", "orders", "orders"]);
     let found: Vec<Option<Named>> = counted.iter().map(|scenario| scenario.named).collect();
@@ -195,7 +181,7 @@ fn scenario_matching() {
     assert!(counted.iter().all(|scenario| !scenario.unknown));
 
     let every = scenarios_of(spec.as_array().unwrap(), &[], &names);
-    assert_eq!(every.len(), 5, "nothing merged counts every requirement's scenarios");
+    assert_eq!(every.len(), 5, "nothing covered counts every requirement's scenarios");
     assert_eq!(every.iter().filter(|scenario| scenario.unknown).count(), 1);
 
     let text = "import { test } from \"node:test\";\n\
@@ -313,20 +299,16 @@ fn unreached_modules() {
 // second argument spells, attributed to the part's module, the path read
 // from the constant the module declares or a literal, a method router of
 // the part's own spelling no method, a `.topic(` or `.topic_with(` no
-// route; a route is a probe when the slice owning the module, found by
-// the module's spelling of its name, has no requirement carrying a typed
-// HTTP trigger, and a module no merged slice owns is no probe.
+// route; a route is a probe when the requirements of the module's stem
+// carry no typed HTTP trigger, and a module of a stem no requirement leads
+// with is no probe.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Omnia route extraction and probe filtering share one test"
-)]
 fn omnia_routes() {
     let root = scratch(
         "omnia-routes",
         &[
             (
-                "crates/orders/src/reading.rs",
+                "crates/orders/src/orders.rs",
                 "pub(crate) const ORDER: &str = \"/orders/{id}\";\n\
                      pub(crate) const ORDERS: &str = \"/orders\";\n\n\
                      pub(crate) fn handlers() -> Handlers {\n    \
@@ -359,36 +341,23 @@ fn omnia_routes() {
     );
     let routes_read = Target::Omnia.routes(&root);
     fs::remove_dir_all(&root).unwrap();
-    let owned = |name: &str, requirements: &[&str]| Integrated {
-        id: format!("SLICE-{name}"),
-        name: name.to_owned(),
-        wave: 1,
-        requirements: requirements.iter().map(|id| (*id).to_owned()).collect(),
-        covered: Vec::new(),
-        files: Vec::new(),
-        commit: None,
-        resolved: Vec::new(),
-    };
-    let slices = [
-        owned("orders-reading", &["REQ-001"]),
-        owned("orders-placing", &["REQ-002"]),
-        owned("architecture", &["REQ-003"]),
-    ];
     let spec = serde_json::json!([
-        {"id": "REQ-001", "trigger": {"http": {"method": "GET", "path": "/orders/{id}"}}},
-        {"id": "REQ-002", "trigger": {"http": {"method": "POST", "path": "/orders"}}},
-        {"id": "REQ-003", "trigger": null},
+        {"id": "REQ-001", "subject": "orders.read",
+         "trigger": {"http": {"method": "GET", "path": "/orders/{id}"}}},
+        {"id": "REQ-002", "subject": "orders.place",
+         "trigger": {"http": {"method": "POST", "path": "/orders"}}},
+        {"id": "REQ-003", "subject": "architecture.layering", "trigger": null},
     ]);
     let requirements = spec.as_array().unwrap();
-    let read = routes(routes_read, &slices, requirements);
+    let read = routes(routes_read, requirements);
     let expected: Vec<Route> = [
         ("crates/architecture/src/architecture.rs", "GET", "/architecture/layering", true),
         ("crates/health/src/health.rs", "GET", "/health/ready", false),
+        ("crates/orders/src/orders.rs", "GET", "/orders/{id}", false),
+        ("crates/orders/src/orders.rs", "DELETE", "/orders/{id}", false),
+        ("crates/orders/src/orders.rs", "GET", "/orders", false),
         ("crates/orders/src/placing.rs", "POST", "/orders", false),
         ("crates/orders/src/placing.rs", "?", "/orders/{id}/notes", false),
-        ("crates/orders/src/reading.rs", "GET", "/orders/{id}", false),
-        ("crates/orders/src/reading.rs", "DELETE", "/orders/{id}", false),
-        ("crates/orders/src/reading.rs", "GET", "/orders", false),
     ]
     .into_iter()
     .map(|(module, method, path, probe)| Route {
@@ -400,37 +369,15 @@ fn omnia_routes() {
     .collect();
     assert_eq!(read, expected);
 
-    let slices = [
-        Integrated {
-            id: "SLICE-001".to_owned(),
-            name: "start".to_owned(),
-            wave: 1,
-            requirements: vec!["REQ-001".to_owned()],
-            covered: Vec::new(),
-            files: Vec::new(),
-            commit: None,
-            resolved: Vec::new(),
-        },
-        Integrated {
-            id: "SLICE-002".to_owned(),
-            name: "start".to_owned(),
-            wave: 2,
-            requirements: vec!["REQ-002".to_owned()],
-            covered: vec!["REQ-002".to_owned()],
-            files: vec!["crates/health/src/start.rs".to_owned()],
-            commit: Some("aaaa".to_owned()),
-            resolved: Vec::new(),
-        },
-    ];
     let spec_doc = serde_json::json!([
-        {"id": "REQ-001", "body": ["DATABASE_URL is required."], "trigger": null},
-        {"id": "REQ-002", "body": ["Liveness probe."],
+        {"id": "REQ-001", "subject": "health.require-store", "trigger": null},
+        {"id": "REQ-002", "subject": "health.live",
          "trigger": {"http": {"method": "GET", "path": "/health/live"}}},
     ]);
-    let mounted = vec![MountedRoute::new("crates/health/src/start.rs", "GET", "/health/live")];
-    let checked = routes(mounted, &slices, spec_doc.as_array().unwrap());
+    let mounted = vec![MountedRoute::new("crates/health/src/health.rs", "GET", "/health/live")];
+    let checked = routes(mounted, spec_doc.as_array().unwrap());
     assert_eq!(checked.len(), 1);
-    assert!(!checked[0].probe, "the second serial slice of `start` carries the route trigger");
+    assert!(!checked[0].probe, "a requirement of the stem carries the route trigger");
 }
 
 #[test]
@@ -445,7 +392,7 @@ fn within_layout() {
         "test/orders.test.ts",
         "test/orders/reading.test.ts",
         "spec/spec.json",
-        "spec/plan.json",
+        "spec/design.json",
     ] {
         assert!(Target::Node.within_layout(path, &stems), "`{path}` is within the layout");
     }

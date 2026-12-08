@@ -7,7 +7,6 @@ use emery_sdk::{Anchor, Claim, ClaimKind};
 use serde_json::Value;
 
 use crate::case::{Behaviour, Case, Expected, ExpectedClaim, ExpectedSurface, Item};
-use crate::plan::PlanShape;
 use crate::run::Run;
 
 pub struct Report<'a> {
@@ -31,8 +30,6 @@ pub struct Grade {
     pub sources: Vec<SourceGrade>,
     // where the specification's own words name a technology; expected empty
     pub leaks: Vec<String>,
-    // the staged plan's parts, waves, merged stems, and dependency edges
-    pub plan: PlanShape,
 }
 
 // The accepted requirement claims anchored within the spans expected to
@@ -113,7 +110,7 @@ impl Display for Surfaces {
 // as a criterion under a claim it cites — split across two or more citing
 // requirements, or met by none; a requirement citing two behaviours is a
 // wrong merge; a met behaviour whose claims are not all held is partial; and
-// the status the engine gave is read against the one expected. A criterion
+// how the engine reconciled the run is read against the one expected. A criterion
 // counts toward neither split nor wrong merge: it is in the specification
 // under its requirement, hidden from no one, and no grouping can join it to
 // a requirement of the other source.
@@ -188,7 +185,6 @@ pub fn grade(expected: &Expected, run: &Run) -> Grade {
         behaviours: behaviours(&expected.behaviours, run),
         sources,
         leaks: run.leaks(),
-        plan: run.plan_shape(),
     }
 }
 
@@ -348,8 +344,8 @@ impl Holders {
 }
 
 // A requirement cites a behaviour when one of its citations — a source and
-// the `path` the claim anchors at, as `emery show --format json` carries
-// them — is from the source of one of the behaviour's claims and is held to
+// the `path` the claim anchors at, as `emery show amendment` carries them —
+// is from the source of one of the behaviour's claims and is held to
 // its anchor's lines (`held`); it covers one through a criterion
 // (`Run::covers`). The split and wrong-merge counts read the citations alone;
 // a behaviour met by covering alone, or cited by one requirement and covered
@@ -364,11 +360,22 @@ pub fn behaviours(expected: &[Behaviour], run: &Run) -> Behaviours {
     // which behaviours each requirement cites
     let mut citing_each: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); requirements.len()];
     for (b, behaviour) in expected.iter().enumerate() {
+        // the reconciliation is the run's, so a refusal holding nothing is graded too
+        let label = behaviour.label();
+        if let Some(status) = behaviour.expected_status() {
+            graded.status_expected += 1;
+            if behaviour.decided(run.outcome()) {
+                graded.status_met += 1;
+            } else {
+                let found = run.outcome();
+                graded.status_wrong.push(format!("{label} (expected {status}, got {found})"));
+            }
+        }
+
         let holders = run.holders(behaviour);
         for &index in &holders.citing {
             citing_each[index].insert(b);
         }
-        let label = behaviour.label();
         if holders.citing.is_empty() && holders.covering.is_empty() {
             graded.missed.push(label);
             continue;
@@ -393,18 +400,6 @@ pub fn behaviours(expected: &[Behaviour], run: &Run) -> Behaviours {
             .collect();
         if !unheld.is_empty() {
             graded.partial.push(format!("{label} (uncited {})", unheld.join(", ")));
-        }
-        if let Some(status) = behaviour.expected_status() {
-            graded.status_expected += 1;
-            if holders.all().any(|index| behaviour.decided(&requirements[index])) {
-                graded.status_met += 1;
-            } else {
-                let found: BTreeSet<String> = holders
-                    .all()
-                    .filter_map(|index| behaviour.outcome(&requirements[index]))
-                    .collect();
-                graded.status_wrong.push(format!("{label} (expected `{status}`, got {found:?})"));
-            }
         }
     }
     for (index, cited) in citing_each.iter().enumerate() {
@@ -468,8 +463,7 @@ pub fn held(citation: Anchor<'_>, lines: Anchor<'_>) -> bool {
 }
 
 // A requirement stated through a platform's mechanism: the code
-// identifiers its body names that the design owns no type for, with the
-// sources it cites.
+// identifiers its body names, with the sources it cites.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Stated {
     pub id: String,
@@ -477,14 +471,13 @@ pub struct Stated {
     pub identifiers: Vec<String>,
 }
 
-// The requirements naming a code identifier the design owns no type for,
-// in specification order. A body names one in backticks or bare, since one
-// adapter's model sets code apart and another's does not. The figure is a
-// proxy for a requirement stated through a platform's mechanism rather than
-// its behaviour, and the list beside the count is its reading: a product
-// name (`TypeORM`) has the shape, and a platform-neutral requirement names
-// neither.
-pub fn mechanism(requirements: &[Value], types: &BTreeSet<&str>) -> Vec<Stated> {
+// The requirements naming a code identifier, in specification order. A body
+// names one in backticks or bare, since one adapter's model sets code apart
+// and another's does not. The figure is a proxy for a requirement stated
+// through a platform's mechanism rather than its behaviour, and the list
+// beside the count is its reading: a product name (`TypeORM`) has the shape,
+// and a platform-neutral requirement names neither.
+pub fn mechanism(requirements: &[Value]) -> Vec<Stated> {
     requirements
         .iter()
         .filter_map(|requirement| {
@@ -496,9 +489,7 @@ pub fn mechanism(requirements: &[Value], types: &BTreeSet<&str>) -> Vec<Stated> 
                 .collect();
             let mut identifiers: Vec<String> = Vec::new();
             for span in body.iter().flat_map(|line| spans(line)) {
-                if identifier(span).is_some_and(|name| !types.contains(name))
-                    && !identifiers.iter().any(|seen| seen == span)
-                {
+                if identifier(span).is_some() && !identifiers.iter().any(|seen| seen == span) {
                     identifiers.push(span.to_owned());
                 }
             }
@@ -553,7 +544,7 @@ fn bare(word: &str) -> &str {
 // decorator (`@Exclude({ toPlainOnly: true })`), a call (`AuthGuard('jwt')`,
 // `validate()`, `I18nContext.current()`; an English plural, `token(s)`, is
 // none), or a type's name in CamelCase (`FileInterceptor`, `TypeORM`). The
-// name is the span's first segment, the one a design type is known by. A
+// name is the span's first segment. A
 // field, an error key, a configuration key, and a function of the program's
 // own (`refreshToken`, `errors.email`, `auth.secret`, `setTier`) are its
 // vocabulary on any platform and none of these, nor is a single capitalised
@@ -598,7 +589,7 @@ fn camel_case(name: &str) -> bool {
 }
 
 // A requirement's citations that anchor somewhere: the source and the parsed
-// `path`, as `emery show --format json` spells them.
+// `path`, as `emery show amendment` spells them.
 pub fn citations(requirement: &Value) -> impl Iterator<Item = (&str, Anchor<'_>)> {
     requirement["sources"].as_array().into_iter().flatten().filter_map(|cited| {
         let source = cited["source"].as_str()?;

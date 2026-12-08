@@ -1,11 +1,12 @@
-//! Reads the slice and the design for the roles, idioms, streams, and rules
-//! they spell, and selects the reference passages they need.
+//! Reads the build's requirements and the design for the roles, idioms,
+//! streams, and rules they spell, and selects the reference passages they need.
 
 use std::collections::BTreeSet;
-use std::iter;
 
-use emery_sdk::target::Slice;
+use emery_sdk::target::Requirement;
 use emery_sdk::words;
+
+use super::Work;
 
 mod idioms;
 mod passages;
@@ -17,7 +18,7 @@ pub use self::idioms::{Idiom, idioms, skips};
 pub use self::passages::{Laid, Needs, passages};
 pub use self::roles::{Role, roles};
 pub use self::rules::{Gate, Rules};
-pub use self::stream::{Inbound, Wire, inbound, registration, wire};
+pub use self::stream::{Homes, Inbound, Wire, inbound, registration, wires};
 
 // The blocks of `text`: the runs of lines between blank lines outside a
 // fence, so a signature's blank lines stay within its block.
@@ -43,16 +44,6 @@ pub fn blocks(text: &str) -> Vec<&str> {
         blocks.push(text[from..].trim_end());
     }
     blocks
-}
-
-// The requirement ids of the part the slice is cut from: its own and those
-// the `Requirements:` line of the part's plan entry lists, so a slice reads
-// what the design says of the part whole.
-fn part_ids(slice: &Slice) -> BTreeSet<String> {
-    let listed = slice.plan.lines().find_map(|line| line.strip_prefix("Requirements:"));
-    let mut ids: BTreeSet<String> = listed.map_or_default(cited).into_iter().collect();
-    ids.extend(slice.requirements.iter().map(|requirement| requirement.id.clone()));
-    ids
 }
 
 fn spells(text: &str, words: &[&str]) -> bool {
@@ -84,29 +75,32 @@ fn sentences(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn own_words(slice: &Slice) -> BTreeSet<String> {
+fn own_words(work: &Work) -> BTreeSet<String> {
     let mut spelled = BTreeSet::new();
-    for text in own_texts(slice) {
+    for text in own_texts(work) {
         spell(text, &mut spelled);
     }
     spelled
 }
 
-fn own_texts(slice: &Slice) -> impl Iterator<Item = &str> {
-    slice
-        .requirements
-        .iter()
-        .flat_map(|requirement| {
-            iter::once(requirement.subject.as_str())
-                .chain(requirement.statement.iter().map(String::as_str))
-                .chain(requirement.scenarios.iter().flat_map(|scenario| {
-                    iter::once(scenario.name.as_str())
-                        .chain(scenario.given.iter().map(String::as_str))
-                        .chain([scenario.when.as_str(), scenario.then.as_str()])
-                        .chain(scenario.and.iter().map(String::as_str))
-                }))
-        })
-        .chain(slice.brief.iter().map(String::as_str))
+fn own_texts(work: &Work) -> impl Iterator<Item = &str> {
+    texts_of(&work.touched)
+}
+
+fn texts_of<'r>(
+    requirements: impl IntoIterator<Item = &'r Requirement>,
+) -> impl Iterator<Item = &'r str> {
+    requirements.into_iter().flat_map(|requirement| {
+        [requirement.subject.as_str(), requirement.statement.as_str()].into_iter().chain(
+            requirement.scenarios.iter().flat_map(|scenario| {
+                scenario
+                    .given
+                    .iter()
+                    .map(String::as_str)
+                    .chain([scenario.when.as_str(), scenario.then.as_str()])
+            }),
+        )
+    })
 }
 
 // Adds every word `text` spells, lowercased: each run of ASCII

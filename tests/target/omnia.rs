@@ -1,3 +1,5 @@
+#[path = "omnia/amended.rs"]
+mod amended;
 #[path = "omnia/checks.rs"]
 mod checks;
 #[path = "omnia/gate.rs"]
@@ -6,19 +8,12 @@ mod gate;
 mod routes;
 #[path = "omnia/scaffold.rs"]
 mod scaffold;
-#[path = "omnia/serial.rs"]
-mod serial;
 #[path = "omnia/shapes.rs"]
 mod shapes;
 #[path = "omnia/topics.rs"]
 mod topics;
-#[path = "omnia/types.rs"]
-mod types;
 
-use super::{
-    DesignType, Edit, OMNIA, Scenario, Scratch, ScriptedModel, Slice, routed, scratch, slice_for,
-    text,
-};
+use super::{Edit, OMNIA, Scenario, Scratch, ScriptedModel, Work, routed, scratch, text, work_for};
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
 const OMNIA_FUNCTION_MARKER: &str =
@@ -31,18 +26,18 @@ const OMNIA_HANDLER_FILLED: &str = r#"    let _ = (&id, common::topic::ORDER_PLA
     let _ = omnia_sdk::keyvalue::default().await?.read("orders.42").await?;
     Ok(Json(ReadOutput {}))
 "#;
-const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 An order is returned by its id: unfilled"]
-async fn an_order_is_returned_by_its_id() {
+const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+async fn get_orders_42_is_called() {
     let id = "<id>";
     let runtime = boot(backends().await).await;
     let request = Request::get(format!("/orders/{id}")).body(Bytes::new()).expect("request");
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 An order is returned by its id: arrange, act, assert")
+    todo!("REQ-001 scenario 1: arrange, act, assert")
 }
 "#;
-const OMNIA_TEST_FILLED: &str = r#"async fn an_order_is_returned_by_its_id() {
+const OMNIA_TEST_FILLED: &str = r#"async fn get_orders_42_is_called() {
     let runtime = boot(backends().await).await;
     let request = Request::get("/orders/42").body(Bytes::new()).expect("request");
     let (status, _body) = call(&runtime, request).await;
@@ -67,7 +62,7 @@ const OMNIA_ROOT_LINE: &str = r"    Handlers::from([
 ";
 const OMNIA_PATH_CRATE_ANCHOR: &str = "omnia-sdk.workspace = true\n";
 const OMNIA_PATH_CRATE_LINE: &str = "orders = { path = \"crates/orders\" }\n";
-const OMNIA_PIN: &str = "omnia-sdk = \"0.38.1\"\n";
+const OMNIA_PIN: &str = "omnia-sdk = \"0.39.0\"\n";
 
 const OMNIA_MANIFEST: &str = r#"[package]
 name = "orders"
@@ -198,41 +193,28 @@ const OMNIA_ENTRY: &str = r"//! # orders
 //!
 //! The `orders` stem.
 
-pub mod reading;
+pub mod orders;
 
 use omnia_sdk::Handlers;
 
 /// The stem's handlers, merged onto the root router.
 pub fn handlers() -> Handlers {
-    Handlers::from([reading::handlers()])
+    Handlers::from([orders::handlers()])
 }
 ";
-const OMNIA_MODULE: &str = r#"//! Reads an order by its id.
+const OMNIA_MODULE: &str = r#"//! The behaviour of the `orders` stem.
 
 use axum::Json;
 use axum::extract::Path;
 use axum::routing::get;
 use omnia_sdk::{Handlers, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 // The paths the part serves.
 pub(crate) const ORDERS_ID: &str = "/orders/{id}";
 
 pub(crate) fn handlers() -> Handlers {
     Handlers::new().route(ORDERS_ID, get(read))
-}
-
-/// The design type `orders.Order`.
-///
-/// ```text
-/// interface Order {
-///   id: string;
-/// }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Order {
-    /// The `id` field.
-    pub id: String,
 }
 
 /// The output of `GET /orders/{id}`.
@@ -245,7 +227,7 @@ pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>> {
     todo!("REQ-001 orders.read: the handler")
 }
 "#;
-const OMNIA_TESTS: &str = r#"//! The acceptance scenarios of the `reading` part of the `orders` stem, over the host backends.
+const OMNIA_TESTS: &str = r#"//! The acceptance scenarios of the `orders` stem, over the host backends.
 
 mod support;
 
@@ -279,23 +261,23 @@ async fn call<B: Provides<WasiHttp>>(
     (status, body)
 }
 
-// REQ-001 orders.read: An order is returned by its id
+// REQ-001 orders.read: scenario 1
 //   Given an order 42
 //   When GET /orders/42 is called
 //   Then the order is answered
 #[tokio::test]
-#[ignore = "REQ-001 An order is returned by its id: unfilled"]
-async fn an_order_is_returned_by_its_id() {
+#[ignore = "REQ-001 scenario 1: unfilled"]
+async fn get_orders_42_is_called() {
     let id = "<id>";
     let runtime = boot(backends().await).await;
     let request = Request::get(format!("/orders/{id}")).body(Bytes::new()).expect("request");
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 An order is returned by its id: arrange, act, assert")
+    todo!("REQ-001 scenario 1: arrange, act, assert")
 }
 "#;
-const OMNIA_FUNCTION_MODULE: &str = r#"//! The `reading` part of the `orders` stem.
+const OMNIA_FUNCTION_MODULE: &str = r#"//! The behaviour of the `orders` stem.
 
 use omnia_sdk::Result;
 
@@ -311,48 +293,41 @@ pub fn get_id_return_order() -> Result<()> {
 "#;
 
 // Typed route unmentioned in the statement, proving routes come from the typed trigger alone.
-fn omnia_slice() -> Slice {
-    let mut slice = slice_for("orders-reading", &["orders.read"]);
-    slice.requirements[0].statement = vec!["Answers the order by its id.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("GET", "/orders/{id}"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "An order is returned by its id",
-        &["an order 42"],
-        "GET /orders/42 is called",
-        "the order is answered",
-    )];
-    slice.types = vec![design_type("orders.Order", "interface Order {\n  id: string;\n}")];
-    slice.brief = vec!["Reads an order by its id.".to_owned()];
-    slice
+fn omnia_work() -> Work {
+    let mut work = work_for(&["orders.read"]);
+    work.requirements[0].statement = "Answers the order by its id.".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/orders/{id}"));
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "GET /orders/42 is called", "the order is answered")];
+    work
 }
 
-fn scenario(name: &str, given: &[&str], when: &str, then: &str) -> Scenario {
+fn scenario(given: &[&str], when: &str, then: &str) -> Scenario {
     Scenario {
-        name: name.to_owned(),
         given: given.iter().map(|step| (*step).to_owned()).collect(),
         when: when.to_owned(),
         then: then.to_owned(),
-        and: Vec::new(),
     }
 }
 
-fn design_type(key: &str, signature: &str) -> DesignType {
-    DesignType {
-        key: key.to_owned(),
-        signature: signature.to_owned(),
-    }
-}
-
-// Runs a build turn that edits nothing over `project` and `slice`, answering the brief it saw.
-async fn scaffold_slice(project: &Scratch, slice: &Slice) -> String {
+// Runs a build turn that edits nothing over `project` and `work`, answering the brief it saw.
+async fn scaffold_work(project: &Scratch, work: &Work) -> String {
     let model = ScriptedModel::answering([EMPTY_REPORT]);
-    OMNIA.build_slice(project, &model, slice).await.expect("a turn filling nothing");
+    OMNIA.build_work(project, &model, work).await.expect("a turn filling nothing");
     model.assert_exhausted();
     model.seen().swap_remove(0).messages.swap_remove(0)
 }
 
+// The brief a build over `project` and `work` opens with, whether or not the
+// layout's rules accept the tree a turn filling nothing leaves.
+async fn brief_of(project: &Scratch, work: &Work) -> String {
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
+    let _ = OMNIA.build_work(project, &model, work).await;
+    model.seen().swap_remove(0).messages.swap_remove(0)
+}
+
 fn fill_function() -> Edit {
-    Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED)
+    Edit::new("crates/orders/src/orders.rs", OMNIA_FUNCTION_MARKER, OMNIA_FUNCTION_FILLED)
 }
 
 async fn omnia_tree() -> Scratch {
@@ -392,5 +367,5 @@ fn line_of(text: &str, needle: &str) -> usize {
 }
 
 fn omnia_function_entry() -> String {
-    OMNIA_ENTRY.replace("reading::handlers()", "")
+    OMNIA_ENTRY.replace("orders::handlers()", "")
 }

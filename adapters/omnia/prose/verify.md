@@ -1,19 +1,16 @@
 # target.verify
 
-Verify the integrated project tree after a wave of slices has merged into it.
-Run the checks. Repair what they find. Run them again. Answer with one JSON object, the verdict.
+Check the tree a build left against its assignment, without changing it.
+Run the checks. Answer one result per check, as one JSON object, the verdict.
 
 ## Inputs
 
-- `$WORKSPACE` — the integrated tree, lent writable with the shell. Read it through the workspace tools. Run the checks in it.
-- The two tools. `edit_files` changes within a file: each edit's `find` must match one place, and `replace` is the text to put there.
-  A repair is almost always an `edit_files` edit: a line added to a list, a type's shape put back to the design's.
-  `write_files` writes a file whole, and removes a file through its `delete`.
-- A refused `find` names the line of the file nearest its first line. Copy that line's text into a new `find` and try once more.
+- `$WORKSPACE` — a clean copy of the commit the engine made of the build, lent with the shell. Read it through the workspace tools. Run the checks in it.
+  You cannot change it: this call has no tool that writes it, and the engine refuses the verdict when a tracked file differs after the turn.
+  A repair is not yours. A check that would need one is failed.
+- **The assignment** — the operations, the kept records, and the proposed pair, as the build had them. The brief lists each obligation a check must judge.
 
-The shell runs the checks and nothing else. A file it writes is not a repair.
-What you write, and what a check leaves behind, is sealed as the wave's own commit by the engine, never by you.
-Nothing outside `$WORKSPACE` is reachable.
+The shell runs the checks and nothing else. Nothing outside `$WORKSPACE` is reachable.
 
 ## The tree
 
@@ -21,189 +18,83 @@ The tree is an omnia guest in the [layout](references/layout.md):
 
 - the root package `guest`: `src/lib.rs`, whose `router()` composes every stem's `handlers()` in one `Handlers::from([..])` array and exports it to the host, and the two rungs under `tests/`;
 - `crates/common`: the topic table;
-- one crate per stem beside it, its entry composing its parts' `handlers()` the same way, each with its own manifest, its component harness (`build.rs`, `guest.rs`, `tests/support/mod.rs`), and its tests;
+- one crate per stem beside it, its entry composing its parts' `handlers()` the same way, each with its own manifest, its component harness (`build.rs`, `guest.rs`, `tests/support/mod.rs`), and its tests under `crates/<stem>/tests/`;
 - the root `Cargo.toml`, pinning every shared crate and listing each stem's path.
 
-Five checks are yours to run. The layout's own rules the adapter holds for you when you answer, as [the rules held](#the-rules-held) says.
-Do not read the tree for those rules.
+The layout's own rules were held to the tree when the build reported, so do not read the tree for them. The adapter holds the tree to them again when you answer, and refuses the verdict where it breaks one.
 
 ## Checks
 
-Mark the time first: `touch "$TMPDIR/before"`. Then run each check in `$WORKSPACE`, in this order, and read what it prints.
+Run these in `$WORKSPACE`, in this order, and read what each prints:
 
-1. **It lints.** `cargo clippy --workspace --all-targets -- -D warnings` exits 0.
-   Every crate and its tests, under the workspace's lints, the host boundary among them.
-   A `disallowed` method, type, or macro names the interface to reach instead. The repair is that interface, never an `allow` or an `expect`.
-   The merge may have kept one slice's `Cargo.lock` over another's. The first cargo run resolves the workspace again and rewrites it.
-   What fails here, and its repair:
-   - an entry of the root's array naming a stem the root `Cargo.toml`'s `[dependencies]` lacks: add the stem's `<stem> = { path = "crates/<stem>" }` line at the end of the list;
-   - a `pub mod` line naming no file: remove the line;
-   - an entry of a stem's array naming a part with no `handlers()`: remove the entry;
-   - a module using a crate its stem's manifest does not name: add the line at the end of the stem's `[dependencies]`;
-   - a part no entry lists, or a handler no `handlers()` registers, is dead code: add the missing entry or `.route(..)`.
-2. **The tests pass.** `cargo test --workspace` exits 0, every stem's component suite and the two root rungs with them.
-   A panic in `tests/routes.rs` naming an overlapping route is two slices routing one path with one method.
-   A panic in `tests/messaging.rs` naming a duplicate topic is two slices consuming one topic.
-   The owner is whichever slice's requirement states it.
-3. **The guest builds.** `cargo build --target wasm32-wasip3` exits 0 and `target/wasm32-wasip3/debug/guest.wasm` exists.
-   The whole program compiles for the component, every crate the array names included.
-4. **It is formatted.** `cargo +nightly fmt --all -- --check` exits 0, where `rustup run nightly rustfmt --version` succeeds.
-   Where it does not succeed, skip this check and name no failure for it.
-   A file it names is reformatted as it reports, through `edit_files`, or `write_files` whole, a list file included.
-   The formatter may lay an array over lines, or fold a short one onto one. It never changes what the array holds.
-5. **The checks wrote nothing else.** `find . -type f -not -path '*/target/*' -newer "$TMPDIR/before"` names `Cargo.lock` and what you repaired, at most.
-   The pattern holds under any root, so the same command over `"$WORKSPACE"` excludes `target/` too.
-   Any other path is something a check or a test wrote into the tree. Remove it through `delete`.
-   No repository is reachable from `$WORKSPACE`, so `git` cannot answer this.
+1. **It lints.** `cargo clippy --workspace --all-targets -- -D warnings`.
+   The first cargo run resolves the workspace and may write `target/`, which `.gitignore` keeps out.
+2. **The tests pass.** `cargo test --workspace`: every stem's component suite and the two root rungs.
+   A panic in `tests/routes.rs` naming an overlapping route is two handlers routing one path with one method.
+   A panic in `tests/messaging.rs` naming a duplicate topic is two consumers of one topic.
+3. **The guest builds.** `cargo build --target wasm32-wasip3`, and `target/wasm32-wasip3/debug/guest.wasm` exists.
+4. **It is formatted.** `cargo +nightly fmt --all -- --check`, where `rustup run nightly rustfmt --version` succeeds.
 
-A check that fails ends the sequence where it is useful.
-A tree that does not compile cannot run its tests or build the guest.
-A lint failure alone leaves the tests, the guest build, and the formatter worth running. The fifth runs whatever came before.
-A check that passed is run again only where a repair touched what it reads. The checks are slow, and the turn has one budget.
-Run them as few times as the repairs demand. Answer once the last run is clean or its failure is yours to report.
-Where every check passes at its first run and the fifth names `Cargo.lock` at most, there is nothing to repair: answer the passing verdict in your next reply, with no further command.
-A name a reference's example uses, `ORDER_PLACED`, `place`, is the example's, not the tree's: the tree is not searched for it, and its absence is no failure.
+A step that cannot run because an earlier one failed takes that step's output: a tree that does not compile cannot run its tests or build the guest.
+A lint failure alone leaves the tests and the guest build worth running.
+The checks are slow and the turn has one budget: run each once.
 
-## The rules held
+Then answer one check per obligation the brief lists, each read from what those runs printed or from the tree:
 
-When you answer, the adapter reads the tree against the layout's rules.
-It refuses the verdict with every rule the tree breaks as a finding under `## Findings`, whatever the checks printed.
-Each finding names the file, the line, and the repair. Make the repair through the two tools. Run the checks the repair touches again. Answer again.
-The rules are:
+- **A scenario of an added, changed, or kept requirement:** its test under `crates/<stem>/tests/` passed on the `cargo test --workspace` run.
+  The test sits under the requirement's `// REQ-NNN` comment or an `#[ignore = "REQ-NNN scenario <n>: .."]` line, `<n>` the scenario's 1-based place.
+  Quote its `test .. ok` line. A scenario whose test is missing, ignored, or failed is failed.
+  Where the lint, the guest build, or the formatter failed, a scenario check of a stem that step names is failed too, with that step's output.
+- **A retired requirement:** its code is gone. `grep -rn 'REQ-NNN' crates src` names nothing, and the route or message it served is registered by no `handlers()`.
+  Quote what `grep` printed; anything standing for it is failed.
+- **A decision:** the code of each requirement it governs follows it. Read the module and quote the import or call that shows it, or the line that contradicts it.
 
-- **The static files stand.** Every file of the seed outside the three lists is held to the exemplar's guest template.
-  Those are `tests/routes.rs`, `tests/messaging.rs`, `examples/runtime.rs`, `crates/common/Cargo.toml`, `crates/common/src/lib.rs`, `clippy.toml`,
-  the toolchain and tooling files, `supply-chain/`, and `.github/` whole. `src/lib.rs` outside its array and the root `Cargo.toml` outside its list are held the same way.
-  The finding is the `-` lines of the template to put back and the `+` lines of the tree to drop, or the template's body whole for a file the tree lacks.
-  Nothing is put back before this turn. A drift a slice merged is yours to repair as the finding spells it, through `edit_files`, or `write_files` for a file written whole.
-  So is a drift your own repair made.
-  Every pin, the lints, and the component's exports are the template's.
-  A check that fails for a crate the pins lack is repaired in the stem's manifest, where the crate carries its version, never in the root's.
-  An entry of the root manifest's list naming a crate the tree lacks, `start = { path = "crates/start" }` with no `crates/start/Cargo.toml`, is a finding at its line.
-  The repair drops it through `edit_files`.
-- **Every stem is merged.** Every stem's `handlers()` is listed by a `<stem>::handlers()` entry of the `Handlers::from([..])` array in `src/lib.rs`.
-  A stem the array does not name compiles clean and serves nothing, which no check sees.
-  The repair adds the stem's entry at the end of the array through `edit_files` and rewrites no other.
-  The static text around the array stands as the seed spells it, and every entry of the array is one stem, once.
-  The array is laid one `<stem>::handlers(),` per line under the comment that heads it, which stays: the repair is one line added before the closing `])`, never the array folded onto one line.
-- **Every part is declared, and the entry holds nothing of its own.** Every `crates/<stem>/src/<part>.rs` is listed by a `pub mod <part>;` line of the stem's `src/lib.rs`.
-  A module nothing declares is compiled by nothing and serves nothing, which the checks pass over.
-  An entry that exposes `handlers()` holds its `pub mod` lines, its `use` lines, and the one fold, and no handler, type, constant, or inline module.
-  One standing there is a part folded into the entry where its file was, as a `mv` through the shell leaves the tree.
-  The repair adds the missing line among the entry's `pub mod` lines through `edit_files`.
-  A folded item goes back into its part, `crates/<stem>/src/<part>.rs`, declared by its line and named in the entry's array, through `write_files` and `edit_files`; no file is moved through the shell.
-- **Every topic is named.** Every constant of `crates/common/src/topic.rs` is named by a module, as `topic::<NAME>` in a `.topic(..)` registration or a `messaging::default().await?.send(..)` call.
-  One nothing names is a topic nothing publishes or consumes.
-  The repair names it from the part whose requirement publishes or consumes the topic, or removes the constant with its doc comment through `edit_files`.
-- **No `crates/start/` crate is written.** The seed and the host are `start`, as the [guardrails](references/guardrails.md) spell out under what `start` becomes.
-  The repair removes every file under `crates/start/` through `delete` and drops any `start` line from the root `Cargo.toml` through `edit_files`.
-- **No module is the process.** Under `crates/*/src`, a function that starts, stops, runs, listens, serves, bootstraps, or shuts down is the process the source was.
-  So is a `Main`, `App`, `Server`, or `Application` type. The host is the process, and the tree never simulates it.
-  The repair is not a rename. The module is removed through `delete`, with its `pub mod` line and its test.
-  The requirements it stood for are left to the report. What it did, the host does or nothing does.
-  Where a removal leaves a crate with no module, the crate stays with its empty array.
-- **No miss is answered as nothing.** A read of a store under a constant key — `bucket.read(KEY)`, `bucket.get_json(KEY)`, `bucket.get_json_entry(KEY)`, `collection.read(KEY)`, `collection.get_json(KEY)`, or `container.read(KEY)` — must not answer its miss as an empty collection or a default.
-  A function that returns an empty collection on `Ok(None)`, by a `return` or as its tail, or defaults the miss, has lost the table.
-  A default on the hit's own arm decodes what the store held and is none. A read under a key built from the input is a lookup and passes.
-  The repair writes the fetch into the reading function through `edit_files`.
-  On `Ok(None)` it fetches the table from its upstream as the design spells the call, stores it under the same key with a `Duration` TTL, and answers what it fetched.
-- **No struct wraps an HTTP response in a single `data` field.** Under `crates/*/src`, a `Deserialize` struct whose body holds a single `data` field wraps the response in the source's client property.
-  The wire never carries that. The repair removes the wrapper struct through `edit_files`.
-  Read the response through `fetch_json` directly into `Vec<T>` for a JSON array, or into a struct with the body's fields at its root.
-- **Every stem manifest stands outside `[dependencies]`.** Every `crates/*/Cargo.toml` keeps `[package]`, `[lints]` with `workspace = true`, `[[example]]`, `[build-dependencies]`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]` as the adapter scaffolded them, changing only inside `[dependencies]`.
-  The repair puts the `-` lines back and drops the `+` lines through `edit_files` — moving any crate a test alone needs (`http`, `jiff`, `uuid`) to the end of `[dependencies]` — then runs the first check again.
-- **Every dependency is used.** Every crate a stem's `[dependencies]` names beyond the layout's four fixed lines is spelled by a module or a scenario test of the stem (`tests/support/mod.rs` excluded).
-  One no file spells is compiled for nothing, and a slice that named it meant to use it.
-  The repair removes the line through `edit_files`, or writes the use the slice's requirement states, and runs the first two checks again.
-- **Every stem that publishes is reached.** A part spelling `messaging::default` or `messaging::connect` in a stem whose entry registers no part's `handlers()`, and whose crate no other stem's module names, is never run.
-  The host runs a stem through its `handlers()` alone.
-  The repair is the trigger the design's `## APIs and integrations` spells for the stem's inbound stream, through `edit_files`, then the first two checks again:
-  - the constant at the end of the topic table, its value the topic as the design states it;
-  - the `.topic(topic::<NAME>, <handler>)` in the part's `handlers()`, or `.topic_with(topic::<NAME>, <handler>, <decode>)` where the payload is not JSON, the handler calling the stem's earlier parts;
-  - the part's `<part>::handlers()` entry at the end of the stem's array.
-- **No refusal is answered `Ok(())`.** Under `crates/*/src`, a `return Ok(())` or a tail `Ok(())` inside a catch answers a delivery or a call the code refused as processed.
-  A catch is a `let Ok(..) = .. else` block, an `Err(..) =>` arm, an `if ..is_err()` branch, or a `let Some(..) = ...ok() else` block.
-  The repair returns the error with `?`, through `edit_files`: `bad_request!` for a validation or timeliness rejection, `bad_gateway!` for an upstream that refused.
-  `Ok(())` stays only where a valid message is filtered out by a rule. A test that expected the swallow is repaired to expect the error.
-- **No setting names a format.** A settings field, or a `const NAME: &str = "NAME"`, whose name spells `format` reads a parser's syntax from the deployment.
-  The repair holds the syntax in a constant of the module, `"%d/%m/%Y"` for a criterion's `DD/MM/YYYY`, through `edit_files`, and the module parses with it.
-- **Every required setting is a field of the part's `Settings` struct.** A `pub(crate) const KEY: &str = "KEY"` or a literal key read as required through `config::require(KEY).await?` — or through `config::get(KEY)` or `config::parse(KEY)` whose `None` the body turns into an error or a panic — is the old shape.
-  The repair declares a `#[derive(Settings)]` struct for the part, `#[setting(prefix = "<PART>_")]` over a shared prefix or `#[setting(key = "..")]` per field, typed as its value parses, loads it with `<Part>Settings::load().await?`, and replaces each read, through `edit_files`.
-  An optional read — `config::get("KEY").await?`, `config::parse::<T>("KEY").await?`, or `.await.ok()` — is no finding.
+## Verdict
 
-## Repairs
+Answer with one JSON object holding `checks`, one entry per check, and nothing else. No prose before it or after it.
 
-A failure in the merged tree is the seam between two slices. The repair is the smallest change that closes it.
+- `name` — the check, for a person to read.
+- `obligation` — the id it judges, `REQ-NNN` or `ADR-NNN`.
+- `scenario` — the 1-based scenario it exercises, for a scenario check; omitted otherwise.
+- `command` — the command you ran.
+- `status` — `passed` or `failed` as the command's own outcome showed, `skipped` when you did not run it.
+- `output` — the tail of what it printed: the test's line, the first error lines of `cargo`, or what `grep` found.
 
-- Two slices typing one design type differently, or each declaring a struct or a parser of its own for it:
-  keep the struct, parser, and validation of the module whose slice owns the type key, and have the later module of the stem `use` and call `crate::<earlier_part>::*`.
-  Every module of the stem then reads one shape and runs one pipeline.
-- One slice depending on a crate the other did not write: the line in the stem's manifest.
-- A list missing a line, or an array missing an entry: add it at the end.
-- An entry's array holding an entry for a part with no `handlers()`: remove the entry.
-- A manifest missing a crate a file uses: add the line.
-- Two slices routing one path with one method, or consuming one topic: the owner is whichever slice's requirement states it.
-- A topic constant declared twice under two names: keep one, name it from both sides.
-- A test asserting what another slice's module no longer does: repair the test to the module.
-- A cache-aside function answering an empty table where the store answered `None`: write the fetch and the store into it.
+## Worked example
 
-Repair it where the layout puts it: in the slice's own module, its lines, its stem's manifest, its test. Change nothing a passing check covers.
-A static file is never a repair's to change. One that differs from the template is a finding on your verdict, put back as the finding spells it.
-A manifest naming a source is put back to the pin. A list is repaired by adding the line it lacks, never by rewriting one it holds.
-Then run the checks again from the one that failed.
-
-Leave what a repair would have to invent: a requirement no module implements, a test for a scenario the tree does not hold, a module the plan has a later wave land.
-A failure that remains after the repairs you can justify is reported, not patched over.
-
-A repair is one `edit_files` call. Its `find` is the text as the file holds it. Its `replace` is the text to stand there:
+An assignment adding `REQ-030` with two scenarios and retiring `REQ-012`.
+The first scenario's test passed; the second's failed; the retired requirement's code is gone:
 
 ```json
 {
-  "edits": [
+  "checks": [
     {
-      "path": "src/lib.rs",
-      "find": "        health::handlers(),\n    ])\n",
-      "replace": "        health::handlers(),\n        orders::handlers(),\n    ])\n"
+      "name": "REQ-030 scenario 1: an order is read by its id",
+      "obligation": "REQ-030",
+      "scenario": 1,
+      "command": "cargo test --workspace",
+      "status": "passed",
+      "output": "test an_order_is_read_by_its_id_030 ... ok"
+    },
+    {
+      "name": "REQ-030 scenario 2: an unknown order is not found",
+      "obligation": "REQ-030",
+      "scenario": 2,
+      "command": "cargo test --workspace",
+      "status": "failed",
+      "output": "test an_unknown_order_is_requested_030 ... FAILED: expected 404, got 200"
+    },
+    {
+      "name": "REQ-012 orders.export is gone",
+      "obligation": "REQ-012",
+      "command": "grep -rn 'REQ-012' crates src",
+      "status": "passed",
+      "output": ""
     }
   ]
 }
 ```
 
-## Verdict
-
-Answer with one JSON object and nothing else. No prose before it or after it.
-
-- `passed` — `true` when every check passed on its last run, `false` otherwise.
-- `failures` — one entry per check that still failed, naming the check and quoting the tail of what it printed: the first error lines of `cargo`, or the failing test names.
-  Empty when `passed` is `true`.
-
-The verdict is held to the tree before it is accepted, as [the rules held](#the-rules-held) says.
-A finding under `## Findings` names a rule the tree breaks with what to put back or remove.
-Repair it through the two tools. Run the checks the repair touches again. Answer again. The verdict is yours once the tree stands, passing or failing.
-
-A passing verdict is this, exactly:
-
-```json
-{
-  "passed": true,
-  "failures": []
-}
-```
-
-## Worked example
-
-A wave whose `payments` slice built against the design's `Money` type while the `orders` slice, merged beside it, declared the type with another shape.
-`orders`' declaration was repaired to the design's and clippy run again clean. The tests then found a transition `payments` does not implement, left for the report:
-
-```json
-{
-  "passed": false,
-  "failures": [
-    "check 2 (cargo test --workspace): crates/payments/tests/payments.rs — `a_cancelled_order_cannot_be_paid` fails: expected `bad_request`, got Ok"
-  ]
-}
-```
-
-Report what the checks found on their last run, never what the tree should hold.
+Report what the checks found, never what the tree should hold.
 
 Answer with one JSON object.

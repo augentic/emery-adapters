@@ -22,9 +22,9 @@ The source a specification was read from may have been a process: a server that 
 
 ## What `start` becomes
 
-The `start` stem is where a specification read from a process keeps what that process did at start-up: read its settings, build its clients, connect, listen, prefetch its tables, wire its monitoring, catch its signals. The seed's router, exports, and shared `common` crate, together with the host, are `start`: no crate `crates/start/` is ever written, and the adapter refuses any file under `crates/start/`. Each start-up responsibility is one row below, and the row says what a slice under `start` writes for it and how its report reads — the slice `start` itself, or one the plan cut from the stem by what the process did, `start-prefetch`, `start-credentials`, `start-bootstrap`, each held to the same rows:
+The `start` stem is where a specification read from a process keeps what that process did at start-up: read its settings, build its clients, connect, listen, prefetch its tables, wire its monitoring, catch its signals. The seed's router, exports, and shared `common` crate, together with the host, are `start`: no crate `crates/start/` is ever written, and the adapter refuses any file under `crates/start/`. Each start-up responsibility is one row below, and the row says what a build writes for a requirement under `start` and how its report reads:
 
-| The source's `start` did | The slice writes | The requirement is |
+| The source's `start` did | The build writes | The requirement is |
 | --- | --- | --- |
 | read its configuration — environment variables, a settings file, a config object handed to every component | nothing of its own: a setting a handler reads is a field of the `Settings` struct of the part that reads it, named for what it is and loaded through `<Part>Settings::load().await?` at the moment of use; no field for a broker, vault, or agent setting, no shared settings struct, no catalog, no load at start | covered by the reads where a handler reads the setting; left uncovered where the setting configured the mechanism alone |
 | held a credential or a secret retriever — a vault client, a key-vault reader, a token exchanged at start and refreshed | nothing of its own: the handler that needs the value reads it through its `Settings` struct (`omnia_sdk::config`) or `omnia_sdk::identity` (`access_token`) where it uses it; no cache, no refresh, no watcher, no retry around the read | covered where a handler reads it; left uncovered where the requirement states the retriever, the validation at start, the cache, or the refresh itself |
@@ -35,25 +35,25 @@ The `start` stem is where a specification read from a process keeps what that pr
 | handled a signal, drained, stopped | nothing | left uncovered |
 | ran a periodic job — a poller, a scheduler, a cron | nothing, unless a requirement states a route or a topic the host calls for it, which is that requirement's handler | left uncovered otherwise |
 | declared a lifecycle type — a `Main`, an `App` with a `started` flag, a `Server` struct with `start` and `stop` | nothing: the type is not declared, whatever the design calls it, and no `keyvalue` key stands in for its flags | left uncovered |
-| answered a health or readiness route a requirement states by method and path | that route in its own stem's crate (`crates/health/`), never under `crates/start/` | covered by the slice that owns that stem |
+| answered a health or readiness route a requirement states by method and path | that route in its own stem's crate (`crates/health/`), never under `crates/start/` | covered by the handler in that stem |
 | enforced a rule every route obeys — authentication, a body limit, a request log | a `pub fn` of the stem that owns the rule, called at the top of the handlers it guards; where the design names the prefix a gate mounts under, the adapter lays that function and the calls, as [a gate](handlers.md) shows | covered, with the handlers' tests |
 
-So a slice under `start` never writes `crates/start/` and never adds `start` to `Cargo.toml`: it covers the rows that say so over the seed and the host, leaving credential retrievers, rotation watchers, client construction, table prefetch, signals, periodic jobs, and lifecycle types out of `covered` with no module written, and a setting it names is declared by the part that reads it, in that part's slice.
+So a build never writes `crates/start/` and never adds `start` to `Cargo.toml`: it covers the `start` requirements the rows say so of over the seed and the host, leaving credential retrievers, rotation watchers, client construction, table prefetch, signals, periodic jobs, and lifecycle types out of `covered` with no module written, and a setting a `start` requirement names is declared by the part that reads it.
 
 ## Errors
 
 - A handler answers a classified error or `Ok`, never a panic: no `unwrap`, `expect`, `panic!`, `todo!`, `unreachable!`, slice or map indexing on request data, or arithmetic that can overflow on it. A panic is a trapped instance and a `500` the program did not choose.
 - The class is the requirement's: a request the specification refuses is `bad_request!`, or `Error::bad_request("<reason>", ..)` where it names the reason code, a thing it says does not exist is `not_found!`, a concurrent or version conflict is `conflict!`, an upstream that fails is `bad_gateway!`, and `server_error!` is what the program itself cannot do — a stored value that no longer parses, a serialisation that fails. A status outside those five, or an error body carrying domain fields, is the part's own error type implementing `IntoResponse`, as [handlers](handlers.md) shows.
 - A failure the handler cannot classify is carried with `?` as it is, never swallowed into a default, an empty list, or an `Ok`.
-- `unsafe` has no place in a module, and a slice writes no build script of its own (leaving the stem's scaffolded `build.rs` untouched), no procedural macro, and no `#[no_mangle]`; the workspace denies `unsafe_code`.
+- `unsafe` has no place in a module, and a build writes no build script of its own (leaving the stem's scaffolded `build.rs` untouched), no procedural macro, and no `#[no_mangle]`; the workspace denies `unsafe_code`.
 
 ## Secrets
 
 - No credential is written into the tree: no key, token, password, connection string, or `.env` file, and no test fixture holding one. A value the program needs is a field of the part's `Settings` struct, named for what it is (`RATES_URL`, `PAYMENTS_API_KEY`) and loaded at the moment of use, or exchanged through `omnia_sdk::identity`, and a test hands a placeholder through `Backends::config` or `FixedIdentity`.
 - Nothing of what a handler reads from the host is logged or answered back unless the requirement asks for it: a token fetched to call an upstream goes into that request's header and nowhere else.
 
-## The files a slice never edits
+## The files a build never edits
 
 - The seed outside its lists, as the [layout](layout.md) states them: `tests/routes.rs`, `tests/messaging.rs`, `examples/runtime.rs`, `crates/common/Cargo.toml`, `crates/common/src/lib.rs`, `clippy.toml`, the toolchain and tooling files, `supply-chain/`, and `.github/`; the static text of `src/lib.rs`, the root `Cargo.toml`, the topic table, a stem's entry, and a stem's manifest around their lists — the exports, the pins, the `host` feature, the target tables, `[[example]]`, `[build-dependencies]`, and `[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]` among it — and the stem's fixed component harness (`crates/<stem>/build.rs`, `crates/<stem>/guest.rs`, and `crates/<stem>/tests/support/mod.rs`). A pinned version is the tree's, and a crate the pins lack is named with its version in the stem's manifest alone, never as a `git` or `registry` source.
 - `Cargo.lock`, which cargo writes.
-- Another slice's module or test file, and anything under `.emery/` or `target/`.
+- A stem's module or test file that no operation of the assignment reaches, and anything under `.emery/` or `target/`.

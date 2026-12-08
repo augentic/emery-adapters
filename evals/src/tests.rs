@@ -2,23 +2,21 @@ mod build;
 mod case;
 mod fidelity;
 mod grade;
-mod plan;
 mod reference;
 mod run;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::build::{Build, Landed, budget_from, failure, schedule_from};
+use crate::build::{Build, failure};
 use crate::case::Expected;
 use crate::fidelity::Target;
-use crate::run::{Run, accepted, cap_exhaustions, completions, surveyed, unreached};
-use crate::{Again, Args, BUILD_RUNG, LADDER, Rung, tag};
+use crate::run::{Run, accepted, completions, surveyed, unreached};
+use crate::{Args, BUILD_RUNG, LADDER, Rung, tag};
 
 const RUNG: Rung = Rung {
     timeout: 600,
@@ -34,15 +32,14 @@ fn run_from(exit: Option<i32>, stderr: &str, spec: Option<Value>) -> Run {
         wall: Duration::ZERO,
         exit,
         tail: String::new(),
-        waves: None,
+        failure: failure(stderr),
+        changes: Vec::new(),
         evidence: accepted(stderr),
         completions: completions(stderr),
-        cap_exhausted: cap_exhaustions(stderr),
         surveyed: surveyed(stderr),
         unreached: unreached(stderr),
         spec,
         design: None,
-        plan: None,
         dead: None,
         build: None,
     }
@@ -61,26 +58,17 @@ fn timed(label: &str, outcome: &str, duration_ms: u64) -> String {
     )
 }
 
-// A build read from its log and envelope, as `build` reads them, over
-// the chain `history` would answer.
-fn build_from(exit: i32, stdout: &str, stderr: &str, history: Vec<Landed>) -> Build {
-    let envelope: Option<Value> = serde_json::from_str(stdout).ok();
-    let (budget, budget_source) = budget_from(envelope.as_ref(), stderr);
-    let schedule = schedule_from(envelope.as_ref());
+// A build read from its log and envelope, as `build` reads them.
+fn build_from(exit: i32, stdout: &str, stderr: &str) -> Build {
     Build {
         target: Target::Node,
         wall: Duration::ZERO,
         exit: Some(exit),
-        envelope,
-        budget,
-        budget_source,
-        schedule,
+        envelope: serde_json::from_str(stdout).ok(),
         failure: failure(stderr),
         completions: completions(stderr),
-        history,
         tail: String::new(),
         fidelity: None,
-        rewound: None,
     }
 }
 fn accepted_line(source: &str, claims: &str) -> String {
@@ -138,7 +126,8 @@ fn cli_args() {
     let args = Args::parse(["--oracle", "card", "train"]).unwrap();
     assert_eq!(args.oracle.as_deref(), Some("card"));
     assert!(args.filter.contains("train"));
-    assert!(args.target.is_none(), "the oracle builds nothing");
+    assert!(!args.build, "the oracle builds nothing");
+    assert_eq!(args.target, Target::default(), "every run proposes for a target");
     for argv in [
         &["--oracle", "card"][..],
         &["--oracle", "card", "--build", "train"][..],
@@ -151,70 +140,16 @@ fn cli_args() {
     let omnia = Args::parse(["--oracle", "card", "--target", "omnia", "train"]);
     assert!(omnia.is_ok(), "the oracle reads an omnia build");
 
-    let args =
-        Args::parse(["--resume", "card", "--at", "3", "--target", "omnia", "express-orders"])
-            .unwrap();
-    assert_eq!(
-        args.again,
-        Some(Again::Resume {
-            card: "card".to_owned(),
-            wave: 3,
-            drifted: false
-        })
-    );
-    assert_eq!(args.target, Some(Target::Omnia), "a resume builds");
-    let drifted =
-        Args::parse(["--resume", "card", "--at", "2", "--drifted", "express-orders"]).unwrap();
-    assert_eq!(
-        drifted.again,
-        Some(Again::Resume {
-            card: "card".to_owned(),
-            wave: 2,
-            drifted: true
-        })
-    );
-    assert_eq!(drifted.filter, BTreeSet::from(["express-orders".to_owned()]));
-    let rebuild = Args::parse(["--rebuild", "card", "express-orders"]).unwrap();
-    assert_eq!(
-        rebuild.again,
-        Some(Again::Rebuild {
-            card: "card".to_owned()
-        })
-    );
+    let build = Args::parse(["--build", "--target", "node", "express-orders"]).unwrap();
+    assert!(build.build);
+    assert_eq!(build.target, Target::Node);
+    assert_eq!(build.filter, BTreeSet::from(["express-orders".to_owned()]));
     for argv in [
-        &["--resume", "card", "express-orders"][..],
-        &["--resume", "card", "--at", "1", "express-orders"][..],
-        &["--resume", "card", "--at", "two", "express-orders"][..],
-        &["--resume", "card", "--at", "2"][..],
-        &["--rebuild", "card", "--at", "2", "express-orders"][..],
-        &["--at", "2", "express-orders"][..],
-        &["--rebuild", "card", "--resume", "card", "--at", "2", "express-orders"][..],
-        &["--resume", "card", "--at", "2", "--facts", "express-orders"][..],
-        &["--rebuild", "card", "--drifted", "express-orders"][..],
-        &["--build", "--drifted", "express-orders"][..],
-    ] {
-        assert!(Args::parse(argv.iter().copied()).is_err(), "{argv:?}");
-    }
-
-    let build =
-        Args::parse(["--build", "--target", "omnia", "--budget", "6", "express-orders"]).unwrap();
-    assert_eq!(build.budget, NonZeroUsize::new(6));
-    assert_eq!(build.target, Some(Target::Omnia));
-
-    let rebuild = Args::parse(["--rebuild", "card", "--budget", "12", "express-orders"]).unwrap();
-    assert_eq!(rebuild.budget, NonZeroUsize::new(12));
-
-    let resume =
-        Args::parse(["--resume", "card", "--at", "2", "--budget", "8", "express-orders"]).unwrap();
-    assert_eq!(resume.budget, NonZeroUsize::new(8));
-
-    for argv in [
-        &["--budget", "6", "express-orders"][..],
-        &["--facts", "--budget", "6", "express-orders"][..],
-        &["--oracle", "card", "--budget", "6", "train"][..],
-        &["--build", "--budget", "0", "express-orders"][..],
-        &["--build", "--budget", "six", "express-orders"][..],
-        &["--build", "--budget"][..],
+        &["--target", "omnia", "express-orders"][..],
+        &["--facts", "--build", "express-orders"][..],
+        &["--facts"][..],
+        &["--build", "--target"][..],
+        &["--build", "--target", "python", "express-orders"][..],
     ] {
         assert!(Args::parse(argv.iter().copied()).is_err(), "{argv:?}");
     }

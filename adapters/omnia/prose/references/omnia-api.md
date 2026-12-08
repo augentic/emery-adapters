@@ -1,6 +1,6 @@
 # The omnia API
 
-The signatures a part compiles against, as `omnia-sdk` and `omnia-test` spell them at `0.38.1`, the version the [layout](layout.md)'s root manifest pins. Read them here rather than probing the crates through the shell: every path, generic, and bound below is the pin's.
+The signatures a part compiles against, as `omnia-sdk` and `omnia-test` spell them at `0.39.0`, the version the [layout](layout.md)'s root manifest pins. Read them here rather than probing the crates through the shell: every path, generic, and bound below is the pin's.
 
 `omnia_sdk` exports `Context`, `Handler`, `Handlers`, `Metadata`, `Router`, `Error`, `ErrorBody`, `ErrorKind`, `Result`, `Settings`, the five error macros, and the host interface modules (`blobstore`, `config`, `docstore`, `http`, `identity`, `keyvalue`, `messaging`, `sql`, `websocket`). It does not re-export `axum`, `bytes`, `anyhow`, or `tracing` at its root (`omnia_sdk::http` is its own HTTP module, not the `http` crate); import `axum` and `serde` directly, and add `<crate>.workspace = true` to the stem's `[dependencies]` for `anyhow`, `bytes`, `http`, `jiff`, `quick-xml`, `serde_repr`, `thiserror`, `tracing`, `urlencoding`, or `uuid`.
 

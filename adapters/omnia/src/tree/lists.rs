@@ -63,7 +63,7 @@ impl Tree<'_> {
         Some(format!(
             "a stem's manifest names the crates its files use and nothing more, since a \
              dependency no module or test spells is compiled for nothing and hides the use the \
-             slice meant to write: use the crate where the slice meant to, or remove its line \
+             build meant to write: use the crate where the build meant to, or remove its line \
              through `edit_files`:\n{}",
             lines.join("\n")
         ))
@@ -178,7 +178,7 @@ impl Tree<'_> {
         }
         Some(format!(
             "a topic of the shared table is named by no module, so nothing publishes or \
-             consumes it: a constant is added by the slice whose part publishes or consumes the \
+             consumes it: a constant is added by the build whose part publishes or consumes the \
              topic, as `topic::<NAME>` in the part's `.topic(..)` registration or its \
              `messaging::default().await?.send(..)` call, so name each topic in the part that \
              publishes or consumes it, or remove its constant and its doc comment through \

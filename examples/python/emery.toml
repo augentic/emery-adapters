@@ -1,3 +1,7 @@
 [[source]]
 adapter = "emery:python@0.12.0"
 path = "../../evals/cases/fastapi-routers/fixture/"
+
+[target]
+name = "python"
+adapter = "emery:node@0.12.0"

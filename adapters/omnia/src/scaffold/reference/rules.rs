@@ -1,11 +1,11 @@
-//! Route-wide rules and request gate read from the design and plan brief.
+//! Route-wide rules and request gate read from the design.
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::Slice;
-
 use super::{blocks, sentences, spell, spells};
+use crate::layout;
 use crate::scaffold::settings::Settings;
+use crate::scaffold::{Work, stem_of};
 
 const GATE_WORDS: &[&str] = &[
     "authenticate",
@@ -30,8 +30,8 @@ pub struct Rules {
 
 impl Rules {
     // Headings, `Type:` blocks, and bare fences are excluded.
-    pub fn read(slice: &Slice) -> Self {
-        let paragraphs = blocks(&slice.design)
+    pub fn read(work: &Work) -> Self {
+        let paragraphs = blocks(&work.design)
             .into_iter()
             .filter(|block| {
                 !(block.starts_with('#') || block.starts_with("Type: ") || block.starts_with("```"))
@@ -39,7 +39,8 @@ impl Rules {
             .filter(|block| is_rule(block))
             .map(str::to_owned)
             .collect();
-        let start_named = slice.brief.iter().any(|paragraph| spells(paragraph, &["start"]));
+        let start_named =
+            work.touched.iter().any(|requirement| layout::is_start_stem(stem_of(requirement)));
         Self {
             paragraphs,
             start_named,

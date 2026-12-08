@@ -2,17 +2,17 @@
 
 Sample `emery.toml` configurations for running the first-party source and target adapters in this workspace against a sibling [`emery`](https://github.com/augentic/emery) checkout.
 
-Run all commands from the `emery-adapters` repository root (which `emery` mounts as `.`).
+Run all commands from the `emery-adapters` repository root (which `emery` mounts as `.`). Every `specify` proposes for a target, so each configuration names one, a new target of its own name.
 
 ## Configurations
 
 | Config | Adapters | Fixture / Input |
 | --- | --- | --- |
 | [`emery.toml`](emery.toml) | `emery:typescript`, `emery:omnia` | `evals/cases/train/fixture/` |
-| [`typescript/emery.toml`](typescript/emery.toml) | `emery:typescript` | `evals/cases/train/fixture/` |
-| [`python/emery.toml`](python/emery.toml) | `emery:python` | `evals/cases/fastapi-routers/fixture/` |
-| [`documentation/emery.toml`](documentation/emery.toml) | `emery:documentation` | [`documentation/docs/orders-api.md`](documentation/docs/orders-api.md) |
-| [`intent/emery.toml`](intent/emery.toml) | `emery:intent` | Inline `description` |
+| [`typescript/emery.toml`](typescript/emery.toml) | `emery:typescript`, `emery:node` | `evals/cases/train/fixture/` |
+| [`python/emery.toml`](python/emery.toml) | `emery:python`, `emery:node` | `evals/cases/fastapi-routers/fixture/` |
+| [`documentation/emery.toml`](documentation/emery.toml) | `emery:documentation`, `emery:node` | [`documentation/docs/orders-api.md`](documentation/docs/orders-api.md) |
+| [`intent/emery.toml`](intent/emery.toml) | `emery:intent`, `emery:node` | Inline `description` |
 | [`amend/emery.toml`](amend/emery.toml) | `emery:typescript` (`scope = "whole"`), `emery:omnia` | `evals/cases/orders/fixture/` |
 
 ## Prerequisites and setup
@@ -33,49 +33,30 @@ done
 set -a; source .env; set +a
 ```
 
-## Specify, apply, and build
+## Specify and build
 
 ```bash
-# Extract claims and stage a candidate revision (swap --config for any file in the table above)
+# Extract claims and stage a proposal for the target `omnia` (swap --config for any file in the table above)
 cargo run --manifest-path ../emery/Cargo.toml -- specify -v --config examples/emery.toml
-cargo run --manifest-path ../emery/Cargo.toml -- show spec --staged
+cargo run --manifest-path ../emery/Cargo.toml -- show amendment --config examples/emery.toml
 
-# Seal the candidate into .emery/vcs/repos/omnia on the result branch emery/omnia
-cargo run --manifest-path ../emery/Cargo.toml -- apply --config examples/emery.toml
-cargo run --manifest-path ../emery/Cargo.toml -- show spec --config examples/emery.toml
-
-# Build the plan through emery:omnia and inspect the resulting branch
+# Build the proposal through emery:omnia and verify the candidate it commits
 cargo run --manifest-path ../emery/Cargo.toml -- build -v --config examples/emery.toml
-git -C .emery/vcs/repos/omnia log --oneline --first-parent emery/omnia
-git -C .emery/vcs/repos/omnia checkout emery/omnia
 ```
 
-## Amend
+The target names no `repository`, so it is new: `build` initialises a throwaway repository beneath `.emery/vcs/worktrees/`, commits the candidate there, and verifies a clean copy of it. The build envelope names the candidate and the checks the verdict carried. Nothing publishes the candidate or moves `emery/omnia` yet ([emery#424](https://github.com/augentic/emery/issues/424)), and a successful build removes its trees. A failed verification leaves the candidate and its repository for inspection and names both.
 
-[`amend/emery.toml`](amend/emery.toml) pairs `emery:typescript` (`scope = "whole"`) over `evals/cases/orders/fixture/` with `emery:omnia`:
+## Retire by scope
+
+[`amend/emery.toml`](amend/emery.toml) pairs `emery:typescript` (`scope = "whole"`) over `evals/cases/orders/fixture/` with `emery:omnia`. Against a target that already holds a pair, a whole-scope source retires each standing requirement under a stem it covers that it no longer states:
 
 ```bash
-# Seal the baseline revision from the whole fixture into its own target,
-# `orders`; `specify` drafts into a new target only, so remove
-# .emery/vcs/repos/orders to walk it again
-cargo run --manifest-path ../emery/Cargo.toml -- specify -v --apply --config examples/amend/emery.toml
-
-# Remove `cancel` (lines 67–75) from OrderService so only `place` and `read` remain
-python3 -c '
-from pathlib import Path
-p = Path("evals/cases/orders/fixture/orders.ts")
-lines = p.read_text().splitlines(keepends=True)
-p.write_text("".join(lines[:66] + lines[75:]))
-'
-
-# Stage and seal the amendment (`scope = "whole"` retires untouched requirements under `order-service`)
-cargo run --manifest-path ../emery/Cargo.toml -- amend -v --config examples/amend/emery.toml
-cargo run --manifest-path ../emery/Cargo.toml -- show amendment
-cargo run --manifest-path ../emery/Cargo.toml -- apply --config examples/amend/emery.toml
-
-# Restore the fixture
-git checkout -- evals/cases/orders/fixture/orders.ts
+# Propose for the target `orders`; a new target's proposal adds every requirement
+cargo run --manifest-path ../emery/Cargo.toml -- specify -v --config examples/amend/emery.toml
+cargo run --manifest-path ../emery/Cargo.toml -- show amendment --config examples/amend/emery.toml
 ```
+
+Retirement needs a pair on the target's result branch, which no verb writes until emery#424 publishes a verified candidate. Until then, a new target's proposal holds additions alone and `scope = "whole"` is ignored. See [Retiring requirements by scope](https://github.com/augentic/emery/blob/main/docs/how-to/retire-requirements.md).
 
 ## Further reading
 

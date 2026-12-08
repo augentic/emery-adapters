@@ -2,3 +2,7 @@
 name = "docs"
 adapter = "emery:documentation@0.12.0"
 path = "docs/"
+
+[target]
+name = "documentation"
+adapter = "emery:node@0.12.0"

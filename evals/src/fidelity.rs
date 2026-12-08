@@ -7,10 +7,10 @@ use std::{fs, io};
 
 use serde_json::Value;
 
-use crate::build::{Build, Integrated, Tree};
+use crate::build::{Build, Candidate};
 use crate::grade::stem;
 use crate::reference::{self, Reference};
-use crate::stage::export_tip;
+use crate::stage::export;
 
 // A target adapter a `--build` run builds through, and what the host reads
 // of the tree it leaves: the files its layout admits, the checks its
@@ -91,9 +91,9 @@ impl Target {
 
     // Whether a tracked path is one the layout admits: a root file, the entry
     // or the runner, a file under a stem's directory, or a stem's test file
-    // or directory. The sealed specification under `spec/` is the engine's,
-    // held in every tree a build lands in and written by no slice, so it is
-    // never outside.
+    // or directory. The proposed pair under `spec/` is the engine's, held
+    // in every candidate a build commits and written by no build turn, so it
+    // is never outside.
     pub fn within_layout(self, path: &str, stems: &BTreeSet<&str>) -> bool {
         if path.starts_with(SPECIFICATION) || self.root_file(path) {
             return true;
@@ -307,7 +307,7 @@ impl Target {
     // path read from the constant the module declares or a literal, and the
     // method each route fn in its second argument spells; a topic registers
     // through `.topic(..)`, which is no route. The TypeScript layout
-    // registers routes on an app a slice is handed, which no one file
+    // registers routes on an app a module is handed, which no one file
     // spells, so it lists none.
     pub fn routes(self, export: &Path) -> Vec<MountedRoute> {
         let mut routes = Vec::new();
@@ -392,8 +392,8 @@ fn test_names(dir: &Path, names: &mut Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-// The root-level directory `emery apply` seals the three documents under, in
-// every repository a build lands in.
+// The root-level directory the engine writes the proposed pair under, in
+// every candidate a build commits.
 const SPECIFICATION: &str = "spec/";
 
 // The omnia layout's root router, listing each stem's `handlers()`, and the
@@ -615,9 +615,9 @@ pub fn reexported(list: &str, name: &str) -> bool {
     })
 }
 
-// What the host's own checks say of the tree a build left: the layout's
-// three checks run in a fresh export of the tip, the tests they ran, the
-// scenarios of the merged slices a test is named by, the modules the
+// What the host's own checks say of the candidate a build committed: the
+// layout's three checks run in a fresh export of it, the tests they ran, the
+// scenarios of the covered requirements a test is named by, the modules the
 // layout's lists do not reach, the tracked files outside the layout, what
 // the checks wrote besides the lockfile, and, for an `omnia` build of a
 // case naming a reference guest, the tree measured against it and its
@@ -640,11 +640,12 @@ pub struct Fidelity {
 
 impl Fidelity {
     pub fn read(
-        project: &Path, tag: &str, tree: &Tree, build: &Build, spec: Option<&Value>,
-        target: Target, reference: Option<&Reference>,
+        project: &Path, tag: &str, candidate: &Candidate, build: &Build, spec: Option<&Value>,
+        reference: Option<&Reference>,
     ) -> io::Result<Self> {
+        let target = build.target;
         let export = project.join(format!("{tag}.fidelity"));
-        let tracked = export_tip(tree, &export)?;
+        let tracked = self::export(candidate, &export)?;
 
         // the layout's checks under the tree's own configuration, then the
         // tests the runner counted
@@ -663,15 +664,15 @@ impl Fidelity {
 
         // the tests the tree declares, against the covered scenarios
         let names = target.test_names(&export)?;
-        let integrated = build.integrated();
+        let covered = build.covered_ids();
         let requirements =
             spec.and_then(|spec| spec["requirements"].as_array()).map_or_default(Vec::as_slice);
-        let scenarios = scenarios_of(requirements, &integrated, &names);
+        let scenarios = scenarios_of(requirements, &covered, &names);
 
         // the modules the lists do not reach, the routes they mount, the
         // files outside the layout, and what the checks wrote
         let unreached = target.unreached(&export)?;
-        let routes = routes(target.routes(&export), &integrated, requirements);
+        let routes = routes(target.routes(&export), requirements);
         let stems: BTreeSet<&str> = requirements
             .iter()
             .filter_map(|requirement| requirement["subject"].as_str().and_then(stem))
@@ -708,7 +709,7 @@ impl Fidelity {
 
         Ok(Self {
             file: format!("{tag}.fidelity.md"),
-            tree: tree.to_string(),
+            tree: candidate.to_string(),
             target,
             checks,
             passed,
@@ -826,7 +827,7 @@ impl Display for Fidelity {
         writeln!(
             f,
             "\n## Scenarios named by a test\n\n- {}/{total} scenarios of the requirements the \
-             merged slices covered have a test named by them: {exact} by the scenario's name \
+             build covered have a test named by them: {exact} by the scenario's action \
              exactly, {} by a test name containing it or contained in it; an uncovered \
              requirement's scenarios are not counted.\n- {unknown} scenarios have `then \
              [unknown]`.\n",
@@ -948,30 +949,27 @@ impl HostCheck {
     }
 }
 
-// One acceptance scenario of a requirement a merged slice covered, and the
-// test named by it, if any.
+// One acceptance scenario of a requirement the build covered, and the test
+// named by it, if any.
 pub struct Scenario {
     pub stem: String,
     pub unknown: bool,
     pub named: Option<Named>,
 }
 
-// The scenarios of the requirements the merged slices covered, each with
-// the test among `names` it is named by: an uncovered requirement has no
-// test to name, by the adapter's own rule, so its scenarios are not counted
-// against the ratio; where nothing merged, every requirement's are, so a
-// build that landed no slice still shows what its tests would be named by.
-pub fn scenarios_of(
-    requirements: &[Value], integrated: &[Integrated], names: &[String],
-) -> Vec<Scenario> {
-    let covered: BTreeSet<&str> =
-        integrated.iter().flat_map(|slice| slice.covered.iter().map(String::as_str)).collect();
+// The scenarios of the requirements the build covered, each with the test
+// among `names` it is named by, read from its action, since a scenario
+// carries no name of its own: an uncovered requirement has no test to name,
+// by the adapter's own rule, so its scenarios are not counted against the
+// ratio; where nothing is covered, every requirement's are, so a build that
+// reported none still shows what its tests would be named by.
+pub fn scenarios_of(requirements: &[Value], covered: &[String], names: &[String]) -> Vec<Scenario> {
     let mut scenarios = Vec::new();
     for requirement in requirements {
         let Some(id) = requirement["id"].as_str() else {
             continue;
         };
-        if !integrated.is_empty() && !covered.contains(id) {
+        if !covered.is_empty() && !covered.iter().any(|covered| covered == id) {
             continue;
         }
         let stem = requirement["subject"].as_str().and_then(stem).unwrap_or("").to_owned();
@@ -980,7 +978,7 @@ pub fn scenarios_of(
             scenarios.push(Scenario {
                 stem: stem.clone(),
                 unknown: scenario["then"].as_str() == Some("[unknown]"),
-                named: named_by(scenario["name"].as_str().unwrap_or(""), names),
+                named: named_by(scenario["when"].as_str().unwrap_or(""), names),
             });
         }
     }
@@ -993,17 +991,27 @@ pub enum Named {
     Fuzzy,
 }
 
-// The routes a tree mounts, each marked a probe where the merged slices
-// owning its module have no requirement stating a method and path.
-pub fn routes(
-    mounted: Vec<MountedRoute>, slices: &[Integrated], requirements: &[Value],
-) -> Vec<Route> {
+// The routes a tree mounts, each marked a probe where the requirements of
+// its module's stem state no method and path.
+pub fn routes(mounted: Vec<MountedRoute>, requirements: &[Value]) -> Vec<Route> {
     mounted
         .into_iter()
         .map(|route| {
-            let owned = slices_of(slices, &route.module);
+            let owned: Vec<&Value> = module_stem(&route.module).map_or_default(|of| {
+                requirements
+                    .iter()
+                    .filter(|requirement| {
+                        requirement["subject"]
+                            .as_str()
+                            .and_then(stem)
+                            .is_some_and(|stem| stem.replace('-', "_") == of.replace('-', "_"))
+                    })
+                    .collect()
+            });
             let probe = !owned.is_empty()
-                && !owned.iter().any(|slice| states_route(&slice.requirements, requirements));
+                && !owned
+                    .iter()
+                    .any(|requirement| requirement["trigger"]["http"]["method"].is_string());
             Route {
                 module: route.module,
                 method: route.method,
@@ -1014,37 +1022,12 @@ pub fn routes(
         .collect()
 }
 
-// The merged slices whose module `crates/<stem>/src/<part>.rs` is: those
-// named `<stem>-<part>`, or `<stem>` where the part is the stem itself, or
-// `<part>` where the slice's name went in whole under another crate, as
-// the bootstrap's under `start`; the module spells the name's hyphens as
-// underscores.
-fn slices_of<'a>(slices: &'a [Integrated], module: &str) -> Vec<&'a Integrated> {
-    let Some(rest) = module.strip_prefix("crates/") else {
-        return Vec::new();
-    };
-    let Some((stem, rest)) = rest.split_once("/src/") else {
-        return Vec::new();
-    };
-    let Some(part) = rest.strip_suffix(".rs") else {
-        return Vec::new();
-    };
-    let stem = stem.replace('-', "_");
-    let name = if part == stem { stem } else { format!("{stem}_{part}") };
-    let named = |wanted: &str| -> Vec<&'a Integrated> {
-        slices.iter().filter(|slice| slice.name.replace('-', "_") == wanted).collect()
-    };
-    let matched = named(&name);
-    if matched.is_empty() { named(part) } else { matched }
-}
-
-// Whether any of the requirements `ids` name, among `requirements`, carries
-// an HTTP `trigger`.
-fn states_route(ids: &[String], requirements: &[Value]) -> bool {
-    requirements.iter().any(|requirement| {
-        requirement["id"].as_str().is_some_and(|id| ids.iter().any(|listed| listed == id))
-            && requirement["trigger"]["http"]["method"].is_string()
-    })
+// The stem whose module `module` is: the crate of `crates/<stem>/src/..` or
+// the directory of `src/<stem>/..`, the layouts' one place per stem.
+fn module_stem(module: &str) -> Option<&str> {
+    let rest = module.strip_prefix("crates/").or_else(|| module.strip_prefix("src/"))?;
+    let (stem, _) = rest.split_once('/')?;
+    Some(stem)
 }
 
 // One command of the host's toolchain run in `at`, its stdout and stderr

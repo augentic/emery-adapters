@@ -95,7 +95,7 @@ impl Lists {
                 }
                 Err(err) => {
                     return Err(bad_request!(
-                        "`{path}` {err}, so the slice's line cannot be added to it"
+                        "`{path}` {err}, so the build's line cannot be added to it"
                     ));
                 }
             };
@@ -139,7 +139,7 @@ pub struct TopicConstant {
     pub declared: bool,
 }
 
-// The topic table as the tree holds it, and the names the slice's topics
+// The topic table as the tree holds it, and the names the build's topics
 // take beside its constants.
 pub struct Topics {
     declared: Vec<Declared>,
@@ -185,7 +185,7 @@ impl Topics {
         }
     }
 
-    // Whether the table, or a slice adding to it, names a constant `name`.
+    // Whether the table, or a build adding to it, names a constant `name`.
     pub fn is_named(&self, name: &str) -> bool {
         self.names.contains(name)
     }

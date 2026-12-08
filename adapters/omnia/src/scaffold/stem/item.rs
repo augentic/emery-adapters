@@ -1,10 +1,10 @@
-//! The typed items a stem's part module, data directory, and test file declare.
+//! The typed items a stem's part module and test file declare.
 
 use emery_sdk::Route;
 use emery_sdk::target::{Requirement, Scenario};
 
 use crate::scaffold::names::flat;
-use crate::scaffold::{render, types};
+use crate::scaffold::render;
 
 pub struct Handler {
     pub name: String,
@@ -75,10 +75,7 @@ impl Stated {
          states";
 
     pub fn of(requirement: &Requirement) -> Self {
-        let statement = requirement
-            .statement
-            .first()
-            .map(|line| flat(line))
+        let statement = Some(flat(&requirement.statement))
             .filter(|line| !line.is_empty())
             .unwrap_or_else(|| Self::CONFLICT.to_owned());
         Self {
@@ -109,42 +106,13 @@ pub struct Function {
     pub marker: String,
 }
 
-pub struct Type {
-    pub name: String,
-    pub key: String,
-    pub signature: String,
-    pub body: types::Body,
-}
-
-impl Type {
-    // `struct Order` or `enum Status`, as the marker declares it, or `fn
-    // zones` for a table's reader.
-    pub fn declaration(&self) -> String {
-        let keyword = if self.body.is_table() {
-            "fn"
-        } else if self.body.is_enum() {
-            "enum"
-        } else {
-            "struct"
-        };
-        format!("{keyword} {}", self.name)
-    }
-}
-
-// A table's data file: its path from the tree's root and its text, the
-// rows as one JSON array.
-pub struct Data {
-    pub path: String,
-    pub text: String,
-    // The design key of the table the file holds, and the fn reading it.
-    pub key: String,
-    pub reader: String,
-}
-
 pub struct Test {
     pub name: String,
     pub id: String,
     pub subject: String,
+    // The scenario's 1-based place in its requirement, the number a check
+    // names it by.
+    pub number: usize,
     pub scenario: Scenario,
     pub ignore: String,
     pub marker: String,

@@ -44,10 +44,6 @@ impl Doc {
         Self(lines.into_iter().map(Into::into).collect())
     }
 
-    pub fn push(&mut self, line: impl Into<String>) {
-        self.0.push(line.into());
-    }
-
     fn render(&self, marker: &str, out: &mut String) {
         marked(marker, &self.0, out);
     }
@@ -237,7 +233,6 @@ pub struct Fn {
     docs: Doc,
     attrs: Vec<String>,
     vis: Vis,
-    is_const: bool,
     is_async: bool,
     name: String,
     generics: String,
@@ -271,11 +266,6 @@ impl Fn {
 
     pub const fn vis(mut self, vis: Vis) -> Self {
         self.vis = vis;
-        self
-    }
-
-    pub const fn constant(mut self) -> Self {
-        self.is_const = true;
         self
     }
 
@@ -320,9 +310,8 @@ impl Fn {
     // opener where there are any, else the brace or return wrapped below.
     fn head(&self, out: &mut String) {
         let lead = format!(
-            "{}{}{}fn {}",
+            "{}{}fn {}",
             self.vis.prefix(),
-            if self.is_const { "const " } else { "" },
             if self.is_async { "async " } else { "" },
             self.name
         );
@@ -344,8 +333,7 @@ impl Fn {
     }
 }
 
-// A struct: the `//` lines above it, its docs and attributes, and its
-// generics, `<T>`, printed after the name where it has any.
+// A struct: the `//` lines above it, its docs and attributes.
 #[derive(Default)]
 pub struct Struct {
     comments: Vec<String>,
@@ -353,7 +341,6 @@ pub struct Struct {
     attrs: Vec<String>,
     vis: Vis,
     name: String,
-    generics: String,
     fields: Vec<Field>,
 }
 
@@ -390,11 +377,6 @@ impl Struct {
         self
     }
 
-    pub fn generics(mut self, generics: impl Into<String>) -> Self {
-        self.generics = generics.into();
-        self
-    }
-
     pub fn fields(mut self, fields: impl IntoIterator<Item = Field>) -> Self {
         self.fields = fields.into_iter().collect();
         self
@@ -404,7 +386,7 @@ impl Struct {
         marked("//", &self.comments, out);
         self.docs.render("///", out);
         attributes(&self.attrs, out);
-        let decl = format!("{}struct {}{}", self.vis.prefix(), self.name, self.generics);
+        let decl = format!("{}struct {}", self.vis.prefix(), self.name);
         if self.fields.is_empty() {
             let _ = writeln!(out, "{decl} {{}}");
             return;
@@ -417,10 +399,9 @@ impl Struct {
     }
 }
 
+// A private field of a struct.
 pub struct Field {
-    docs: Doc,
     attrs: Vec<String>,
-    vis: Vis,
     name: String,
     ty: String,
 }
@@ -428,17 +409,10 @@ pub struct Field {
 impl Field {
     pub fn new(name: impl Into<String>, ty: impl Into<String>) -> Self {
         Self {
-            docs: Doc::default(),
             attrs: Vec::new(),
-            vis: Vis::Private,
             name: name.into(),
             ty: ty.into(),
         }
-    }
-
-    pub fn docs(mut self, docs: impl Into<Doc>) -> Self {
-        self.docs = docs.into();
-        self
     }
 
     pub fn attrs<A: Into<String>>(mut self, attrs: impl IntoIterator<Item = A>) -> Self {
@@ -446,18 +420,12 @@ impl Field {
         self
     }
 
-    pub const fn vis(mut self, vis: Vis) -> Self {
-        self.vis = vis;
-        self
-    }
-
     fn render(&self, out: &mut String) {
         let indent = pad(TAB);
-        self.docs.render(&format!("{indent}///"), out);
         for attr in &self.attrs {
             let _ = writeln!(out, "{indent}{attr}");
         }
-        let _ = writeln!(out, "{indent}{}{}: {},", self.vis.prefix(), self.name, self.ty);
+        let _ = writeln!(out, "{indent}{}: {},", self.name, self.ty);
     }
 }
 

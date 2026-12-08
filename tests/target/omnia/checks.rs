@@ -1,17 +1,17 @@
 use super::{
-    OMNIA_ENTRY, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST,
-    OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE, OMNIA_PIN, OMNIA_ROOT_ANCHOR,
-    OMNIA_TABLE_LINE, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS, fill_function, line_of,
-    omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed, omnia_slice, omnia_tree,
-    scaffold_slice,
+    EMPTY_REPORT, OMNIA_ENTRY, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER,
+    OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE, OMNIA_PIN,
+    OMNIA_ROOT_ANCHOR, OMNIA_TABLE_LINE, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS,
+    fill_function, line_of, omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed,
+    omnia_tree, omnia_work, scaffold_work,
 };
 use crate::{
-    Edit, File, OMNIA, PASSED, Scratch, ScriptedModel, correction, delete_files, edit_files,
-    files_under, slice_for, text, write_files,
+    Edit, ErrorKind, File, OMNIA, Scratch, ScriptedModel, correction, delete_files, edit_files,
+    files_under, no_work, text, work, work_for, write_files,
 };
 
-const FAILED: &str = r#"{"passed": false, "failures": ["check 2 (cargo test --workspace): crates/orders/tests/reading.rs — `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"]}"#;
-const PIN_EDITED: &str = "omnia-sdk = \"0.39.0\"\n";
+const FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "cargo test --workspace", "status": "failed", "output": "crates/orders/tests/orders.rs: `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"}]}"#;
+const PIN_EDITED: &str = "omnia-sdk = \"0.40.0\"\n";
 const PART: &str = r#"//! Reads orders.
 
 use axum::Json;
@@ -52,13 +52,15 @@ fn corrections(model: &ScriptedModel) -> Vec<String> {
         .collect()
 }
 
-async fn verify_repaired(
+// A build laying nothing over `project`, whose first report the layout's
+// rules refuse and whose second, after `repair`, they accept, answering the
+// one correction.
+async fn build_repaired(
     project: &Scratch, repair: impl IntoIterator<Item = (String, String)>,
 ) -> String {
-    let model = ScriptedModel::answering([PASSED, PASSED]).calling(1, repair);
-    let verdict = OMNIA.verify(project, &model).await.expect("the repaired tree is accepted");
+    let model = ScriptedModel::answering([EMPTY_REPORT, EMPTY_REPORT]).calling(1, repair);
+    OMNIA.build_work(project, &model, &no_work()).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
-    assert!(verdict.passed);
     correction(&model)
 }
 
@@ -67,27 +69,27 @@ async fn verify_repaired(
 #[tokio::test]
 async fn marker_left() {
     let project = omnia_tree().await;
-    let slice = slice_for("orders-reading", &["orders.get-id.return-order", "orders.count"]);
+    let work = work_for(&["orders.get-id.return-order", "orders.count"]);
     let first = r#"{"covered": ["REQ-001", "REQ-002"], "written": []}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs"]}"#;
     let model =
         ScriptedModel::answering([first, repaired]).calling(1, [edit_files([fill_function()])]);
 
     let report =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the filled tree is accepted");
+        OMNIA.build_work(&project, &model, &work).await.expect("the filled tree is accepted");
     model.assert_exhausted();
 
     let correction = correction(&model);
     for line in [
         "a covered requirement is implemented, so no marker of its stands",
-        "crates/orders/src/reading.rs:12: REQ-001 is covered and its marker stands",
-        "crates/orders/src/reading.rs:22: REQ-002 is covered and its marker stands",
+        "crates/orders/src/orders.rs:12: REQ-001 is covered and its marker stands",
+        "crates/orders/src/orders.rs:22: REQ-002 is covered and its marker stands",
     ] {
         assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert_eq!(report.covered, ["REQ-001"], "the requirement left out keeps its marker");
     assert!(
-        text(&project, "crates/orders/src/reading.rs").contains("todo!(\"REQ-002 orders.count"),
+        text(&project, "crates/orders/src/orders.rs").contains("todo!(\"REQ-002 orders.count"),
         "the uncovered requirement's marker stands"
     );
 }
@@ -97,18 +99,18 @@ async fn marker_left() {
 #[tokio::test]
 async fn scenario_check() {
     let project = omnia_tree().await;
-    let half_filled = r#"#[ignore = "REQ-001 An order is returned by its id: unfilled"]
-async fn an_order_is_returned_by_its_id() {
+    let half_filled = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+async fn get_orders_42_is_called() {
     assert_eq!(1 + 1, 2);
 }
 "#;
-    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
+    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
     let model = ScriptedModel::answering([first, first, repaired])
         .calling(
             0,
             [edit_files([Edit::new(
-                "crates/orders/src/reading.rs",
+                "crates/orders/src/orders.rs",
                 OMNIA_HANDLER_MARKER,
                 OMNIA_HANDLER_FILLED,
             )])],
@@ -116,7 +118,7 @@ async fn an_order_is_returned_by_its_id() {
         .calling(
             1,
             [edit_files([Edit::new(
-                "crates/orders/tests/reading.rs",
+                "crates/orders/tests/orders.rs",
                 OMNIA_TEST_MARKER,
                 half_filled,
             )])],
@@ -124,14 +126,14 @@ async fn an_order_is_returned_by_its_id() {
         .calling(
             2,
             [edit_files([Edit::new(
-                "crates/orders/tests/reading.rs",
+                "crates/orders/tests/orders.rs",
                 half_filled,
                 OMNIA_TEST_FILLED,
             )])],
         );
 
     let report = OMNIA
-        .build_slice(&project, &model, &omnia_slice())
+        .build_work(&project, &model, &omnia_work())
         .await
         .expect("the filled tree is accepted");
     model.assert_exhausted();
@@ -140,12 +142,10 @@ async fn an_order_is_returned_by_its_id() {
     let [scaffolded, half] = refused.as_slice() else {
         panic!("two candidates are refused: {refused:?}");
     };
-    let ignored = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
-                   `an_order_is_returned_by_its_id` of its scenario `An order is returned by its \
-                   id` is ignored";
-    let marker = "crates/orders/tests/reading.rs:48: REQ-001 is covered and the test \
-                  `an_order_is_returned_by_its_id` of its scenario `An order is returned by its \
-                  id` holds its marker";
+    let ignored = "crates/orders/tests/orders.rs:41: REQ-001 is covered and the test \
+                   `get_orders_42_is_called` of its scenario 1 is ignored";
+    let marker = "crates/orders/tests/orders.rs:48: REQ-001 is covered and the test \
+                  `get_orders_42_is_called` of its scenario 1 holds its marker";
     for correction in [scaffolded, half] {
         assert!(
             correction.contains("a covered requirement's scenarios are tests that run and pass")
@@ -157,7 +157,7 @@ async fn an_order_is_returned_by_its_id() {
     assert!(!half.contains("holds its marker"), "the half-filled test has none: {half}");
     assert_eq!(report.covered, ["REQ-001"]);
     assert_eq!(
-        text(&project, "crates/orders/tests/reading.rs"),
+        text(&project, "crates/orders/tests/orders.rs"),
         OMNIA_TESTS.replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         "the test runs"
     );
@@ -166,15 +166,14 @@ async fn an_order_is_returned_by_its_id() {
     let attributed_marker = format!("#[tokio::test]\n{OMNIA_TEST_MARKER}");
     let attributed_filled = format!("#[tokio::test]\n{OMNIA_TEST_FILLED}");
     let fix = repair_scenario_test(&attributed_marker, OMNIA_TEST_FILLED, &attributed_filled).await;
-    let unattributed = "crates/orders/tests/reading.rs:39: REQ-001 is covered and the test \
-                        `an_order_is_returned_by_its_id` of its scenario `An order is returned \
-                        by its id` carries no `#[tokio::test]`";
+    let unattributed = "crates/orders/tests/orders.rs:39: REQ-001 is covered and the test \
+                        `get_orders_42_is_called` of its scenario 1 carries no `#[tokio::test]`";
     assert!(fix.contains(unattributed), "the correction carries `{unattributed}`: {fix}");
     assert!(!fix.contains("is ignored"), "the filled test is not ignored: {fix}");
     assert!(!fix.contains("holds its marker"), "the filled test holds none: {fix}");
 
     // unfilled path-parameter placeholder
-    let with_placeholder = r#"async fn an_order_is_returned_by_its_id() {
+    let with_placeholder = r#"async fn get_orders_42_is_called() {
     let id = "<id>";
     let runtime = boot(backends().await).await;
     let request = Request::get(format!("/orders/{id}"))
@@ -187,31 +186,30 @@ async fn an_order_is_returned_by_its_id() {
 }
 "#;
     let fix = repair_scenario_test(OMNIA_TEST_MARKER, with_placeholder, OMNIA_TEST_FILLED).await;
-    let placeholder = "crates/orders/tests/reading.rs:41: REQ-001 is covered and the test \
-                       `an_order_is_returned_by_its_id` of its scenario `An order is returned by \
-                       its id` leaves the placeholder `\"<id>\"` unfilled";
+    let placeholder = "crates/orders/tests/orders.rs:41: REQ-001 is covered and the test \
+                       `get_orders_42_is_called` of its scenario 1 leaves the placeholder `\"<id>\"` unfilled";
     assert!(fix.contains(placeholder), "the correction carries `{placeholder}`: {fix}");
 }
 
 async fn repair_scenario_test(find: &str, bad: &str, good: &str) -> String {
     let project = omnia_tree().await;
-    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
             [edit_files([
                 Edit::new(
-                    "crates/orders/src/reading.rs",
+                    "crates/orders/src/orders.rs",
                     OMNIA_HANDLER_MARKER,
                     OMNIA_HANDLER_FILLED,
                 ),
-                Edit::new("crates/orders/tests/reading.rs", find, bad),
+                Edit::new("crates/orders/tests/orders.rs", find, bad),
             ])],
         )
-        .calling(1, [edit_files([Edit::new("crates/orders/tests/reading.rs", bad, good)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/tests/orders.rs", bad, good)])]);
 
     let report = OMNIA
-        .build_slice(&project, &model, &omnia_slice())
+        .build_work(&project, &model, &omnia_work())
         .await
         .expect("the repaired test is accepted");
     model.assert_exhausted();
@@ -223,14 +221,14 @@ async fn repair_scenario_test(find: &str, bad: &str, good: &str) -> String {
     );
     assert_eq!(report.covered, ["REQ-001"]);
     assert_eq!(
-        text(&project, "crates/orders/tests/reading.rs"),
+        text(&project, "crates/orders/tests/orders.rs"),
         OMNIA_TESTS.replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
         "the test stands filled under its attribute"
     );
     fix
 }
 
-// Files written outside the slice's crates and lists are refused as strays,
+// Files written outside the build's crates and lists are refused as strays,
 // while declared sibling modules and `Cargo.lock` pass.
 #[tokio::test]
 async fn stray_files() {
@@ -241,15 +239,15 @@ async fn stray_files() {
         File::new("crates/orders/src/pricing.rs", "//! Prices an order.\n"),
         File::new("Cargo.lock", "# generated\n"),
     ];
-    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/src/pricing.rs", "NOTES.md", "crates/common/src/orders.rs"]}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/src/pricing.rs"]}"#;
+    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/src/pricing.rs", "NOTES.md", "crates/common/src/orders.rs"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/src/pricing.rs"]}"#;
     let model = ScriptedModel::answering([first, repaired])
         .calling(
             0,
             [
                 write_files(written),
                 edit_files([fill_function()]),
-                declare_module("orders", "reading", "pricing"),
+                declare_module("orders", "orders", "pricing"),
             ],
         )
         .calling(1, [delete_files(["NOTES.md", "crates/common/src/orders.rs"])]);
@@ -259,10 +257,10 @@ async fn stray_files() {
 
     let correction = correction(&model);
     for line in [
-        "a slice lands in its own stems' crates and the lines it adds to the lists, and nothing \
+        "a build lands in the stem crates and the lines it adds to the lists, and nothing \
          beside them",
-        "NOTES.md: written beside the slice",
-        "crates/common/src/orders.rs: written beside the slice",
+        "NOTES.md: written beside the build's crates",
+        "crates/common/src/orders.rs: written beside the build's crates",
     ] {
         assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
@@ -276,26 +274,30 @@ async fn stray_files() {
         [
             "Cargo.lock",
             "crates/orders/src/lib.rs",
-            "crates/orders/src/pricing.rs",
-            "crates/orders/src/reading.rs"
+            "crates/orders/src/orders.rs",
+            "crates/orders/src/pricing.rs"
         ],
         "the report names what the tools wrote and the tree holds"
     );
 }
 
-// A slice of `start` requirements carrying no route lays nothing and opens no
-// build turn, answering an empty report.
+// A build of `start` requirements carrying no route lays nothing, and its
+// turn is told the seed and the host are `start`.
 #[tokio::test]
 async fn start_only() {
     let project = omnia_tree().await;
-    let slice = slice_for("start", &["start.refuse-without-secret", "start.listen-port"]);
+    let work = work_for(&["start.refuse-without-secret", "start.listen-port"]);
     let before = files_under(project.path());
-    let model = ScriptedModel::default();
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
 
-    let report = OMNIA.build_slice(&project, &model, &slice).await.expect("built with no turn");
+    let report = OMNIA.build_work(&project, &model, &work).await.expect("built laying nothing");
     model.assert_exhausted();
 
-    assert!(model.seen().is_empty(), "no completion is opened");
+    let brief = &model.seen()[0].messages[0];
+    assert!(
+        brief.contains("The `start` stem (REQ-001, REQ-002): the seed and the host are `start`"),
+        "the brief says nothing was laid for `start`: {brief}"
+    );
     assert!(report.covered.is_empty(), "nothing is covered: {:?}", report.covered);
     assert!(report.written.is_empty(), "nothing is written: {:?}", report.written);
     assert_eq!(files_under(project.path()), before, "the tree stands as the init left it");
@@ -308,10 +310,28 @@ async fn start_only() {
 
 #[tokio::test]
 async fn verify() {
-    OMNIA.failed(&omnia_tree().await, FAILED).await;
+    OMNIA.failed(&omnia_tree().await, &work(), FAILED).await;
 }
 
-// Verify refuses modified or missing static template files with a diff for
+// A verification over a tree the layout's rules refuse is refused whole,
+// since a verification may not repair the tree it judges.
+#[tokio::test]
+async fn verify_refuses_drift() {
+    let project = omnia_tree().await;
+    project.write("crates/common/src/lib.rs", "//! Edited.\n");
+    let model = ScriptedModel::answering([work().passed().as_str()]);
+
+    let error = OMNIA.verify(&project, &model, &work()).await.expect_err("the drift refuses");
+    model.assert_exhausted();
+
+    assert_eq!(error.kind(), ErrorKind::BadRequest, "{error}");
+    assert!(
+        error.to_string().contains("`crates/common/src/lib.rs` is a static file of the template"),
+        "the refusal names the drift: {error}"
+    );
+}
+
+// A build refuses modified or missing static template files with a diff for
 // edits and the full body for deletions.
 #[tokio::test]
 async fn static_drift() {
@@ -321,7 +341,7 @@ async fn static_drift() {
     let common = omnia_seed("crates/common/src/lib.rs");
     let first = common.lines().next().expect("the common entry opens with a line");
     let runtime = omnia_seed("examples/runtime.rs");
-    let model = ScriptedModel::answering([PASSED, PASSED])
+    let model = ScriptedModel::answering([EMPTY_REPORT, EMPTY_REPORT])
         .calling(
             0,
             [edit_files([Edit::new("crates/common/src/lib.rs", first, "//! Edited by a repair.")])],
@@ -338,10 +358,9 @@ async fn static_drift() {
             ],
         );
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
+    OMNIA.build_work(&project, &model, &no_work()).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
 
-    assert!(verdict.passed);
     let correction = correction(&model);
     for line in [
         "`crates/common/src/lib.rs` is a static file of the template and differs from how the \
@@ -364,7 +383,7 @@ async fn static_drift() {
 async fn root_manifest() {
     let project = omnia_tree().await;
     let report =
-        r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "Cargo.toml"]}"#;
+        r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "Cargo.toml"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(0, [edit_files([fill_function(), Edit::new("Cargo.toml", OMNIA_PIN, PIN_EDITED)])])
         .calling(1, [edit_files([Edit::new("Cargo.toml", PIN_EDITED, OMNIA_PIN)])]);
@@ -422,7 +441,7 @@ pub fn consume() {
     let removed =
         ["crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/orders/src/main_loop.rs"];
 
-    let correction = verify_repaired(&project, [delete_files(removed)]).await;
+    let correction = build_repaired(&project, [delete_files(removed)]).await;
 
     for line in [
         "`crates/start/` is written for `start`, which the seed and the host are and no crate of \
@@ -457,7 +476,7 @@ async fn dangling_crate() {
     project.write("Cargo.toml", &manifest);
 
     let correction =
-        verify_repaired(&project, [edit_files([Edit::new("Cargo.toml", start_path, "")])]).await;
+        build_repaired(&project, [edit_files([Edit::new("Cargo.toml", start_path, "")])]).await;
 
     for line in [
         "the root manifest's stem list names a crate the tree holds for each stem, and no other",
@@ -481,7 +500,7 @@ async fn dangling_crate() {
 #[tokio::test]
 async fn direct_settings() {
     let project = omnia_tree().await;
-    scaffold_slice(&project, &omnia_slice()).await;
+    scaffold_work(&project, &omnia_work()).await;
     let path_constant = "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n";
     let key = "pub(crate) const ORDERS_RATE_URL: &str = \"ORDERS_RATE_URL\";\n";
     let reads = r#"    let rate_url: String = config::require(ORDERS_RATE_URL).await?;
@@ -493,32 +512,32 @@ async fn direct_settings() {
     Ok(Json(ReadOutput {}))
 "#;
     let imported = "use omnia_sdk::{Handlers, Result, bad_request, config};\n";
-    let module = text(&project, "crates/orders/src/reading.rs")
+    let module = text(&project, "crates/orders/src/orders.rs")
         .replace(path_constant, &format!("{path_constant}\n{key}"))
         .replace(OMNIA_HANDLER_MARKER, reads)
         .replace("use omnia_sdk::{Handlers, Result};\n", imported);
-    project.write("crates/orders/src/reading.rs", &module);
+    project.write("crates/orders/src/orders.rs", &module);
     let settings = r#"// The settings the part reads: `ORDERS_RATE_URL`, `ORDERS_TOKEN`.
 #[derive(Debug, Settings)]
 #[setting(prefix = "ORDERS_")]
-pub(crate) struct ReadingSettings {
+pub(crate) struct OrdersSettings {
     rate_url: String,
     token: String,
 }
 "#;
-    let loaded = r#"    let settings = ReadingSettings::load().await?;
+    let loaded = r#"    let settings = OrdersSettings::load().await?;
     let region = config::get("ORDERS_REGION").await?;
     let _ = (&id, &settings.rate_url, &settings.token, &region);
     Ok(Json(ReadOutput {}))
 "#;
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([
-            Edit::new("crates/orders/src/reading.rs", key, settings),
-            Edit::new("crates/orders/src/reading.rs", reads, loaded),
+            Edit::new("crates/orders/src/orders.rs", key, settings),
+            Edit::new("crates/orders/src/orders.rs", reads, loaded),
             Edit::new(
-                "crates/orders/src/reading.rs",
+                "crates/orders/src/orders.rs",
                 imported,
                 "use omnia_sdk::{Handlers, Result, Settings, config};\n",
             ),
@@ -532,18 +551,18 @@ pub(crate) struct ReadingSettings {
         "a deployment setting a part requires is a field of its `#[derive(Settings)]` struct, \
          loaded once with `<Part>Settings::load().await?`",
         &format!(
-            "crates/orders/src/reading.rs:{constant_at}: a required setting is read under the \
+            "crates/orders/src/orders.rs:{constant_at}: a required setting is read under the \
              `pub(crate) const ORDERS_RATE_URL` key"
         ),
         &format!(
-            "crates/orders/src/reading.rs:{spelled_at}: a required setting is read under \
+            "crates/orders/src/orders.rs:{spelled_at}: a required setting is read under \
              `\"ORDERS_TOKEN\"` spelled at the read"
         ),
     ] {
         assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     assert!(!correction.contains("ORDERS_REGION"), "an optional read is no finding: {correction}");
-    let repaired = text(&project, "crates/orders/src/reading.rs");
+    let repaired = text(&project, "crates/orders/src/orders.rs");
     assert!(
         repaired.contains(settings)
             && repaired.contains(loaded)
@@ -553,7 +572,7 @@ pub(crate) struct ReadingSettings {
 }
 
 // Build refuses simulated process modules under a stem's `src/` and any crate
-// under `crates/start*`, removing them during the slice's own turn.
+// under `crates/start*`, removing them during the build's own turn.
 #[tokio::test]
 async fn build_process() {
     let project = omnia_tree().await;
@@ -569,11 +588,11 @@ pub fn run() {
     )];
     let listed = Edit::new(
         "crates/orders/src/lib.rs",
-        "pub mod reading;\n",
-        "pub mod reading;\npub mod runner;\n",
+        "pub mod orders;\n",
+        "pub mod orders;\npub mod runner;\n",
     );
-    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/reading.rs", "crates/orders/src/runner.rs"]}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/reading.rs"]}"#;
+    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/orders.rs", "crates/orders/src/runner.rs"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/lib.rs", "crates/orders/src/orders.rs"]}"#;
     let model = ScriptedModel::answering([first, repaired])
         .calling(0, [write_files(written), edit_files([fill_function(), listed])])
         .calling(
@@ -657,8 +676,8 @@ pub async fn load_stops(stops: &[u8]) -> omnia_sdk::Result<()> {
 "#,
         ),
     ];
-    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/start/src/start.rs", "crates/start-prefetch/src/lib.rs", "Cargo.toml"]}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs"]}"#;
+    let first = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs", "crates/start/src/start.rs", "crates/start-prefetch/src/lib.rs", "Cargo.toml"]}"#;
+    let repaired = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs"]}"#;
     let model = ScriptedModel::answering([first, repaired])
         .calling(
             0,
@@ -726,7 +745,7 @@ async fn stem_manifest() {
     let project = omnia_tree().await;
     let linted = "version.workspace = true\n\n[lints]\nworkspace = true\n";
     let unlinted = "version.workspace = true\nlints.workspace = true\n";
-    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/Cargo.toml", "crates/orders/src/reading.rs"]}"#;
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/Cargo.toml", "crates/orders/src/orders.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
@@ -767,7 +786,7 @@ async fn stem_manifest() {
         .calling(
             0,
             [edit_files([
-                Edit::new("crates/orders/src/reading.rs", OMNIA_FUNCTION_MARKER, using),
+                Edit::new("crates/orders/src/orders.rs", OMNIA_FUNCTION_MARKER, using),
                 Edit::new("crates/orders/Cargo.toml", dev_deps, widened),
             ])],
         )
@@ -855,15 +874,15 @@ pub struct Holder {{
     let written = [File::new("crates/stops/src/client.rs", &first_tree)];
     let report = r#"{"covered": [], "written": ["crates/stops/src/client.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
-        .calling(0, [write_files(written), declare_module("stops", "fetching", "client")])
+        .calling(0, [write_files(written), declare_module("stops", "stops", "client")])
         .calling(
             1,
             [edit_files([Edit::new("crates/stops/src/client.rs", format!("{wrapped}\n"), "")])],
         );
 
-    let slice = slice_for("stops-fetching", &["stops.fetch"]);
+    let work = work_for(&["stops.fetch"]);
     let accepted =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
+        OMNIA.build_work(&project, &model, &work).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
 
     let correction = correction(&model);
@@ -1253,13 +1272,13 @@ async fn repair_cache_miss(
     let model = ScriptedModel::answering([report.as_str(), report.as_str()])
         .calling(
             0,
-            [write_files([File::new(&path, first_tree)]), declare_module(stem, "table", "cache")],
+            [write_files([File::new(&path, first_tree)]), declare_module(stem, stem, "cache")],
         )
         .calling(1, [edit_files(edits)]);
 
-    let slice = slice_for(&format!("{stem}-table"), &[&format!("{stem}.table")]);
+    let work = work_for(&[&format!("{stem}.table")]);
     let accepted =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
+        OMNIA.build_work(&project, &model, &work).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
     assert!(
         accepted.written.iter().any(|written| written == &path),
@@ -1278,10 +1297,8 @@ async fn split_stem() {
     let shipment_manifest = OMNIA_MANIFEST.replace("orders", "shipment");
     project.write("crates/shipment/Cargo.toml", &shipment_manifest);
     project.write("crates/shipment/src/lib.rs", "//! The `shipment` stem.\n");
-    let slice = slice_for(
-        "order-items",
-        &["order-items.add.reject-unknown-sku", "shipment-notes.record.keep-latest"],
-    );
+    let work =
+        work_for(&["order-items.add.reject-unknown-sku", "shipment-notes.record.keep-latest"]);
     let module = r"//! Order items.
 
 /// How many lines an order holds.
@@ -1325,7 +1342,7 @@ pub fn count(items: &[u32]) -> usize {
         );
 
     let report =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the repaired tree is accepted");
+        OMNIA.build_work(&project, &model, &work).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
 
     let correction = correction(&model);
@@ -1341,11 +1358,11 @@ pub fn count(items: &[u32]) -> usize {
     }
     assert_eq!(correction.matches("is written for").count(), 1, "one finding: {correction}");
     for scaffolded in
-        ["crates/order-items/src/order_items.rs", "crates/shipment-notes/src/order_items.rs"]
+        ["crates/order-items/src/order_items.rs", "crates/shipment-notes/src/shipment_notes.rs"]
     {
         assert!(
             project.read(scaffolded).is_some(),
-            "the adapter scaffolded `{scaffolded}` for the slice's stem"
+            "the adapter scaffolded `{scaffolded}` for the build's stem"
         );
     }
     assert!(project.read("crates/order/src/items.rs").is_none(), "the split crate is emptied");
@@ -1364,7 +1381,7 @@ pub fn count(items: &[u32]) -> usize {
 async fn stem_unmerged() {
     let project = omnia_tree().await;
     project.write("crates/orders/src/lib.rs", OMNIA_ENTRY);
-    project.write("crates/orders/src/reading.rs", PART);
+    project.write("crates/orders/src/orders.rs", PART);
     project.write(
         "crates/order-items/src/lib.rs",
         r"//! The `order-items` stem.
@@ -1410,7 +1427,7 @@ pub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {
         ),
     );
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([Edit::new(
             "src/lib.rs",
@@ -1468,7 +1485,7 @@ mod helpers {
         OMNIA_ENTRY.replace("use omnia_sdk::Handlers;\n", "use omnia_sdk::{Context, Handlers};\n")
     );
     project.write("crates/orders/src/lib.rs", &entry);
-    project.write("crates/orders/src/reading.rs", PART);
+    project.write("crates/orders/src/orders.rs", PART);
     project.write(
         "crates/orders/src/pricing.rs",
         r"//! Prices an order.
@@ -1497,14 +1514,14 @@ pub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {
     );
     project.write("src/lib.rs", omnia_root_with_orders());
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([
             Edit::new("crates/orders/src/lib.rs", folded, ""),
             Edit::new(
                 "crates/orders/src/lib.rs",
-                "pub mod reading;\n",
-                "pub mod pricing;\npub mod reading;\n",
+                "pub mod orders;\n",
+                "pub mod pricing;\npub mod orders;\n",
             ),
             Edit::new("crates/orders/src/lib.rs", "{Context, Handlers}", "Handlers"),
         ])],
@@ -1536,7 +1553,7 @@ pub fn authorise(bearer: &str) -> omnia_sdk::Result<()> {
     }
     let repaired = text(&project, "crates/orders/src/lib.rs");
     assert!(
-        repaired.contains("pub mod pricing;\npub mod reading;\n") && !repaired.contains("Quote"),
+        repaired.contains("pub mod pricing;\npub mod orders;\n") && !repaired.contains("Quote"),
         "the entry declares the part and holds nothing of its own: {repaired}"
     );
 }
@@ -1550,13 +1567,13 @@ async fn topic_unnamed() {
                     \"order-returned\";\n";
     let table = format!("{}{OMNIA_TABLE_LINE}{returned}", omnia_seed("crates/common/src/topic.rs"));
     project.write("crates/common/src/topic.rs", &table);
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
     project.write(
-        "crates/orders/src/reading.rs",
+        "crates/orders/src/orders.rs",
         format!("{PART}\n// A return lands on `topic::ORDER_RETURNED` once stated.\n"),
     );
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([Edit::new("crates/common/src/topic.rs", returned, "")])],
     )
@@ -1588,9 +1605,9 @@ async fn unused_dep() {
          [\"serialize\"] }}\nhttp.workspace = true\n{unused}"
     );
     project.write("crates/orders/Cargo.toml", &manifest);
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
     project.write(
-        "crates/orders/src/reading.rs",
+        "crates/orders/src/orders.rs",
         r#"//! Reads orders.
 
 /// When an order was read.
@@ -1618,7 +1635,7 @@ pub struct Order {
 "#,
     );
     project.write(
-        "crates/orders/tests/reading.rs",
+        "crates/orders/tests/orders.rs",
         r#"//! The `orders` stem's reading.
 
 #[tokio::test]
@@ -1629,11 +1646,9 @@ async fn an_order_is_read() {
 "#,
     );
 
-    let fix = verify_repaired(
-        &project,
-        [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])],
-    )
-    .await;
+    let fix =
+        build_repaired(&project, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])])
+            .await;
 
     let unused_at = line_of(&manifest, "uuid.workspace");
     for line in [
@@ -1655,9 +1670,9 @@ async fn an_order_is_read() {
     let project = omnia_tree().await;
     let manifest = format!("{OMNIA_MANIFEST}jiff.workspace = true\n{unused}");
     project.write("crates/orders/Cargo.toml", &manifest);
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
     project.write(
-        "crates/orders/src/reading.rs",
+        "crates/orders/src/orders.rs",
         r#"//! Reads orders.
 
 /// The id's wire form.
@@ -1673,11 +1688,9 @@ pub fn read_at() {
 "#,
     );
 
-    let fix = verify_repaired(
-        &project,
-        [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])],
-    )
-    .await;
+    let fix =
+        build_repaired(&project, [edit_files([Edit::new("crates/orders/Cargo.toml", unused, "")])])
+            .await;
 
     let unused_at = line_of(&manifest, "uuid.workspace");
     assert!(
@@ -1703,8 +1716,8 @@ async fn pub_unreached() {
         format!("{}{charged}", omnia_seed("crates/common/src/topic.rs")),
     );
     let entry = OMNIA_ENTRY
-        .replace("pub mod reading;", "pub mod publishing;")
-        .replace("Handlers::from([reading::handlers()])", "Handlers::from([])");
+        .replace("pub mod orders;", "pub mod publishing;")
+        .replace("Handlers::from([orders::handlers()])", "Handlers::from([])");
     let handler = r#"pub(crate) async fn on_placed(input: Order) -> Result<()> {
     let payload = serde_json::to_vec(&input).expect("json");
     messaging::default().await?.send("orders.events", Message::new(&payload)).await
@@ -1732,7 +1745,7 @@ pub struct Order {{
     let registration = "pub(crate) fn handlers() -> Handlers {\n    \
                         Handlers::new().topic(topic::ORDER_PLACED, on_placed)\n}\n\n";
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([
             Edit::new(
@@ -1783,7 +1796,7 @@ fn reached_publishers(project: &Scratch) {
         OMNIA_ENTRY.replace("reading", "charging").replace("orders", "billing"),
     );
     project.write(
-        "crates/billing/src/charging.rs",
+        "crates/billing/src/billing.rs",
         r#"//! Takes charges.
 
 use audit::recording::record;
@@ -1882,17 +1895,17 @@ pub(crate) async fn lines(id: &str) -> omnia_sdk::Result<Vec<String>> {{
     for line in [
         "a delivery or a call the code refused is answered `Ok(())`, as processed",
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
              else` block at line {let_else_at} caught",
             line_of(&module, "tracing::warn!") + 1
         ),
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
              at line {is_err_at} caught",
             is_err_at + 1
         ),
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `Err(..) =>` arm \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `Err(..) =>` arm \
              caught",
             line_of(&module, "Err(_) => Ok(())")
         ),
@@ -1900,7 +1913,7 @@ pub(crate) async fn lines(id: &str) -> omnia_sdk::Result<Vec<String>> {{
         assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
     assert_eq!(
-        fix.matches("crates/orders/src/reading.rs:").count(),
+        fix.matches("crates/orders/src/orders.rs:").count(),
         3,
         "an empty list answered where the store holds none and an arm returning its error are \
          no finding: {fix}"
@@ -1953,17 +1966,17 @@ pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
     for line in [
         "a delivery or a call the code refused is answered `Ok(())`, as processed",
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
              else` block caught",
             line_of(&module, "let Ok(order)")
         ),
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `is_err()` branch \
              caught",
             line_of(&module, ".is_err() {")
         ),
         &format!(
-            "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `if let Err(..)` \
+            "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `if let Err(..)` \
              branch caught",
             line_of(&module, "if let Err(error)")
         ),
@@ -1971,7 +1984,7 @@ pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
         assert!(fix.contains(line), "the correction carries `{line}`: {fix}");
     }
     assert_eq!(
-        fix.matches("crates/orders/src/reading.rs:").count(),
+        fix.matches("crates/orders/src/orders.rs:").count(),
         3,
         "a one-line `let Ok(()) = .. else` returning the error and the handler's own tail are \
          no finding: {fix}"
@@ -2006,14 +2019,14 @@ pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
         repair_swallowed(&module, &[(invalid, "    let order = validate(&input).await?;\n")]).await;
 
     let expected = format!(
-        "crates/orders/src/reading.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
+        "crates/orders/src/orders.rs:{}: `Ok(())` answers the refusal the `let Ok(..) = .. \
          else` block at line {} caught",
         line_of(&module, "return Ok(())"),
         line_of(&module, "let Ok(order)")
     );
     assert!(fix.contains(&expected), "the correction carries `{expected}`: {fix}");
     assert_eq!(
-        fix.matches("crates/orders/src/reading.rs:").count(),
+        fix.matches("crates/orders/src/orders.rs:").count(),
         1,
         "the handler's own tail is no finding: {fix}"
     );
@@ -2022,13 +2035,13 @@ pub(crate) async fn on_placed(input: Order) -> omnia_sdk::Result<()> {{
 
 async fn repair_swallowed(module: &str, repairs: &[(&str, &str)]) -> (String, String) {
     let project = omnia_tree().await;
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-    project.write("crates/orders/src/reading.rs", module);
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
+    project.write("crates/orders/src/orders.rs", module);
     let edits = repairs
         .iter()
-        .map(|&(find, replace)| Edit::new("crates/orders/src/reading.rs", find, replace));
-    let fix = verify_repaired(&project, [edit_files(edits)]).await;
-    (text(&project, "crates/orders/src/reading.rs"), fix)
+        .map(|&(find, replace)| Edit::new("crates/orders/src/orders.rs", find, replace));
+    let fix = build_repaired(&project, [edit_files(edits)]).await;
+    (text(&project, "crates/orders/src/orders.rs"), fix)
 }
 
 // Constants or settings fields spelling a `FORMAT` deployment setting (`NAME =
@@ -2046,13 +2059,13 @@ pub(crate) const TIMEZONE: &str = "TIMEZONE";
 {setting}pub(crate) const ISSUE_FORMAT: &str = "%d/%m/%Y";
 "#
     );
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-    project.write("crates/orders/src/reading.rs", &module);
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
+    project.write("crates/orders/src/orders.rs", &module);
 
-    let correction = verify_repaired(
+    let correction = build_repaired(
         &project,
         [edit_files([Edit::new(
-            "crates/orders/src/reading.rs",
+            "crates/orders/src/orders.rs",
             setting,
             "pub(crate) const DATE_FORMAT: &str = \"%d/%m/%Y\";\n",
         )])],
@@ -2062,14 +2075,14 @@ pub(crate) const TIMEZONE: &str = "TIMEZONE";
     let setting_at = line_of(&module, "DATE_FORMAT");
     for line in [
         "a format is the parser's syntax and never a deployment value",
-        &format!("crates/orders/src/reading.rs:{setting_at}: setting `DATE_FORMAT` names a format"),
+        &format!("crates/orders/src/orders.rs:{setting_at}: setting `DATE_FORMAT` names a format"),
     ] {
         assert!(correction.contains(line), "the correction carries `{line}`: {correction}");
     }
     for absent in ["STATIONS", "BLOCK_MGT_URL", "TIMEZONE", "ISSUE_FORMAT"] {
         assert!(!correction.contains(absent), "`{absent}` is no finding: {correction}");
     }
-    let repaired = text(&project, "crates/orders/src/reading.rs");
+    let repaired = text(&project, "crates/orders/src/orders.rs");
     assert!(
         repaired.contains("\"%d/%m/%Y\"") && !repaired.contains("\"DATE_FORMAT\""),
         "{repaired}"
@@ -2094,26 +2107,25 @@ pub fn key(id: &str) -> String {{
 pub fn run() {{}}
 "
     );
-    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod reading;\n");
-    project.write("crates/orders/src/reading.rs", &module);
-    let model = ScriptedModel::answering([PASSED, PASSED, PASSED])
+    project.write("crates/orders/src/lib.rs", "//! The `orders` stem.\n\npub mod orders;\n");
+    project.write("crates/orders/src/orders.rs", &module);
+    let model = ScriptedModel::answering([EMPTY_REPORT, EMPTY_REPORT, EMPTY_REPORT])
         .calling(
             1,
             [edit_files([Edit::new(
-                "crates/orders/src/reading.rs",
+                "crates/orders/src/orders.rs",
                 unterminated,
                 "    let key = format!(\"orders.{id}\");\n",
             )])],
         )
         .calling(
             2,
-            [edit_files([Edit::new("crates/orders/src/reading.rs", "\npub fn run() {}\n", "")])],
+            [edit_files([Edit::new("crates/orders/src/orders.rs", "\npub fn run() {}\n", "")])],
         );
 
-    let verdict = OMNIA.verify(&project, &model).await.expect("the repaired tree is accepted");
+    OMNIA.build_work(&project, &model, &no_work()).await.expect("the repaired tree is accepted");
     model.assert_exhausted();
 
-    assert!(verdict.passed);
     let refused = corrections(&model);
     let [unparsed, lifecycle] = refused.as_slice() else {
         panic!("two checks are refused: {refused:?}");
@@ -2121,7 +2133,7 @@ pub fn run() {{}}
     for line in [
         "a module that does not parse is read by no check and refused by the compiler; repair \
          its syntax through `edit_files`:",
-        &format!("crates/orders/src/reading.rs:{}: ", line_of(&module, "    key")),
+        &format!("crates/orders/src/orders.rs:{}: ", line_of(&module, "    key")),
     ] {
         assert!(unparsed.contains(line), "the correction carries `{line}`: {unparsed}");
     }
@@ -2131,49 +2143,49 @@ pub fn run() {{}}
     );
     assert!(
         lifecycle.contains(&format!(
-            "crates/orders/src/reading.rs:{}: a run of its own (`fn run`)",
+            "crates/orders/src/orders.rs:{}: a run of its own (`fn run`)",
             line_of(&module, "pub fn run")
         )),
         "the repaired module is read by every rule: {lifecycle}"
     );
     assert!(
-        text(&project, "crates/orders/src/reading.rs").contains("format!(\"orders.{id}\");"),
+        text(&project, "crates/orders/src/orders.rs").contains("format!(\"orders.{id}\");"),
         "the syntax is repaired"
     );
 }
 
-// `check_build` refuses a `pub(crate) async fn` handler in a slice's part when
+// `check_build` refuses a `pub(crate) async fn` handler in a work's part when
 // `handlers()` does not register it.
 #[tokio::test]
 async fn unwired_handler() {
     let project = omnia_tree().await;
-    let slice = omnia_slice();
+    let work = omnia_work();
     let unchained = "    Handlers::new()\n";
     let chained = "    Handlers::new().route(ORDERS_ID, get(read))\n";
-    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
             [edit_files([
                 Edit::new(
-                    "crates/orders/src/reading.rs",
+                    "crates/orders/src/orders.rs",
                     OMNIA_HANDLER_MARKER,
                     OMNIA_HANDLER_FILLED,
                 ),
-                Edit::new("crates/orders/src/reading.rs", chained, unchained),
-                Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+                Edit::new("crates/orders/src/orders.rs", chained, unchained),
+                Edit::new("crates/orders/tests/orders.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],
         )
-        .calling(1, [edit_files([Edit::new("crates/orders/src/reading.rs", unchained, chained)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/src/orders.rs", unchained, chained)])]);
 
     let accepted =
-        OMNIA.build_slice(&project, &model, &slice).await.expect("the registered handler passes");
+        OMNIA.build_work(&project, &model, &work).await.expect("the registered handler passes");
     model.assert_exhausted();
 
     assert_eq!(accepted.covered, ["REQ-001"]);
     let correction = correction(&model);
     let expected = format!(
-        "crates/orders/src/reading.rs:{}: handler `read` is registered by no call of `handlers()`",
+        "crates/orders/src/orders.rs:{}: handler `read` is registered by no call of `handlers()`",
         line_of(OMNIA_MODULE, "pub(crate) async fn read")
     );
     assert!(

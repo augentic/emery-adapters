@@ -16,9 +16,8 @@ use super::lists::{Place, insert};
 use super::names::{escape, flat, snake};
 use super::reference::Gate;
 use super::settings::Settings;
-use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test, Type};
+use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test};
 use super::trigger;
-use super::types::{Body, DefaultFn, LaidField, LaidVariant};
 use crate::layout::STEM_DEPENDENCIES;
 use crate::syntax;
 
@@ -58,11 +57,6 @@ pub const RESERVED_TYPES: &[&str] = &[
     "WasiHttp",
 ];
 
-const DERIVES: &str = "Debug, Clone, PartialEq, Eq, Serialize, Deserialize";
-
-// The derives of a type a float reaches, which `Eq` cannot hold.
-const DERIVES_WITHOUT_EQ: &str = "Debug, Clone, PartialEq, Serialize, Deserialize";
-
 // The value a seeded setting holds until the turn fills it.
 const PLACEHOLDER: &str = "<value>";
 
@@ -75,11 +69,6 @@ fn gate_stub_lines(gate: &Gate) -> Vec<String> {
     let mut lines = vec!["let _ = headers;".to_owned()];
     lines.extend(marker_lines(&gate.marker()));
     lines
-}
-
-// Relative to the stem's crate directory.
-pub fn data_file(reader: &str) -> String {
-    format!("data/{reader}.json")
 }
 
 pub fn dependency_line(name: &str) -> String {
@@ -250,8 +239,7 @@ impl Stem {
         let acts = self.test_acts();
         let mut source = Source::default();
         source.push(Doc::new([format!(
-            "The acceptance scenarios of the `{}` part of the `{}` stem, over the host backends.",
-            self.part,
+            "The acceptance scenarios of the `{}` stem, over the host backends.",
             self.name()
         )]));
         source.push(Mod::new("support"));
@@ -268,9 +256,6 @@ impl Stem {
         let routed = !self.handlers.is_empty();
         let consuming = !self.consumers.is_empty();
         let mut uses = Uses::default();
-        if self.types.iter().any(|design_type| design_type.body.uses_map()) {
-            uses.add("std::collections", &["BTreeMap"]);
-        }
         let laying = self.laid_gate().is_some();
         if routed {
             uses.add("axum", &["Json"]);
@@ -301,17 +286,12 @@ impl Stem {
         if let Some(path) = self.gating.as_ref().and_then(Gating::imported) {
             uses.add(path, &[Gate::ERROR, Gate::FN]);
         }
-        let tabled = self.types.iter().any(|design_type| design_type.body.is_table());
         let returns_sdk_result = self.handlers.iter().any(|handler| !handler.gated)
             || consuming
-            || tabled
             || !self.functions.is_empty();
         let has_settings =
             self.settings.is_some() || self.laid_gate().is_some_and(|gate| gate.settings.is_some());
         let mut sdk = Vec::new();
-        if tabled {
-            sdk.push("Error");
-        }
         if routed || consuming {
             sdk.push("Handlers");
         }
@@ -322,10 +302,9 @@ impl Stem {
             sdk.push("Settings");
         }
         uses.add("omnia_sdk", &sdk);
-        let deserializing = consuming
-            || !self.types.is_empty()
-            || self.handlers.iter().any(|handler| handler.input.is_some());
-        let serializing = routed || !self.types.is_empty();
+        let deserializing =
+            consuming || self.handlers.iter().any(|handler| handler.input.is_some());
+        let serializing = routed;
         let mut serde = Vec::new();
         if deserializing {
             serde.push("Deserialize");
@@ -364,9 +343,6 @@ impl Stem {
         }
         if let Some(gate) = self.laid_gate() {
             gate.render(source);
-        }
-        for design_type in &self.types {
-            design_type.render(source);
         }
         for handler in &self.handlers {
             handler.render(source);
@@ -806,127 +782,6 @@ impl Settings {
     }
 }
 
-impl Type {
-    fn render(&self, source: &mut Source) {
-        let name = self.name.as_str();
-        match &self.body {
-            Body::Table { element, .. } => self.render_table(element, source),
-            Body::Struct {
-                generics,
-                attrs,
-                fields,
-                defaults,
-                eq,
-                ..
-            } => {
-                let derives = if *eq { DERIVES } else { DERIVES_WITHOUT_EQ };
-                source.push(
-                    Struct::new(name)
-                        .docs(self.type_docs())
-                        .attr(format!("#[derive({derives})]"))
-                        .attrs(attrs)
-                        .vis(Vis::Pub)
-                        .generics(generics)
-                        .fields(fields.iter().map(laid_field)),
-                );
-                for default in defaults {
-                    source.push(default_fn(default));
-                }
-            }
-            Body::Enum { variants, numeric } => {
-                let mut docs = self.type_docs();
-                if *numeric {
-                    docs.push("");
-                    docs.push(
-                        "The source enumerates by number; the wire carries each variant's name \
-                         here.",
-                    );
-                }
-                source.push(
-                    Enum::new(name)
-                        .docs(docs)
-                        .attr(format!("#[derive({DERIVES})]"))
-                        .vis(Vis::Pub)
-                        .variants(variants.iter().map(laid_variant)),
-                );
-            }
-            Body::Marker { is_enum: true } => {
-                source.push(
-                    Enum::new(name)
-                        .docs(self.type_docs())
-                        .attr(format!("#[derive({DERIVES})]"))
-                        .vis(Vis::Pub),
-                );
-            }
-            Body::Marker { is_enum: false } => {
-                source.push(
-                    Struct::new(name)
-                        .docs(self.type_docs())
-                        .attr(format!("#[derive({DERIVES})]"))
-                        .vis(Vis::Pub),
-                );
-            }
-        }
-    }
-
-    fn type_docs(&self) -> Doc {
-        let fence = Fence::around(&self.signature);
-        let mut docs = Doc::new([
-            format!("The design type `{}`.", self.key),
-            String::new(),
-            format!("{fence}text"),
-        ]);
-        for line in self.signature.lines() {
-            docs.push(line.trim_end());
-        }
-        docs.push(fence.to_string());
-        docs
-    }
-
-    fn render_table(&self, element: &str, source: &mut Source) {
-        let first = self.signature.lines().next().unwrap_or_default().trim_end();
-        let fence = Fence::around(first);
-        let file = data_file(&self.name);
-        let docs = Doc::new([
-            format!("The design type `{}`, its rows the file `{file}`.", self.key),
-            String::new(),
-            format!("{fence}text"),
-            first.to_owned(),
-            fence.to_string(),
-            String::new(),
-            "# Errors".to_owned(),
-            String::new(),
-            format!("A row of the file that `{element}` does not read."),
-        ]);
-        source.push(
-            Fn::new(&self.name)
-                .docs(docs)
-                .vis(Vis::Pub)
-                .returns(format!("Result<Vec<{element}>>"))
-                .body([
-                    format!("serde_json::from_str(include_str!(\"../{file}\"))"),
-                    format!(
-                        "{}.map_err(|error| Error::server_error(\"data\", error.to_string()))",
-                        pad(TAB)
-                    ),
-                ]),
-        );
-    }
-}
-
-fn laid_field(field: &LaidField) -> Field {
-    Field::new(&field.name, &field.ty).docs(field.docs.clone()).attrs(&field.attrs).vis(Vis::Pub)
-}
-
-fn default_fn(default: &DefaultFn) -> Fn {
-    let item = Fn::new(&default.name).returns(&default.ret).body([default.value.as_str()]);
-    if default.constant { item.constant() } else { item }
-}
-
-fn laid_variant(variant: &LaidVariant) -> Variant {
-    Variant::new(&variant.name).docs(variant.docs.clone()).attrs(&variant.attrs)
-}
-
 impl Test {
     // Includes `#[ignore]` so replacing the marker block enables the test.
     pub fn block(&self, stem: &Stem) -> String {
@@ -944,12 +799,10 @@ impl Test {
     }
 
     fn steps(&self) -> Vec<String> {
-        let mut lines =
-            vec![format!("{} {}: {}", self.id, self.subject, flat(&self.scenario.name))];
+        let mut lines = vec![format!("{} {}: scenario {}", self.id, self.subject, self.number)];
         lines.extend(self.scenario.given.iter().map(|given| format!("  Given {}", flat(given))));
         lines.push(format!("  When {}", flat(&self.scenario.when)));
         lines.push(format!("  Then {}", flat(&self.scenario.then)));
-        lines.extend(self.scenario.and.iter().map(|and| format!("  And {}", flat(and))));
         lines
     }
 

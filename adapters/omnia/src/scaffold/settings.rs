@@ -1,10 +1,10 @@
-//! The settings a part reads, as the slice's text spells them: `SCREAMING_SNAKE` keys of two or more segments.
+//! The settings a part reads, as the build's text spells them: `SCREAMING_SNAKE` keys of two or more segments.
 
 use std::collections::BTreeSet;
 
 use super::names::snake;
 
-// The settings struct a part loads: one field per key the slice spells,
+// The settings struct a part loads: one field per key the build spells,
 // under the prefix every key shares where one does.
 #[derive(Clone)]
 pub struct Settings {

@@ -1,6 +1,5 @@
-//! Prepares what a build turn reads of the scaffold: the slice brief, the
-//! reference passages its shapes select, the guarded files, and the laid
-//! design types.
+//! Prepares what a build turn reads of the scaffold: the brief, the
+//! reference passages its shapes select, and the guarded files.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -25,7 +24,6 @@ impl Scaffold {
             brief,
             passages,
             files: self.guarded(),
-            types: self.types(),
         }
     }
 
@@ -33,21 +31,9 @@ impl Scaffold {
         let mut text = String::new();
         for stem in &self.plan.stems {
             stem.brief_files(budget, &mut text);
-            self.brief_data(stem, &mut text);
-            stem.brief_markers(&mut text, self.plan.wire);
+            stem.brief_markers(&mut text, self.plan.wire(stem.name()));
         }
-        if let Some(wire) = self.plan.wire {
-            let _ = writeln!(
-                text,
-                "The design says the inbound stream's payload is {wire}: a consumer this slice \
-                 registers goes through `.topic_with(topic::<NAME>, <handler>, decode)` over a \
-                 `{decoder}` of the part that reads the payload through the format's `serde` \
-                 reader{reader}, since `.topic(..)` decodes JSON and refuses every delivery of \
-                 another format.\n",
-                decoder = Wire::decoder("<Input>"),
-                reader = wire.reader()
-            );
-        }
+        self.brief_wires(&mut text);
         self.brief_inbound(&mut text);
         if !self.plan.start.is_empty() {
             let _ = writeln!(
@@ -81,39 +67,50 @@ impl Scaffold {
         text.trim_end().to_owned()
     }
 
-    // Each table's data file the scaffold wrote or found for the stem, and
-    // the fn compiling it in, so the rows are read and never typed again.
-    fn brief_data(&self, stem: &Stem, text: &mut String) {
-        if !stem.module.laid() {
-            return;
+    // The wire each stem's inbound payload carries where it is no JSON,
+    // unqualified where every stem of the build carries the one wire.
+    fn brief_wires(&self, text: &mut String) {
+        let stems: Vec<&str> = self.plan.stems.iter().map(Stem::name).collect();
+        let shared = self.plan.shared_wire(stems.iter().copied());
+        let mut by_wire: Vec<(Wire, Vec<&str>)> = Vec::new();
+        for (stem, wire) in &self.plan.wires {
+            match by_wire.iter_mut().find(|(seen, _)| seen == wire) {
+                Some((_, stems)) => stems.push(stem),
+                None => by_wire.push((*wire, vec![stem])),
+            }
         }
-        for data in &stem.data {
-            let origin = if self.written.contains(&data.path) { "scaffolded" } else { "held" };
+        for (wire, stems) in by_wire {
+            let (whose, there) = if shared == Some(wire) {
+                (String::new(), "")
+            } else {
+                let crates: Vec<String> =
+                    stems.iter().map(|stem| format!("`crates/{}/`", crate_dir(stem))).collect();
+                (format!(" in {}", crates.join(" and ")), " there")
+            };
             let _ = writeln!(
                 text,
-                "- `{}`: {origin}, every row of the design type `{}` as the wire spells it, one \
-                 JSON array compiled in and read into `Vec<_>` by `{}()` in `{}`, which is \
-                 finished. Read the rows through it where the behaviour needs them, and never \
-                 type a row again in code.\n",
-                data.path, data.key, data.reader, stem.module.path
+                "The design says the inbound stream's payload{whose} is {wire}: a consumer this \
+                 build registers{there} goes through `.topic_with(topic::<NAME>, <handler>, \
+                 decode)` over a `{decoder}` of the part that reads the payload through the \
+                 format's `serde` reader{reader}, since `.topic(..)` decodes JSON and refuses \
+                 every delivery of another format.\n",
+                decoder = Wire::decoder("<Input>"),
+                reader = wire.reader()
             );
         }
     }
 
-    // The inbound stream the design lists for the part, at the part's last
-    // slice, since no later slice of the part registers anything: the stems
-    // the bullet holds to a registration and the recipe, and, for a stem
-    // whose crate already registers a topic, that the stream is consumed
-    // there. A stem whose scaffold lays a consumer registers through it and
-    // is told nothing.
+    // The inbound stream the design lists for the build's requirements: the
+    // stems the bullet holds to a registration and the recipe, and, for a
+    // stem whose crate already registers a topic, that the stream is
+    // consumed there. A stem whose scaffold lays a consumer registers
+    // through it and is told nothing.
     fn brief_inbound(&self, text: &mut String) {
         let Some(inbound) = &self.plan.inbound else { return };
-        if !self.plan.last {
-            return;
-        }
         let mut open = Vec::new();
         let mut consumed = Vec::new();
-        for stem in inbound.held(self.plan.stems.iter().map(Stem::name)) {
+        for stem in &inbound.stems {
+            let stem = stem.as_str();
             if self.consumes(stem) {
                 continue;
             }
@@ -128,22 +125,22 @@ impl Scaffold {
                 open.iter().map(|stem| format!("`crates/{}/`", crate_dir(stem))).collect();
             let _ = writeln!(
                 text,
-                "The design lists an inbound stream for this part (\"{lead}\"), and this slice \
-                 is the part's last, so the stream is consumed by a registration in {crates} now \
-                 or never: the host runs a stem through its `handlers()` alone, and a stem \
-                 registering no topic is never run. The trigger is the stream's deliveries \
+                "The design lists an inbound stream for this build's requirements \
+                 (\"{lead}\"), so the stream is consumed by a registration in {crates}: the host \
+                 runs a stem through its `handlers()` alone, and a stem registering no topic is \
+                 never run. The trigger is the stream's deliveries \
                  setting off the requirements the bullet cites, never a route in its place, a \
                  `start` crate, or a requirement of the registration's own; {registration}, the \
                  constant spelling the topic the bullet names for the stream.\n",
                 lead = inbound.lead,
                 crates = crates.join(" or "),
-                registration = registration(self.plan.wire)
+                registration = registration(self.plan.shared_wire(open.iter().copied()))
             );
         }
         for stem in consumed {
             let _ = writeln!(
                 text,
-                "The inbound stream the design lists for this part (\"{lead}\") is consumed \
+                "The inbound stream the design lists for this build's requirements (\"{lead}\") is consumed \
                  already by a registration in `crates/{dir}/src/`: register no second one, and \
                  reach its deliveries through the consumer that stands.\n",
                 lead = inbound.lead,
@@ -152,16 +149,16 @@ impl Scaffold {
         }
     }
 
-    // The rules every route obeys, where the slice lays a handler and the
-    // design or the part's plan entry speaks of them.
+    // The rules every route obeys, where the build lays a handler and the
+    // design or a `start` requirement speaks of them.
     fn brief_rules(&self, text: &mut String) {
         if !self.lays_handlers() || self.plan.rules.is_empty() {
             return;
         }
         text.push_str(
             "The rules every route obeys are this part's to apply: there is no `start` crate, so \
-             a gate on the request or a mapping of failures to wire codes that the plan or the \
-             design says `start` applies to this part's routes is written here. A gate is one \
+             a gate on the request or a mapping of failures to wire codes that the design or a \
+             `start` requirement says `start` applies to this part's routes is written here. A gate is one \
              `pub fn` of the first stem that needs it, called at the top of each handler it \
              guards; a later stem depends on that crate (`<stem> = { path = \"../<stem>\" }` under \
              its `[dependencies]`) and calls it rather than writing its own. An error answers \
@@ -202,7 +199,7 @@ impl Scaffold {
 
     // The gate the design's rules spell, where they spell one: for each stem
     // with a handler under its prefix, where the gate stands and that the
-    // handlers call it as laid; for a slice with no route under it, that
+    // handlers call it as laid; for a build with no route under it, that
     // none applies.
     fn brief_gate(&self, text: &mut String) {
         let Some(gate) = &self.plan.gate else { return };
@@ -212,7 +209,7 @@ impl Scaffold {
             let Some(gating) = &stem.gating else { continue };
             gated = true;
             let calling = format!(
-                "every handler of this slice under `{prefix}` takes `headers: HeaderMap`, calls \
+                "every handler of this build under `{prefix}` takes `headers: HeaderMap`, calls \
                  `{}(&headers).await?` before anything else, and answers \
                  `std::result::Result<_, {}>`, as laid; its tests send `AUTHORIZATION` from `let \
                  authorization = \"<authorization>\";`, which you fill with a credential the \
@@ -249,7 +246,7 @@ impl Scaffold {
                 gate::Source::Held => {
                     let _ = writeln!(
                         text,
-                        "The gate under `{prefix}` stands in `{}` from an earlier slice, and \
+                        "The gate under `{prefix}` stands in `{}` from an earlier build, and \
                          {calling}. Write no second gate.\n",
                         gating.file
                     );
@@ -272,7 +269,7 @@ impl Scaffold {
                         text,
                         "The tree already holds a function taking the request's headers, \
                          `{path}` in `{}`, outside the laid shape, so no gate was laid and the \
-                         handlers of this slice under `{prefix}` take no `HeaderMap` yet: give \
+                         handlers of this build under `{prefix}` take no `HeaderMap` yet: give \
                          each `headers: HeaderMap` and call it before anything else, send \
                          `AUTHORIZATION` from each test under `{prefix}`, and write no second \
                          gate.\n",
@@ -284,8 +281,8 @@ impl Scaffold {
         if !gated && self.lays_handlers() {
             let _ = writeln!(
                 text,
-                "The gate under `{prefix}` the design's rules spell guards none of this slice's \
-                 routes, so none is laid here and no handler of this slice calls one.\n",
+                "The gate under `{prefix}` the design's rules spell guards none of this build's \
+                 routes, so none is laid here and no handler of this build calls one.\n",
             );
         }
     }
@@ -294,12 +291,16 @@ impl Scaffold {
         self.plan.stems.iter().any(|stem| !stem.handlers.is_empty())
     }
 
+    // Clippy over the workspace, since a change or a retirement can break a
+    // stem the build lays nothing in; the tests of the stems it lays, or of
+    // the workspace where it lays none.
     fn check(&self) -> String {
         let packages: Vec<String> =
             self.plan.stems.iter().map(|stem| format!("-p {}", stem.package())).collect();
-        let packages = packages.join(" ");
+        let tested =
+            if packages.is_empty() { "--workspace".to_owned() } else { packages.join(" ") };
         format!(
-            "cargo clippy {packages} --all-targets -- -D warnings && cargo test {packages} && \
+            "cargo clippy --workspace --all-targets -- -D warnings && cargo test {tested} && \
              {CHECK}"
         )
     }
@@ -327,12 +328,6 @@ impl Scaffold {
             }
             if stem.tests.is_some() {
                 laid.insert(Laid::Tests);
-            }
-            if !stem.types.is_empty() {
-                laid.insert(Laid::Types);
-            }
-            if !stem.data.is_empty() {
-                laid.insert(Laid::Data);
             }
         }
         let needs = Needs {
@@ -403,7 +398,7 @@ const HELD: &str =
 
 impl Stem {
     fn brief_files(&self, budget: &mut Budget, text: &mut String) {
-        let _ = writeln!(text, "Stem `{}`, part `{}`:\n", self.name(), self.part);
+        let _ = writeln!(text, "Stem `{}`:\n", self.name());
         let _ = writeln!(
             text,
             "- `{}`: {}{}. One `<crate>.workspace = true` line at the end of `[dependencies]` \
@@ -440,8 +435,8 @@ impl Stem {
             self.module.path,
             self.module.origin(),
             if self.module.extended {
-                "Extended with this slice's markers, listed below; fill them through `edit_files` \
-                 and keep what the earlier slice wrote."
+                "Extended with this build's markers, listed below; fill them through \
+                 `edit_files` and keep what the module already holds."
             } else if self.module.held {
                 HELD
             } else {
@@ -453,7 +448,7 @@ impl Stem {
             Some(tests) if tests.extended => {
                 let _ = write!(
                     text,
-                    "- `{}`: held, extended with one ignored test per scenario of this slice. \
+                    "- `{}`: held, extended with one ignored test per scenario this build lays. \
                      Fill each new test through `edit_files`, replacing the block listed below, \
                      and keep the earlier tests passing.",
                     tests.path
@@ -590,66 +585,13 @@ impl Stem {
         }
     }
 
-    // The design types laid from their signatures, finished as they stand,
-    // and the fields among them that carry another type as a value.
-    fn brief_types(&self, text: &mut String) {
-        let laid: Vec<String> = self
-            .types
-            .iter()
-            .filter(|design_type| !design_type.body.is_marker() && !design_type.body.is_table())
-            .map(|design_type| format!("`{}` (`{}`)", design_type.name, design_type.key))
-            .collect();
-        if laid.is_empty() {
-            return;
-        }
-        let _ = writeln!(
-            text,
-            "The design types {} in `{}` are scaffolded as their signatures spell, each field \
-             and variant documented and the wire's names kept through `serde(rename)`; they are \
-             finished, so change a field only where a scenario's wire shape or the check \
-             requires it.",
-            listed(&laid),
-            self.module.path
-        );
-        let carried: Vec<String> = self
-            .types
-            .iter()
-            .flat_map(|design_type| {
-                design_type.body.carried().map(move |(field, stands_for)| {
-                    format!("`{}.{field}` (`{stands_for}`)", design_type.name)
-                })
-            })
-            .collect();
-        match carried.as_slice() {
-            [] => {}
-            [one] => {
-                let _ = writeln!(
-                    text,
-                    "The field {one} is `serde_json::Value` because the type it stands for is \
-                     declared by another slice or by no design type: leave it as laid, and read \
-                     the value's fields where the behaviour needs them."
-                );
-            }
-            several => {
-                let _ = writeln!(
-                    text,
-                    "The fields {} are `serde_json::Value` because the type each stands for is \
-                     declared by another slice or by no design type: leave them as laid, and read \
-                     the value's fields where the behaviour needs them.",
-                    listed(several)
-                );
-            }
-        }
-        text.push('\n');
-    }
-
     fn brief_settings(&self, text: &mut String) {
         let Some(settings) = &self.settings else { return };
         let _ = writeln!(
             text,
-            "The settings `{}` in `{}` read {}, as the slice spells them: load them with \
+            "The settings `{}` in `{}` read {}, as the requirements spell them: load them with \
              `{}::load().await?` where a body needs one, narrow each field from `String` to \
-             the type its value parses as, drop a field the slice spells for something other \
+             the type its value parses as, drop a field the requirements spell for something other \
              than a setting, and give each key its value in place of `\"<value>\"` in the \
              tests' `backends()`.\n",
             settings.name,
@@ -660,7 +602,6 @@ impl Stem {
     }
 
     fn brief_markers(&self, text: &mut String, wire: Option<Wire>) {
-        self.brief_types(text);
         self.brief_settings(text);
         if !self.module.laid() || self.tests.as_ref().is_some_and(|tests| !tests.laid()) {
             text.push_str(
@@ -674,20 +615,6 @@ impl Stem {
              block's place, its lines indented as the block's are:\n\n",
         );
         let mut count = 0;
-        for design_type in self.types.iter().filter(|design_type| design_type.body.is_marker()) {
-            count += 1;
-            let _ = writeln!(
-                text,
-                "{count}. `pub {} {{}}` in `{}`: the design type `{}`, whose signature the scaffold \
-                 could not lay, its key as quoted. Replace it with the {} the signature in its \
-                 doc spells, every field documented; drop `Eq` from its derives where a field is \
-                 a float.\n",
-                design_type.declaration(),
-                self.module.path,
-                design_type.key,
-                if design_type.body.is_enum() { "enum" } else { "struct" }
-            );
-        }
         if let Some(gate) = self.laid_gate() {
             count += 1;
             self.brief_gate_marker(gate, count, text);
@@ -755,7 +682,7 @@ impl Stem {
             }
         }
         if count == 0 {
-            text.push_str("None: the slice states no requirement under this stem.\n\n");
+            text.push_str("None: the build lays no requirement under this stem.\n\n");
         }
     }
 

@@ -1,15 +1,15 @@
-//! Builds each slice of a plan as strict TypeScript on Node, and verifies the integrated tree.
+//! Builds a proposal's assignment as strict TypeScript on Node, and verifies the built tree.
 //!
-//! Initialises the repository with the three root manifests, builds into
-//! that tree with one directory and manifest per slice under the root
-//! `workspaces`, and runs `npm install`, `tsc --noEmit`, and `npm test` at
-//! each slice and wave.
+//! Initialises the repository with the three root manifests and builds into
+//! that tree with one directory and manifest per stem under the root
+//! `workspaces`. The build runs `npm install`, `tsc --noEmit`, and
+//! `npm test`; the verification reruns them, one check per obligation.
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
-use emery_sdk::target::{self, Grant, MergeRule, Metadata, Outcome, TargetAdapter, Task};
+use emery_sdk::target::{self, Grant, Metadata, Outcome, TargetAdapter, Task};
 use emery_sdk::{Doc, Error, server_error, tracing};
 
 /// The adapter implementation.
@@ -18,18 +18,12 @@ pub struct Adapter;
 impl TargetAdapter for Adapter {
     fn metadata() -> Metadata {
         Metadata {
-            rules: vec![
-                MergeRule::ours("package-lock.json"),
-                MergeRule::union("src/index.ts"),
-                MergeRule::union("**/index.ts"),
-            ],
             grants: vec![
                 Grant::new().egress(["registry.npmjs.org"]),
                 Grant::new().read(["~/.nvm/versions/node"]),
                 Grant::new().read(["~/.volta"]).env([("VOLTA_HOME", "~/.volta")]),
                 Grant::new().read(["~/.local/share/fnm"]),
             ],
-            budget: Some(12),
         }
     }
 
