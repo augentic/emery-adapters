@@ -190,7 +190,7 @@ async fn amended_routes() {
 }
 
 // A whole write over an extended module keeps what an earlier build left in
-// it: one dropping the earlier handler is refused, unless the assignment
+// it: one deleting the earlier handler is refused, unless the assignment
 // retires that handler's requirement.
 #[tokio::test]
 async fn amended_guard() {
@@ -201,10 +201,11 @@ async fn amended_guard() {
     second.requirements[0].statement = "Counts the orders.".to_owned();
     let count = "REQ-003 orders.count: the behaviour";
     let rewritten = |held: &str| {
-        let renamed =
-            held.replace("async fn read(", "async fn fetch(").replace("get(read)", "get(fetch)");
+        let handler = held.find("// REQ-001 orders.read").expect("the earlier handler stands");
+        let kept = held[..handler]
+            .replace("    Handlers::new().route(ORDERS_ID, get(read))\n", "    Handlers::new()\n");
         format!(
-            "{renamed}\n// REQ-003 orders.count: Counts the orders.\n/// Counts the orders.\n///\n/// \
+            "{kept}// REQ-003 orders.count: Counts the orders.\n/// Counts the orders.\n///\n/// \
              # Errors\n///\n/// As the requirement states.\npub fn count() -> Result<()> {{\n    \
              Ok(())\n}}\n"
         )
@@ -244,6 +245,7 @@ async fn amended_guard() {
     OMNIA.build_work(&project, &model, &retiring).await.expect("the retiring write is accepted");
     model.assert_exhausted();
     assert!(!text(&project, MODULE).contains("async fn read("), "the retired handler is gone");
+    assert!(!text(&project, MODULE).contains("get(read)"), "and so is its route");
 }
 
 // Builds `omnia_work` over `project` with its markers filled, answering the
