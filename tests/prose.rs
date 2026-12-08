@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use emery_sdk::survey::Inventory;
-use emery_sdk::target::{Report, Verdict};
+use emery_sdk::target::{Assignment, Operation, Report, Requirement, Scenario, Verdict};
 use emery_sdk::{ClaimKind, Doc, Evidence, Lexicon, RUNTIME, body, check};
 
 // Every shipped adapter component must have a matching test here.
@@ -52,12 +52,58 @@ fn target_corpus(docs: &[Doc], crate_dir: &str) {
         .unwrap_or_else(|err| {
             panic!("`verify.md`: the worked example is not the SDK's Verdict: {err}")
         });
-    let findings = verdict.findings();
+    assert!(!verdict.checks.is_empty(), "`verify.md`: the worked example ran no check");
+    let assignment = judged_by(&verdict);
+    let findings = verdict.findings(&assignment);
     assert!(
         findings.is_empty(),
         "`verify.md`: the worked example fails the gate:\n{}",
         findings.join("\n")
     );
+}
+
+// The assignment a worked verdict judges: each requirement it names added,
+// with as many scenarios as its checks number.
+fn judged_by(verdict: &Verdict) -> Assignment {
+    let mut requirements: Vec<Requirement> = Vec::new();
+    for check in &verdict.checks {
+        let scenarios = check.scenario.map_or(0, |n| usize::try_from(n).expect("a small number"));
+        match requirements.iter_mut().find(|requirement| requirement.id == check.obligation) {
+            Some(requirement) => {
+                while requirement.scenarios.len() < scenarios {
+                    requirement.scenarios.push(worked_scenario());
+                }
+            }
+            None => requirements.push(Requirement {
+                id: check.obligation.clone(),
+                subject: "orders.worked".to_owned(),
+                statement: "The worked example's requirement.".to_owned(),
+                trigger: None,
+                scenarios: vec![worked_scenario(); scenarios],
+            }),
+        }
+    }
+    Assignment {
+        proposal: "worked".to_owned(),
+        base: None,
+        operations: requirements
+            .iter()
+            .map(|requirement| Operation::Add {
+                id: requirement.id.clone(),
+            })
+            .collect(),
+        keep: Vec::new(),
+        requirements,
+        decisions: Vec::new(),
+    }
+}
+
+fn worked_scenario() -> Scenario {
+    Scenario {
+        given: Vec::new(),
+        when: "the worked example runs".to_owned(),
+        then: "its check answers".to_owned(),
+    }
 }
 
 // The list is held to the tree under `adapters/<crate>/prose` and to the

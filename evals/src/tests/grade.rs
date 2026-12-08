@@ -1,5 +1,3 @@
-use serde_json::Value;
-
 use super::{accepted_line, case, cited, criterion, refused, requirement, run_from, spec};
 use crate::grade::{absent, behaviours, grade};
 
@@ -68,27 +66,27 @@ fn behaviour_grading() {
     let expected = case(
             "[[source]]\nname = \"docs\"\nadapter = \"documentation\"\nfixture = \"d\"\n\n\
              [[source]]\nname = \"code\"\nadapter = \"typescript\"\nfixture = \"c\"\n\n\
-             [[behaviour]]\ngloss = \"placing an empty order is refused\"\nstatus = \"agreed\"\n\
+             [[behaviour]]\ngloss = \"placing an empty order is refused\"\n\
              claims = [{ source = \"docs\", anchor = \"orders.md#L12\" }, { source = \"code\", anchor = \"orders.ts#L40-L42\" }]\n\n\
              [[behaviour]]\ngloss = \"cancelling a shipped order is refused\"\nstatus = \"divergence\"\n\
              claims = [{ source = \"docs\", anchor = \"orders.md#L30-L32\" }, { source = \"code\", anchor = \"orders.ts#L67-L71\" }]\n\n\
              [[behaviour]]\ngloss = \"an unknown order is not found\"\n\
              claims = [{ source = \"code\", anchor = \"orders.ts#L59-L65\" }]\n\n\
-             [[behaviour]]\ngloss = \"the id is opaque\"\nstatus = \"unknown\"\n\
+             [[behaviour]]\ngloss = \"the id is opaque\"\nstatus = \"conflict\"\n\
              claims = [{ source = \"docs\", anchor = \"orders.md#L14\" }]\n",
         )
         .unwrap();
     let requirements = spec(&serde_json::json!([
-        // the first behaviour, one requirement citing both sources, agreed
-        { "subject": "orders.place", "status": "agreed",
+        // the first behaviour, one requirement citing both sources
+        { "subject": "orders.place",
           "sources": [cited("docs", "orders.place", "orders.md#L12"), cited("code", "order-service.place.empty", "orders.ts#L40-L42")] },
-        // the second behaviour split across two requirements, the status read off either
-        { "subject": "orders.cancel", "status": "divergence",
+        // the second behaviour split across two requirements
+        { "subject": "orders.cancel",
           "sources": [cited("docs", "orders.cancel", "orders.md#L31"), cited("code", "order-service.cancel.state", "orders.ts#L72-L74")] },
-        { "subject": "order-service.cancel", "status": "agreed",
+        { "subject": "order-service.cancel",
           "sources": [cited("code", "order-service.cancel.shipped", "orders.ts#L67-L71")] },
         // the third and fourth merged into one, a pre-merge on a shared id
-        { "subject": "orders.read", "status": "agreed",
+        { "subject": "orders.read",
           "sources": [cited("docs", "orders.read", "orders.md#L14"), cited("code", "orders.read", "orders.ts#L59-L65")] },
     ]));
     let run = run_from(Some(0), "", Some(requirements));
@@ -100,11 +98,27 @@ fn behaviour_grading() {
     assert_eq!(graded.wrong.len(), 1, "{:?}", graded.wrong);
     assert!(graded.wrong[0].starts_with("`orders.read` cites"));
     assert!(graded.partial.is_empty(), "{:?}", graded.partial);
-    assert_eq!((graded.status_met, graded.status_expected), (2, 3));
+    assert_eq!((graded.status_met, graded.status_expected), (1, 2));
     assert_eq!(graded.status_wrong.len(), 1);
-    assert!(graded.status_wrong[0].contains("expected `unknown`, got {\"agreed\"}"));
+    assert!(
+        graded.status_wrong[0].contains("expected refused `proposal-unresolved`, got staged"),
+        "{:?}",
+        graded.status_wrong
+    );
     assert_eq!(graded.premerged, vec!["`orders.read` on `orders.read` from {\"code\", \"docs\"}"]);
     assert_eq!(graded.to_string(), "4/4 ~1 !1");
+
+    // a conflict refuses the run, so the refusal is what meets it
+    let refusal =
+        "{\n  \"error\": \"proposal-unresolved\",\n  \"message\": \"REQ-004 conflicts\"\n}\n";
+    let graded = behaviours(&expected.behaviours, &run_from(Some(1), refusal, None));
+    assert_eq!((graded.status_met, graded.status_expected), (1, 2));
+    assert!(
+        graded.status_wrong[0].contains("cancelling a shipped order"),
+        "{:?}",
+        graded.status_wrong
+    );
+    assert_eq!(graded.met, 0, "a refused run stages no requirement to hold a behaviour");
 
     let expected = case(
                     "[[source]]\nname = \"docs\"\nadapter = \"documentation\"\nfixture = \"d\"\n\n\
@@ -116,7 +130,7 @@ fn behaviour_grading() {
                 )
                 .unwrap();
     let requirements = spec(&serde_json::json!([
-        { "subject": "a", "status": "unknown", "sources": [cited("docs", "a.one", "a.md#L1")] },
+        { "subject": "a", "sources": [cited("docs", "a.one", "a.md#L1")] },
     ]));
     let run = run_from(Some(0), "", Some(requirements));
 
@@ -136,57 +150,35 @@ fn behaviour_grading() {
                      claims = [{ source = \"docs\", anchor = \"orders.md#L31-L33\" }, { source = \"faq\", anchor = \"faq.md#L9-L12\" }, { source = \"code\", anchor = \"orders.ts#L67-L74\" }]\n",
                 )
                 .unwrap();
-    let graded = |requirements: Value| {
-        behaviours(&expected.behaviours, &run_from(Some(0), "", Some(spec(&requirements))))
-    };
-    let losing = |sources: &[&str]| -> Value {
-        sources.iter().map(|source| serde_json::json!({ "sources": [source] })).collect()
-    };
     let docs = cited("docs", "orders.cancel", "orders.md#L31");
     let faq = cited("faq", "orders.cancellation", "faq.md#L9-L10");
     let code = cited("code", "order-service.cancel", "orders.ts#L72-L74");
 
-    // the code the loser, the FAQ's claim apart: the key never decided it
-    let apart = graded(serde_json::json!([
-        { "subject": "orders.cancel", "status": "divergence", "losers": losing(&["code"]),
-          "sources": [docs, code] },
-        { "subject": "orders.cancellation", "status": "unknown", "losers": [], "sources": [faq] },
-    ]));
-    assert_eq!((apart.status_met, apart.status_expected), (0, 1));
-    assert_eq!(apart.status_wrong.len(), 1);
-    assert!(
-        apart.status_wrong[0].ends_with(
-            "(expected `divergence losing faq`, got {\"divergence losing code\", \"unknown\"})"
+    // the authority rule settles a divergence, so a staged run meets it
+    let staged = behaviours(
+        &expected.behaviours,
+        &run_from(
+            Some(0),
+            "",
+            Some(spec(&serde_json::json!([
+                { "subject": "orders.cancel", "sources": [docs, faq, code] },
+            ]))),
         ),
-        "{}",
-        apart.status_wrong[0]
     );
+    assert_eq!((staged.status_met, staged.status_expected), (1, 1));
+    assert!(staged.status_wrong.is_empty(), "{:?}", staged.status_wrong);
 
-    // the FAQ the loser beside another: the key decided it
-    let ranked = graded(serde_json::json!([
-        { "subject": "orders.cancel", "status": "divergence", "losers": losing(&["code", "faq"]),
-          "sources": [docs, faq, code] },
-    ]));
-    assert_eq!((ranked.status_met, ranked.status_expected), (1, 1));
-    assert!(ranked.status_wrong.is_empty(), "{:?}", ranked.status_wrong);
-
-    // a source losing twice is named once
-    let twice = graded(serde_json::json!([
-        { "subject": "orders.cancel", "status": "conflict", "losers": losing(&["code", "docs", "code"]),
-          "sources": [docs, faq, code] },
-    ]));
+    // a refused run did not settle it
+    let refusal =
+        "{\n  \"error\": \"proposal-unresolved\",\n  \"message\": \"REQ-001 conflicts\"\n}\n";
+    let refused = behaviours(&expected.behaviours, &run_from(Some(1), refusal, None));
+    assert_eq!((refused.status_met, refused.status_expected), (0, 1));
     assert!(
-        twice.status_wrong[0].ends_with("got {\"conflict losing code, docs\"})"),
+        refused.status_wrong[0]
+            .ends_with("(expected staged over `faq`, got refused `proposal-unresolved`)"),
         "{}",
-        twice.status_wrong[0]
+        refused.status_wrong[0]
     );
-
-    // the FAQ's claim grouped in and the code still the one loser
-    let unturned = graded(serde_json::json!([
-        { "subject": "orders.cancel", "status": "divergence", "losers": losing(&["code"]),
-          "sources": [docs, faq] },
-    ]));
-    assert_eq!((unturned.status_met, unturned.status_expected), (0, 1));
 
     let expected = case(
                     "[[source]]\nname = \"docs\"\nadapter = \"documentation\"\nfixture = \"d\"\n\n\
@@ -205,17 +197,17 @@ fn behaviour_grading() {
                 .unwrap();
     let requirements = spec(&serde_json::json!([
         // the happy path cited over the whole method, validation and all
-        { "subject": "orders.place", "status": "agreed",
+        { "subject": "orders.place",
           "sources": [cited("docs", "orders.place", "orders.md#L10-L13"), cited("code", "order-service.place.create-pending-order", "orders.ts#L39-L57")] },
-        { "subject": "order-service.place.empty", "status": "unknown",
+        { "subject": "order-service.place.empty",
           "sources": [cited("code", "order-service.place.empty", "orders.ts#L40-L42")] },
-        { "subject": "order-service.place.quantity", "status": "unknown",
+        { "subject": "order-service.place.quantity",
           "sources": [cited("code", "order-service.place.quantity", "orders.ts#L43-L45")] },
         // the sentence runs onto a second line the expected anchor leaves out
-        { "subject": "orders.state", "status": "unknown",
+        { "subject": "orders.state",
           "sources": [cited("docs", "orders.state", "orders.md#L21-L22")] },
         // three asides cited as one, the behaviour one line of the three
-        { "subject": "orders.place.asides", "status": "unknown",
+        { "subject": "orders.place.asides",
           "sources": [cited("docs", "orders.place.asides", "orders.md#L15-L17")] },
     ]));
     let run = run_from(Some(0), "", Some(requirements));
@@ -254,7 +246,7 @@ fn behaviour_criteria() {
         .join(","),
     );
     let requirements = spec(&serde_json::json!([
-        { "subject": "orders.place", "status": "agreed",
+        { "subject": "orders.place",
           "sources": [cited("docs", "orders.place", "orders.md#L10-L12")] },
     ]));
     let run = run_from(Some(0), &stderr, Some(requirements));
@@ -292,9 +284,9 @@ fn behaviour_criteria() {
             .join(","),
         ) + &accepted_line("code", &requirement("order-service.place.empty", "orders.ts#L40-L42"));
     let requirements = spec(&serde_json::json!([
-        { "subject": "orders.place", "status": "agreed",
+        { "subject": "orders.place",
           "sources": [cited("docs", "orders.place", "orders.md#L10-L12")] },
-        { "subject": "order-service.place.empty", "status": "unknown",
+        { "subject": "order-service.place.empty",
           "sources": [cited("code", "order-service.place.empty", "orders.ts#L40-L42")] },
     ]));
     let run = run_from(Some(0), &stderr, Some(requirements));

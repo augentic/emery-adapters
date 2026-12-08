@@ -3,10 +3,9 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use emery_sdk::target::Slice;
-
 use super::{cited, own_texts, part_ids, section, sentences, spells};
 use crate::layout;
+use crate::scaffold::{Work, stem_of};
 
 const XML_READER: &str = "quick_xml::de::from_reader(&delivery.payload[..])";
 const XML_DEPENDENCY: &str = "`quick-xml.workspace = true` in the stem's `[dependencies]`";
@@ -175,20 +174,19 @@ const OUTBOUND_WORDS: &[&str] = &[
     "written",
 ];
 
-// The wire belongs to the part as a whole, read from the design paragraphs
-// that speak to the part before the slice's own text so every slice of the
-// part sees the same wire.
-pub fn wire(slice: &Slice) -> Option<Wire> {
-    let ids = part_ids(slice);
+// The wire is read from the design paragraphs that speak to the build
+// before its requirements' own text.
+pub fn wire(work: &Work) -> Option<Wire> {
+    let ids = part_ids(work);
     let design = ["APIs and integrations", "Technical logic"]
         .into_iter()
-        .filter_map(|heading| section(&slice.design, heading))
+        .filter_map(|heading| section(&work.design, heading))
         .flat_map(|(_, body)| body.split("\n\n"))
         .filter(|paragraph| {
             let cited = cited(paragraph);
             cited.is_empty() || cited.iter().any(|id| ids.contains(id))
         });
-    design.chain(own_texts(slice)).find_map(wire_in)
+    design.chain(own_texts(work)).find_map(wire_in)
 }
 
 pub struct Inbound {
@@ -197,7 +195,7 @@ pub struct Inbound {
 }
 
 impl Inbound {
-    // Returns every stem of the slice when the bullet cites none of them.
+    // Returns every stem of the build when the bullet cites none of them.
     pub fn held<'s>(&self, stems: impl IntoIterator<Item = &'s str>) -> Vec<&'s str> {
         let stems: Vec<&str> = stems.into_iter().collect();
         let cited: Vec<&str> =
@@ -207,14 +205,14 @@ impl Inbound {
 }
 
 // The inbound stream the design's `## APIs and integrations` lists for the
-// part: the first paragraph whose lead sentence speaks of a stream and of a
+// build: the first paragraph whose lead sentence speaks of a stream and of a
 // delivery read, not of a message leaving, and which cites an id of the
 // part. An inbound HTTP surface, a status bullet naming the consumer and the
 // producer together, and a stream the design lists for another part alone
 // are passed over.
-pub fn inbound(slice: &Slice) -> Option<Inbound> {
-    let ids = part_ids(slice);
-    let (_, section) = section(&slice.design, "APIs and integrations")?;
+pub fn inbound(work: &Work) -> Option<Inbound> {
+    let ids = part_ids(work);
+    let (_, section) = section(&work.design, "APIs and integrations")?;
     section.split("\n\n").find_map(|paragraph| {
         let lead = sentences(paragraph).next()?.trim().trim_end_matches(['.', ';', '!', '?']);
         if !spells(lead, INBOUND_WORDS)
@@ -227,11 +225,11 @@ pub fn inbound(slice: &Slice) -> Option<Inbound> {
         if !cited.iter().any(|id| ids.contains(id)) {
             return None;
         }
-        let stems = slice
-            .requirements
+        let stems = work
+            .touched
             .iter()
             .filter(|requirement| cited.contains(&requirement.id))
-            .map(|requirement| requirement.stem().to_owned())
+            .map(|requirement| stem_of(requirement).to_owned())
             .collect();
         Some(Inbound {
             lead: lead.to_owned(),

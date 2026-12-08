@@ -203,10 +203,10 @@ pub struct Item {
 }
 
 // One behaviour the specification states once, however many sources state
-// it: the claims that contribute, each at its source and anchor, the status
-// the engine's authority rule gives the requirement, and, where the status
-// is a disagreement, the source whose statement loses — so a `divergence`
-// between two other sources does not pass for the one planted.
+// it: the claims that contribute, each at its source and anchor, and how the
+// engine's authority rule reconciles them — a `conflict`, sources tied at the
+// top rank disagreeing, refuses the run as `proposal-unresolved`, and a
+// `divergence` is staged with the outranked `loser`'s statement set aside.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Behaviour {
@@ -228,51 +228,42 @@ impl Behaviour {
         format!("{} — {}", claims.join(", "), self.gloss)
     }
 
-    // The status expected, with the loser where one is named: `divergence`,
-    // `divergence losing faq`.
+    // The reconciliation expected: `refused `proposal-unresolved`` for a
+    // `conflict`, `staged over `faq`` for a `divergence` naming its loser.
     pub fn expected_status(&self) -> Option<String> {
-        let status = self.status.as_ref()?;
+        let status = self.status.as_deref()?;
+        if status == CONFLICT {
+            return Some(outcome(Some(UNRESOLVED)));
+        }
         Some(
-            self.loser
-                .as_ref()
-                .map_or_else(|| status.clone(), |loser| format!("{status} losing {loser}")),
+            self.loser.as_ref().map_or_else(
+                || format!("staged ({status})"),
+                |loser| format!("staged over `{loser}`"),
+            ),
         )
     }
 
-    // Whether a requirement holding the behaviour carries the status
-    // expected and, where a loser is named, a loser note from that source.
-    pub fn decided(&self, requirement: &Value) -> bool {
-        let Some(status) = &self.status else { return true };
-        requirement["status"] == status.as_str()
-            && self.loser.as_deref().is_none_or(|loser| losers_of(requirement).any(|s| s == loser))
-    }
-
-    // What a requirement holding the behaviour decided, read the way
-    // `expected_status` spells it, so a mismatch reads against it.
-    pub fn outcome(&self, requirement: &Value) -> Option<String> {
-        let status = requirement["status"].as_str()?;
-        if self.loser.is_none() {
-            return Some(status.to_owned());
+    // Whether a run refused with `code`, or staged where none, reconciled
+    // the behaviour as expected: a `conflict` refused as unresolved, any
+    // other status staged.
+    pub fn decided(&self, code: Option<&str>) -> bool {
+        match self.status.as_deref() {
+            None => true,
+            Some(CONFLICT) => code == Some(UNRESOLVED),
+            Some(_) => code.is_none(),
         }
-        let losers: BTreeSet<&str> = losers_of(requirement).collect();
-        if losers.is_empty() {
-            return Some(status.to_owned());
-        }
-        let losers: Vec<&str> = losers.into_iter().collect();
-        Some(format!("{status} losing {}", losers.join(", ")))
     }
 }
 
-// The sources whose statements a requirement lists as losers, as `emery show
-// --format json` carries them.
-fn losers_of(requirement: &Value) -> impl Iterator<Item = &str> {
-    requirement["losers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|loser| loser["sources"].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
+// The status of sources tied at the top rank that disagree, and the code the
+// engine refuses such a run with.
+const CONFLICT: &str = "conflict";
+const UNRESOLVED: &str = "proposal-unresolved";
+
+// What a run refused with `code`, or staged where none, made of its sources,
+// spelled as `Behaviour::expected_status` spells it.
+pub fn outcome(code: Option<&str>) -> String {
+    code.map_or_else(|| "staged".to_owned(), |code| format!("refused `{code}`"))
 }
 
 #[derive(Deserialize)]

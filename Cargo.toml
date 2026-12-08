@@ -81,21 +81,23 @@ syn = { version = "3.0.10", default-features = false, features = ["full", "parsi
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 toml = "1.2.3"
 tracing = "0.1.44"
-wasip3 = "0.10.0"
+wasip3 = "0.11.0"
 
 test-programs = { path = "crates/test-programs" }
 
 emery-sdk = "0.39.0"
 
-omnia = { version = "0.38.1", default-features = false, features = ["jit"] }
-omnia-sdk = { version = "0.38.1", default-features = false }
-omnia-template = { git = "https://github.com/augentic/omnia-exemplar", tag = "v0.1.0" }
-omnia-test = { version = "0.38.1", default-features = false }
-omnia-wasi-model = "0.38.1"
-omnia-wasi-otel = "0.38.1"
+omnia = { version = "0.39.0", default-features = false, features = ["jit"] }
+omnia-sdk = { version = "0.39.0", default-features = false }
+omnia-template = { git = "https://github.com/augentic/omnia-exemplar", tag = "v0.2.0" }
+omnia-test = { version = "0.39.0", default-features = false }
+omnia-wasi-model = "0.39.0"
+omnia-wasi-otel = "0.39.0"
 
 [patch.crates-io]
-emery-sdk = { git = "https://github.com/augentic/emery" }
+# HACK: a temporary sibling override until augentic/emery#482 lands on
+# `main`, when this returns to the `main` branch; CI cannot resolve it.
+emery-sdk = { path = "../../../../../emery/.delta/worktrees/kh92vz2t7err/emery/crates/sdk" }
 
 [profile.release]
 lto = true

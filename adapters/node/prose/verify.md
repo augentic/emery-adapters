@@ -1,48 +1,67 @@
 # target.verify
 
-Verify the integrated project tree after a wave of slices has merged into it, repair what the checks find, and answer a verdict.
+Check the tree a build left against its assignment, without changing it, and answer one result per check.
 
 ## Inputs
 
-- `$WORKSPACE` — the integrated tree, lent writable with the shell. Read it through the workspace tools, run the checks below in it, and repair what they find through this call's two tools: `edit_files` for a change within a file, each edit the one place its `find` matches and the text to put there, which is what a repair almost always is — a line added to a list file, a type's shape put back to the design's; `write_files` for a file written whole, and a file removed through its `delete`. Then run the checks again. The shell runs the checks and nothing else: a file it writes is not a repair. What you write, and what a check leaves behind, is sealed as the wave's own commit by the engine, never by you.
+- `$WORKSPACE` — a clean copy of the commit the engine made of the build, lent with the shell. Read it through the workspace tools and run the checks below in it. You cannot change it: this call has no tool that writes it, and the engine refuses the verdict when a tracked file differs after the turn. A repair is not yours: report the check as failed.
+- **The assignment** — the operations, the kept records, and the proposed pair, as the build had them. The brief lists each obligation a check must judge.
 
 Nothing outside `$WORKSPACE` is reachable.
 
 ## Checks
 
-The tree is strict TypeScript on Node in the [layout](references/layout.md): one directory per slice under `src/`, each with its own manifest where it imports a package, the entry `src/index.ts`, the tests under `test/`, and the three manifests at the root. Run each check in `$WORKSPACE`, in this order, and read what it prints:
+The tree is strict TypeScript on Node in the [layout](references/layout.md): one directory per stem under `src/`, each with its own manifest where it imports a package, the entry `src/index.ts`, the tests under `test/`, and the three manifests at the root.
 
-1. **It installs.** `npm install` exits 0. The merge may have kept one slice's `package-lock.json` over another's; this regenerates it.
-2. **It compiles.** `npx tsc --noEmit` exits 0 over the whole tree: every module, the entry, and the tests, under `strict`.
-3. **The tests pass.** `npm test` exits 0, every test in `test/` passing. Run them through the script alone, never `node --test` by hand: its flags end the run when the tests do.
-4. **The checks wrote nothing else.** Mark the time before step 1 (`touch "$TMPDIR/before"`) and, once the checks have run, `find . -type f -not -path './node_modules/*' -newer "$TMPDIR/before"` names `package-lock.json` and what you repaired at most. Any other path is something a check or a test wrote into the tree. No repository is reachable from `$WORKSPACE`, so `git` cannot answer this.
+First, in `$WORKSPACE`, in this order:
 
-A check that fails ends the sequence where it is useful: a tree that does not install cannot compile, one that does not compile cannot run its tests, and the fourth runs whatever came before.
+1. `npm install` — it writes `node_modules/`, which `.gitignore` keeps out of the tree, and leaves `package-lock.json` as the build committed it, or reports a lock it would rewrite.
+2. `npx tsc --noEmit` — the whole tree under `strict`.
+3. `npm test` — every test in `test/`, through the script alone, never `node --test` by hand: its flags end the run when the tests do.
 
-## Repairs
+Then answer one check per obligation the brief lists:
 
-A failure in the merged tree is the seam between two slices, and the repair is the smallest change that closes it: two slices typing one design type differently, one importing a module at a path the other did not write, a list missing a line, a manifest missing a package a file imports, a test asserting what another slice's module no longer does. Repair it where the layout puts it — in the slice's own directory, its lines, its manifest, its test — and change nothing a passing check covers. Then run the checks again from the one that failed.
+- **A scenario of an added, changed, or kept requirement:** its test in `test/<stem>.test.ts` passed on the `npm test` run. Name the test, and quote its line of the output. A scenario with no test is failed.
+- **A retired requirement:** its behaviour is gone. `grep -rn` the subject and the route or message it served under `src/` and `test/`; anything left standing for it alone is failed.
+- **A decision:** the code of each requirement it governs follows it. Read the module and quote the import or call that shows it.
 
-Leave what a repair would have to invent: a requirement no module implements, a test for a scenario the tree does not hold, a module the plan has a later wave land. A failure that remains after the repairs you can justify is reported, not patched over.
+A check whose step could not run because an earlier one failed is failed, with that step's output: a tree that does not install cannot compile, and one that does not compile cannot run its tests.
 
 ## Verdict
 
-Answer with one JSON object:
+Answer with one JSON object holding `checks`, one entry per check:
 
-- `passed` — true when every check passed on its last run, false otherwise.
-- `failures` — one entry per check that still failed, naming the check and quoting the tail of what it printed, the first error lines of `tsc` or the failing test names; empty when `passed` is true.
+- `name` — the check, for a person to read.
+- `obligation` — the id it judges, `REQ-NNN` or `ADR-NNN`.
+- `scenario` — the 1-based scenario it exercises, for a scenario check; omitted otherwise.
+- `command` — the command you ran.
+- `status` — `passed` or `failed` as the command's own outcome showed, `skipped` when you did not run it.
+- `output` — the tail of what it printed.
 
 ## Worked example
 
-A wave whose `payments` slice built against the design's `Money` type while the `orders` slice, merged beside it, declared the type with another shape; `orders`' declaration was repaired to the design's and `tsc` run again clean, and the tests then found a transition `payments` does not implement, left for the report:
+An assignment adding `REQ-030` with one scenario and retiring `REQ-012`, whose test passed and whose export still stands:
 
 ```json
 {
-  "passed": false,
-  "failures": [
-    "check 3 (npm test): test/payments.test.ts — 'a cancelled order cannot be paid' fails: expected 409, got 200"
+  "checks": [
+    {
+      "name": "REQ-030 scenario 1: an order is read by its id",
+      "obligation": "REQ-030",
+      "scenario": 1,
+      "command": "npm test",
+      "status": "passed",
+      "output": "ok 3 - REQ-030 scenario 1: an order is read by its id"
+    },
+    {
+      "name": "REQ-012 orders.export is gone",
+      "obligation": "REQ-012",
+      "command": "grep -rn 'orders/export' src test",
+      "status": "failed",
+      "output": "src/orders/index.ts:4:export { exportOrders } from \"./export.ts\";"
+    }
   ]
 }
 ```
 
-Report what the checks found on their last run, never what the tree should hold.
+Report what ran, never what the tree should hold.

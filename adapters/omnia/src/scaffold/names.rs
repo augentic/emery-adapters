@@ -1,4 +1,4 @@
-//! Spells the identifiers a scaffold writes from what the slice spells.
+//! Spells the identifiers a scaffold writes from what the build spells.
 
 use std::collections::BTreeSet;
 

@@ -10,10 +10,9 @@ use emery_sdk::{Anchor, Claim, ClaimKind, Evidence, Lexicon};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::build::{Build, apply, build, strings};
+use crate::build::{Build, Failure, build, failure, strings};
 use crate::case::{Behaviour, Case, ExpectedClaim};
 use crate::grade::{Holders, Stated, citations, cites, held, mechanism, stem, under};
-use crate::plan::{PlanShape, format_wave_shape};
 use crate::stage::retarget;
 use crate::{Rung, Settings, Turns, emery};
 
@@ -26,28 +25,29 @@ pub struct Run {
     pub wall: Duration,
     pub exit: Option<i32>,
     pub tail: String,
-    // the staged plan's parts grouped into the sets ready to build at
-    // once, as the specify envelope reports them
-    pub waves: Option<Value>,
+    // the failure envelope a refused run printed among its log lines
+    pub failure: Option<Failure>,
+    // each record the staged proposal adds, changes, or retires, as the
+    // specify envelope reports it: `{ operation, id }`
+    pub changes: Vec<Value>,
     // each seam's accepted evidence, under the source it was mined from
     pub evidence: Vec<(String, Evidence)>,
     pub completions: Vec<Completion>,
-    // the `slicing` completions that exhausted their retry budget over a
-    // size or pair-merge finding
-    pub cap_exhausted: usize,
     // the surfaces each source's seams were cut from, as its adapter logged them
     pub surveyed: BTreeMap<String, Vec<Surveyed>>,
     // the modules each source's survey placed under no surface, by the
     // adapter's own count (`placed by model`), else as the model listed them
     // (the SDK's `surveyed by model` line)
     pub unreached: BTreeMap<String, usize>,
+    // the proposed specification, as `show amendment` reads it back, each
+    // requirement carrying the claims that explain it as `sources` and its
+    // statement as `body`
     pub spec: Option<Value>,
+    // the proposed design, its decisions as staged
     pub design: Option<Value>,
-    pub plan: Option<Value>,
     // the summary of a stillborn attempt this run was put again after
     pub dead: Option<String>,
-    // the build of the plan, sealed with `apply` first, on `--build` after a
-    // specify that landed
+    // the build of the proposal, on `--build` after a specify that staged one
     pub build: Option<Build>,
 }
 
@@ -67,7 +67,7 @@ impl Run {
             None => format!("killed after {}s", self.wall.as_secs()),
         };
         match &self.build {
-            Some(build) => format!("{specified}; build {}", build.summary(self.slices())),
+            Some(build) => format!("{specified}; build {}", build.summary()),
             None => specified,
         }
     }
@@ -88,6 +88,11 @@ impl Run {
 
     pub fn passed(&self) -> bool {
         self.exit == Some(0) && !self.starved()
+    }
+
+    // The recovery code the engine refused the run with, if it was refused.
+    pub fn code(&self) -> Option<&str> {
+        self.failure.as_ref().map(|failure| failure.code.as_str())
     }
 
     // The label of the completion a failed run died in: the one the backend
@@ -279,12 +284,10 @@ impl Run {
             .collect()
     }
 
-    pub fn status(&self, status: &str) -> usize {
-        self.requirements().iter().filter(|requirement| requirement["status"] == status).count()
-    }
-
-    pub fn covered(&self) -> usize {
-        self.requirements().iter().filter(|requirement| requirement["covered"] == true).count()
+    // The records the proposal stages under `operation`: `add`, `change`,
+    // or `retire`.
+    pub fn changed(&self, operation: &str) -> usize {
+        self.changes.iter().filter(|change| change["operation"] == operation).count()
     }
 
     pub fn unknown_outcomes(&self) -> usize {
@@ -296,40 +299,16 @@ impl Run {
             .count()
     }
 
-    pub fn design_blocks(&self) -> (usize, usize) {
-        let blocks: Vec<&Value> = self
-            .design
-            .as_ref()
-            .and_then(|design| design["sections"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|section| section["blocks"].as_array())
-            .flatten()
-            .collect();
-        let types = blocks.iter().filter(|block| block.get("type").is_some()).count();
-        (blocks.len(), types)
-    }
-
-    // The design's data type names: each `data` `type` block's key, the name
-    // alone where the key carries an anchor beside it. A `mechanism` type —
-    // a client, a retriever, a bootstrap, a settings carrier — is left out,
-    // so a requirement naming one counts as stated through the mechanism.
-    pub fn design_types(&self) -> BTreeSet<&str> {
+    // The proposed design's decisions.
+    pub fn decisions(&self) -> usize {
         self.design
             .as_ref()
-            .and_then(|design| design["sections"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|section| section["blocks"].as_array())
-            .flatten()
-            .filter(|block| block["type"]["role"].as_str() != Some("mechanism"))
-            .filter_map(|block| block["type"]["key"].as_str())
-            .filter_map(|key| key.split([' ', '(']).next())
-            .collect()
+            .and_then(|design| design["decisions"].as_array())
+            .map_or_default(Vec::len)
     }
 
     pub fn mechanism(&self) -> Vec<Stated> {
-        mechanism(self.requirements(), &self.design_types())
+        mechanism(self.requirements())
     }
 
     // The lexicon the run's specification is held to, as the engine holds
@@ -345,10 +324,10 @@ impl Run {
 
     // Every place the specification's own words name a technology, in the
     // order the gates read them: each accepted `requirement` and
-    // `criterion` claim's id and body, then the staged specification's
-    // preamble paragraphs and scenario lines. Each is one the SDK's or the
-    // engine's gate should have returned for correction, so the list is
-    // expected empty.
+    // `criterion` claim's id and body, then the proposed specification's
+    // statements and scenario lines. Each is one the SDK's or the engine's
+    // gate should have returned for correction, so the list is expected
+    // empty.
     pub fn leaks(&self) -> Vec<String> {
         let lexicon = self.lexicon();
         let mut leaks = Vec::new();
@@ -374,22 +353,22 @@ impl Run {
         }
 
         // the specification
-        let preamble = self.spec.as_ref().map(|spec| strings(&spec["preamble"]));
-        for (index, paragraph) in preamble.iter().flatten().enumerate() {
-            leak(format!("preamble paragraph {}", index + 1), paragraph);
-        }
         for requirement in self.requirements() {
             let subject = requirement["subject"].as_str().unwrap_or("?");
-            for scenario in requirement["scenarios"].as_array().into_iter().flatten() {
-                let name = scenario["name"].as_str().unwrap_or("");
-                leak(format!("`{subject}` scenario `{name}` name"), name);
-                for field in ["given", "when", "then", "and"] {
+            if let Some(statement) = requirement["statement"].as_str() {
+                leak(format!("`{subject}` statement"), statement);
+            }
+            for (index, scenario) in
+                requirement["scenarios"].as_array().into_iter().flatten().enumerate()
+            {
+                let number = index + 1;
+                for field in ["given", "when", "then"] {
                     let lines = match &scenario[field] {
                         Value::String(line) => vec![line.clone()],
                         value => strings(value),
                     };
                     for line in lines {
-                        leak(format!("`{subject}` scenario `{name}` {field}"), &line);
+                        leak(format!("`{subject}` scenario {number} {field}"), &line);
                     }
                 }
             }
@@ -404,49 +383,6 @@ impl Run {
             .iter()
             .filter(|requirement| citations(requirement).any(|(of, _)| of == source))
             .count()
-    }
-
-    pub fn slices(&self) -> usize {
-        self.plan
-            .as_ref()
-            .and_then(|plan| plan["parts"].as_array().or_else(|| plan["slices"].as_array()))
-            .map_or_default(Vec::len)
-    }
-
-    pub fn plan_shape(&self) -> PlanShape {
-        PlanShape::of(
-            self.plan.as_ref(),
-            self.spec.as_ref(),
-            self.design.as_ref(),
-            self.waves.as_ref(),
-        )
-    }
-
-    // The `slicing` turn's summary for the plan-shape table: its outcome and
-    // duration, or `no turn` when a single-stem specification took the code
-    // shortcut.
-    pub fn slicing_cell(&self) -> String {
-        let slicing: Vec<&Completion> =
-            self.completions.iter().filter(|completion| completion.label == "slicing").collect();
-        let Some(last) = slicing.last() else {
-            return if self.plan.is_some() { "no turn".to_owned() } else { "—".to_owned() };
-        };
-        let duration: Duration = slicing.iter().map(|completion| completion.duration).sum();
-        format!("{} ({}s)", last.outcome, duration.as_secs())
-    }
-
-    pub fn wave_count(&self) -> usize {
-        self.waves.as_ref().and_then(Value::as_array).map_or_default(Vec::len)
-    }
-
-    // The plan's shape: how many waves, then each wave's width, so `3 (1/2/1)`
-    // is three waves of one, two, and one slices; `0` where no plan was staged.
-    pub fn waves(&self) -> String {
-        let widths: Vec<usize> =
-            self.waves.as_ref().and_then(Value::as_array).map_or_default(|waves| {
-                waves.iter().map(|wave| wave.as_array().map_or_default(Vec::len)).collect()
-            });
-        format_wave_shape(&widths)
     }
 
     pub fn tokens(&self) -> Tokens {
@@ -537,14 +473,6 @@ pub struct Completion {
     pub writes: Writes,
 }
 
-impl Completion {
-    // Whether the turn closed with an answer the gate accepted, on its
-    // first round or a correction.
-    pub fn answered(&self) -> bool {
-        matches!(self.outcome.as_str(), "ok" | "corrected")
-    }
-}
-
 // The shell calls one completion made: how many, their summed wall time
 // from the call to its completion, and the bytes their results carried back.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -596,10 +524,8 @@ impl Display for Writes {
 pub fn run(
     project: &Path, settings: &Settings, case: &Case, n: usize, rung: Rung, tag: &str,
 ) -> io::Result<Run> {
-    // a build run specifies against a target of its own, new until it seals
-    if let Some(target) = settings.target {
-        retarget(project, settings, target, n)?;
-    }
+    // every run proposes for a new target of its own
+    retarget(project, settings, n)?;
     let started = Instant::now();
     let rust_log = settings.rust_log(case);
     let output = emery(project, settings, &rust_log, rung, SPECIFY, Turns::Live)?;
@@ -613,45 +539,40 @@ pub fn run(
         fs::write(project.join(format!("{tag}.facts.md")), facts_text(&facts))?;
     }
 
-    // what the run staged, read back through `show --staged`
+    // what the run staged, read back through `show amendment`
     let envelope: Option<Value> = serde_json::from_str(&stdout).ok();
+    let staged = envelope.as_ref().is_some_and(|out| out["proposal"].is_string());
     let mut run = Run {
         n,
         rung,
         wall,
         exit: output.status.code(),
         tail: tail(&stderr),
-        waves: envelope.as_ref().and_then(|out| out.get("waves").cloned()),
+        failure: failure(&stderr),
+        changes: envelope
+            .as_ref()
+            .and_then(|out| out["changes"].as_array())
+            .cloned()
+            .unwrap_or_default(),
         evidence: accepted(&stderr),
         completions: completions(&stderr),
-        cap_exhausted: cap_exhaustions(&stderr),
         surveyed: surveyed(&stderr),
         unreached: unreached(&stderr),
         spec: None,
         design: None,
-        plan: None,
         dead: None,
         build: None,
     };
-    if run.exit == Some(0) {
-        for (artifact, slot) in
-            [("spec", &mut run.spec), ("design", &mut run.design), ("plan", &mut run.plan)]
-        {
-            let shown = emery(
-                project,
-                settings,
-                &rust_log,
-                rung,
-                &["show", artifact, "--staged"],
-                Turns::Live,
-            )?;
-            let envelope: Value = serde_json::from_slice(&shown.stdout)?;
-            fs::write(
-                project.join(format!("{tag}.{artifact}.json")),
-                serde_json::to_string_pretty(&envelope["document"])?,
-            )?;
-            *slot = Some(envelope["document"].clone());
-        }
+    if run.exit == Some(0) && staged {
+        let shown = emery(project, settings, &rust_log, rung, &["show", "amendment"], Turns::Live)?;
+        let envelope: Value = serde_json::from_slice(&shown.stdout)?;
+        let document = &envelope["document"];
+        fs::write(
+            project.join(format!("{tag}.amendment.json")),
+            serde_json::to_string_pretty(document)?,
+        )?;
+        run.spec = Some(cited(document));
+        run.design = Some(document["design"].clone());
     }
     // the claims are graded whether or not the engine's turns landed after them
     for (index, (source, evidence)) in run.evidence.iter().enumerate() {
@@ -661,21 +582,34 @@ pub fn run(
         )?;
     }
 
-    // the plan is sealed and built once the specify landed, as the ladder
-    // reads it: a starved run climbs a rung instead, and a failed one has no
-    // plan
-    let revision = envelope.as_ref().and_then(|out| out["revision"].as_str());
-    if let Some(revision) = revision
-        && settings.target.is_some()
-        && run.passed()
-    {
-        apply(project, settings, case, tag, revision)?;
+    // the proposal is built once the specify staged it, as the ladder reads
+    // it: a starved run climbs a rung instead, and a failed one staged none
+    if settings.build && staged && run.passed() {
         eprintln!("eval: `{}` run {n} building at {}", case.name, settings.build_rung);
-        let built = build(project, settings, case, n, tag, revision, run.spec.as_ref())?;
-        run.build = Some(built);
+        run.build = Some(build(project, settings, case, tag, run.spec.as_ref())?);
     }
 
     Ok(run)
+}
+
+// The proposed specification of a `show amendment` document, each
+// requirement carrying the claims that explain it as `sources` — the shape
+// a requirement's citations are graded in — and its statement as `body`.
+pub fn cited(document: &Value) -> Value {
+    let mut spec = document["spec"].clone();
+    let citations = &document["citations"];
+    if let Some(requirements) = spec["requirements"].as_array_mut() {
+        for requirement in requirements {
+            let id = requirement["id"].as_str().unwrap_or_default().to_owned();
+            let sources = citations.get(&id).cloned().unwrap_or_else(|| Value::Array(Vec::new()));
+            let body = Value::Array(requirement.get("statement").cloned().into_iter().collect());
+            if let Some(record) = requirement.as_object_mut() {
+                record.insert("sources".to_owned(), sources);
+                record.insert("body".to_owned(), body);
+            }
+        }
+    }
+    spec
 }
 
 // An adapter's `survey facts` trace line carries the text rendered before the
@@ -792,9 +726,8 @@ pub fn unreached(stderr: &str) -> BTreeMap<String, usize> {
 // `key=value` pairs after the message. The lines before it fill the rest:
 // the completion's shell calls, under its `complete{n=…}` span, paired
 // start to completion by subject; and the SDK's `responded` lines of the
-// turn it ran, `turn=<slice id>` for a build and `turn=verify` for a
-// verify, which the outcome line closes, since a wave's verifies never
-// overlap.
+// turn it ran, `turn=build`, which the outcome line closes, since a build's
+// turns never overlap.
 #[derive(Default)]
 struct TurnWrites {
     writes: Writes,
@@ -817,7 +750,7 @@ pub fn completions(stderr: &str) -> Vec<Completion> {
             let count = |key: &str| {
                 fields.get(key).and_then(|value| value.parse::<u64>().ok()).unwrap_or(0)
             };
-            let turn = label.strip_prefix("build-").unwrap_or(label);
+            let turn = label;
             completions.push(Completion {
                 label: label.to_owned(),
                 outcome: leading_value(tail).to_owned(),
@@ -857,45 +790,6 @@ pub fn completions(stderr: &str) -> Vec<Completion> {
         }
     }
     completions
-}
-
-// How many `slicing` completions exhausted their retry budget over a size or
-// pair-merge finding (`SLICE_CAP` / `verify_cut`).
-pub fn cap_exhaustions(stderr: &str) -> usize {
-    let mut count = 0;
-    let mut pending_cap_finding = false;
-    let mut unhandled_exhausted = 0usize;
-    for line in stderr.lines() {
-        if line.contains("candidate rejected")
-            && (line.contains("question=\"slicing") || !line.contains("question=\""))
-            && is_cap_finding(line)
-        {
-            pending_cap_finding = true;
-        } else if let Some((head, tail)) = line.split_once(": completion outcome=")
-            && span_label(head) == "slicing"
-        {
-            if leading_value(tail) == "exhausted" {
-                if pending_cap_finding {
-                    count += 1;
-                } else {
-                    unhandled_exhausted += 1;
-                }
-            }
-            pending_cap_finding = false;
-        }
-    }
-    if unhandled_exhausted > 0 && is_cap_finding(stderr) {
-        count += unhandled_exhausted;
-    }
-    count
-}
-
-fn is_cap_finding(text: &str) -> bool {
-    text.contains("fit one slice")
-        || text.contains("fit one part")
-        || text.contains("within the cap")
-        || text.contains("merge the stem's")
-        || text.contains("past the cap")
 }
 
 fn span_label(head: &str) -> &str {

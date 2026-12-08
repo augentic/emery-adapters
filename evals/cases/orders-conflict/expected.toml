@@ -1,12 +1,13 @@
 # The orders service with two documentation sources that disagree on one
 # value: the specification (`docs`) lets a pending or paid order be
 # cancelled, the support FAQ (`faq`) says only a pending one. Two agreement
-# classes led by claims of one kind are a `conflict` — the requirement
-# carries no body and both statements as notes — however the code (`code`,
-# agreeing with the specification) is classed. Two sources under one
-# adapter load the component once and run as two sources, each under its
-# own name and tree. Everything else the FAQ states agrees with the
-# specification and the code, and one answer is the FAQ's alone.
+# classes led by claims of one kind are a `conflict`, however the code
+# (`code`, agreeing with the specification) is classed, so the engine
+# refuses the run as `proposal-unresolved` and stages nothing: the
+# behaviours are graded on the claims each source answered. Two sources
+# under one adapter load the component once and run as two sources, each
+# under its own name and tree. Everything else the FAQ states agrees with
+# the specification and the code, and one answer is the FAQ's alone.
 
 [[source]]
 name = "docs"

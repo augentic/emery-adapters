@@ -11,7 +11,7 @@
   - [Environment variables](#environment-variables)
   - [What a run does](#what-a-run-does)
   - [Survey facts without a model turn (`--facts`)](#survey-facts-without-a-model-turn---facts)
-- [Building the plan](#building-the-plan)
+- [Building the proposal](#building-the-proposal)
   - [How `--build` stages and runs](#how---build-stages-and-runs)
   - [Toolchain requirements and worker grants](#toolchain-requirements-and-worker-grants)
   - [How the runner grades a build (`run-N.fidelity.md`)](#how-the-runner-grades-a-build-run-nfidelitymd)
@@ -20,9 +20,6 @@
   - [Black-box fixture oracle](#black-box-fixture-oracle)
   - [Black-box scenario oracle (`oracle.toml`)](#black-box-scenario-oracle-oracletoml)
   - [Standalone oracle mode (`--oracle`)](#standalone-oracle-mode---oracle)
-- [Building a plan again](#building-a-plan-again)
-  - [Full rebuild (`--rebuild`)](#full-rebuild---rebuild)
-  - [Wave-level resume (`--resume --at`)](#wave-level-resume---resume---at)
 - [The small-model arm](#the-small-model-arm)
   - [Building `emery-dev` (`omnia-genai`)](#building-emery-dev-omnia-genai)
   - [Local Ollama setup (macOS fallback)](#local-ollama-setup-macos-fallback)
@@ -38,7 +35,6 @@
 - [Reading a scorecard](#reading-a-scorecard)
   - [Specification metrics](#specification-metrics)
   - [Build metrics (`--build`)](#build-metrics---build)
-  - [Plan shape and schedule sections](#plan-shape-and-schedule-sections)
   - [Diagnostic notes and stability](#diagnostic-notes-and-stability)
 - [The record](#the-record)
 
@@ -66,19 +62,11 @@ cargo run -p evals -- python
 # Dump parsed survey facts without spending any model turns
 cargo run -p evals -- --facts fastapi-routers
 
-# Specify, apply, and build the plan through emery:node (default) or emery:omnia
+# Specify, then build each proposal through emery:node (default) or emery:omnia
 cargo run -p evals -- --build express-orders
 cargo run -p evals -- --build --target omnia express-orders
-cargo run -p evals -- --build --target omnia --budget 6 express-orders
 
-# Rebuild a previous scorecard's sealed revision from scratch (optionally under a new --budget)
-cargo run -p evals -- --rebuild 2026-10-09T18-15-59Z express-orders
-cargo run -p evals -- --rebuild 2026-10-09T18-15-59Z --target omnia --budget 6 express-orders
-
-# Resume a previous scorecard's build starting at wave 3
-cargo run -p evals -- --resume 2026-10-21T06-28-53Z --at 3 --target omnia express-orders
-
-# Run the reference fixture oracle against an existing omnia build without model turns
+# Run the reference fixture oracle against an existing omnia candidate without model turns
 cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 ```
 
@@ -90,8 +78,6 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 | `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
 | `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
 | `EVAL_RUNS` | `3` | Number of `emery specify` runs per case (3 runs distinguish stable output from single-run variance). |
-| `EVAL_JOBS` | unset | Passed to `emery build` as `--jobs <N>` to cap concurrent slice builds per wave. |
-| `EVAL_BUDGET` | unset | Passed to `emery build` as `--budget <N>` to cap requirements per build slice (overridden by CLI `--budget <N>`; falls back to the target adapter's `metadata().budget` default of `12`). |
 | `EVAL_LADDER` | `600/120,1200/240,2400/480` | Comma-separated timeout/inactivity rungs (`CURSOR_TIMEOUT_SECS/CURSOR_INACTIVITY_SECS`, or `GENAI_TIMEOUT_SECS/GENAI_SHELL_TIMEOUT_SECS` under `emery-dev`) that `emery specify` climbs on timeout. |
 | `EVAL_BUILD_RUNG` | `1200/240` | Fixed timeout/inactivity rung used for `emery build`. Under `emery-dev`, the second number caps individual shell commands (`cargo`), so raise it (e.g., `1200/1200`) if cold builds time out. |
 | `CURSOR_MODEL` / `GENAI_MODEL` | `auto` / `gpt-5.5` | Model identifier recorded in the scorecard header. Pin an explicit model before comparing two runs. |
@@ -101,11 +87,12 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 ### What a run does
 
 1. **Staging (`target/eval/<card>/<case>/`):** `<card>` is the UTC timestamp of the invocation. For each case, the runner copies the fixture files into a clean project directory (stripping `__pycache__`, virtual environments, tool caches, and `*.egg-info`), installs the required `.wasm` adapters into `~/.emery/adapters/` as `eval:<adapter>@<version>` (`eval_<adapter>@<version>.wasm`), and writes an `emery.toml` pointing to those `eval:` references.
-2. **Execution:** Runs `emery specify` `EVAL_RUNS` times and exports each staged specification via `emery show <artifact> --staged --format json`.
-3. **Failure handling:**
+2. **Target per run:** Every `specify` proposes for a target, so before run `N` the runner writes a `[target]` table naming `run-N` and `eval:<target>@<version>` (`--target`, `node` by default) with no `repository`. Each run proposes for a new target of its own. `specify` loads no target adapter, so its component is staged only under `--build`.
+3. **Execution:** Runs `emery specify` `EVAL_RUNS` times and reads each staged proposal back through `emery show amendment --format json`, saved as `run-N.amendment.json`. Each requirement is graded with the citations the proposal records for it.
+4. **Failure handling:**
    - **Timeout or inactivity:** Automatically retries one rung higher on `EVAL_LADDER`.
    - **Backend refusal before any claim is accepted (`bad_gateway`):** Retries once at the same rung and saves the failed log as `run-N.dead.stderr`.
-   - **Failure during engine synthesis (`spec-draft`, `design-draft`, or `slicing`):** Grades the accepted source claims anyway, since adapter extraction already completed.
+   - **Failure during engine synthesis (`grouping` or `spec-draft`), or a refusal such as `proposal-unresolved`:** Grades the accepted source claims anyway, since adapter extraction already completed.
 
 To clean up temporary evaluation adapters from your local store after a run:
 
@@ -126,15 +113,15 @@ The extracted facts are printed to stdout and saved to `target/eval/facts/<case>
 
 ---
 
-## Building the plan
+## Building the proposal
 
-Passing `--build [--target <node|omnia>] [--budget <N>] [case|adapter..]` extends each successful `emery specify` run by sealing the staged candidate with `emery apply` and building the plan through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/).
+Passing `--build [--target <node|omnia>] [case|adapter..]` extends each `emery specify` run that staged a proposal with one `emery build` of it through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/).
 
 ### How `--build` stages and runs
 
-1. **Isolated target per run:** Before each run `N`'s `emery specify`, the runner writes a `[target]` table in `emery.toml` referencing `eval:<target>@<version>` with `name = "run-N"` and no `repository` URL, so each run specifies against a new target and its candidate is staged for it.
-2. **Sealing (`emery apply`):** `emery apply --config emery.toml` initializes a fresh Git repository at `.emery/vcs/repos/run-N`, commits `spec/{spec,design,plan}.json` as the root `Revision <id>` commit, and points the result branch `emery/run-N` at it. Logs are saved to `run-N.apply.stdout` and `run-N.apply.stderr`.
-3. **Wave build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` (scaffolding root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) guest workspace), builds each wave of slices in temporary worktrees, verifies each merged wave, and advances `emery/run-N`. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+1. **Isolated target per run:** Run `N` proposes for its own new target `run-N`, so its build starts from an empty tree.
+2. **Build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` in a throwaway repository beneath `.emery/vcs/worktrees/` (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.2.0) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed pair under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+3. **What stands after:** Nothing publishes the candidate or moves a result branch yet ([emery#424](https://github.com/augentic/emery/issues/424)). A build whose verdict passes removes its throwaway repository, candidate and all. A failed verification leaves both and names them in its failure envelope.
 
 ### Toolchain requirements and worker grants
 
@@ -159,19 +146,19 @@ EVAL_RUNS=1 cargo run -p evals -- --build --target omnia express-orders
 
 ### How the runner grades a build (`run-N.fidelity.md`)
 
-Because `covered` requirement IDs and verification verdicts are self-reported by the model turn, the evaluation runner independently exports the final Git tree to `run-N.fidelity/` and inspects three sources of truth:
+Because `covered` record IDs and the verdict's checks are reported by the model's turns, the runner reads the build back from three sources:
 
-1. **CLI envelope and Git commit history:** Reads `run-N.build.stdout`, backend `completion` and `responded` trace lines (counting `write_files` calls, rewrites, empty writes, shrinking writes, `edit_files` calls, refused calls, and verify shell durations), and `git log --first-parent` on `.emery/vcs/repos/run-N` (or `.emery/vcs/integration` if the build failed mid-run).
-2. **Independent host toolchain checks:**
+1. **CLI envelope and logs:** Reads `run-N.build.stdout` (the candidate, the records `covered` and `uncovered`, the paths `written`, and the verdict's `checks`) or the failure envelope, and the backend `completion` and `responded` trace lines (counting `write_files` calls, rewrites, empty writes, shrinking writes, `edit_files` calls, refused calls, and shell time per completion).
+2. **Independent host toolchain checks,** over the candidate exported to `run-N.fidelity/`, where one still stands:
    - For `node`: Runs `npm install`, `npx tsc --noEmit`, and `node --test --test-force-exit --test-timeout=5000 --test-reporter=tap 'test/**/*.test.ts'`.
    - For `omnia`: Runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo build --target wasm32-wasip3`.
-3. **Layout and wiring audit:**
-   - **Scenario coverage:** Matches requirement acceptance scenario names against declared test names (`test(...)` / `it(...)` in TypeScript, `#[test]` / `#[tokio::test]` in Rust).
+3. **Layout and wiring audit,** over the same export:
+   - **Scenario coverage:** Matches each covered requirement's scenarios, by their `when` action, against declared test names (`test(...)` / `it(...)` in TypeScript, `#[test]` / `#[tokio::test]` in Rust).
    - **Out-of-layout files:** Lists tracked files outside the target adapter's expected directory layout (`spec/` is always permitted).
-   - **Unreached modules and topics:** Flags slice modules or stem crates that are never exported or wired in: for `node`, into `src/index.ts`; for `omnia`, a part whose `handlers()` its stem's entry does not name, a stem crate whose `handlers()` the root `src/lib.rs` router does not list, and unused topic constants in `crates/common/src/topic.rs`.
-   - **Probe routes:** Lists the HTTP routes each part's `handlers()` registers (`.route(<path>, <method>(<handler>))`) and flags any route whose slice has no corresponding HTTP route requirement as a **probe**.
+   - **Unreached modules and topics:** Flags modules or stem crates that are never exported or wired in: for `node`, into `src/index.ts`; for `omnia`, a part whose `handlers()` its stem's entry does not name, a stem crate whose `handlers()` the root `src/lib.rs` router does not list, and unused topic constants in `crates/common/src/topic.rs`.
+   - **Probe routes:** Lists the HTTP routes each part's `handlers()` registers (`.route(<path>, <method>(<handler>))`) and flags any route whose stem has no requirement carrying an HTTP trigger as a **probe**.
 
-All host check results are written to `run-N.fidelity.md` and summarized in the scorecard's build columns.
+The host checks run only where a candidate stands: a build whose verdict failed. A passing build's candidate is discarded with its throwaway repository, so its row carries the envelope's readings and `—` in the host columns until emery#424 publishes candidates.
 
 ---
 
@@ -180,7 +167,7 @@ All host check results are written to `run-N.fidelity.md` and summarized in the 
 A benchmark case in `evals/cases/<name>/expected.toml` can optionally specify a `reference` path. It names one of two kinds of directory, told apart by whether it holds an `oracle.toml`:
 
 - **A hand-written Omnia guest** implementing the same service beside its recorded fixtures (such as [`cases/train/reference`](cases/train/reference/)), which is both measured against the built tree and driven through it.
-  > **Stale reference note:** [`cases/train/reference`](cases/train/reference/) is currently stale — it remains vendored on `omnia` `0.36` rather than `0.38.1`, awaiting re-vendoring before its structural counts match the `0.38.1` layout (its recorded JSON fixtures under `crates/*/data/{static,replay}/` remain usable by the host fixture oracle).
+  > **Stale reference note:** [`cases/train/reference`](cases/train/reference/) is currently stale — it remains vendored on `omnia` `0.36` rather than `0.39.0`, awaiting re-vendoring before its structural counts match the `0.39.0` layout (its recorded JSON fixtures under `crates/*/data/{static,replay}/` remain usable by the host fixture oracle).
 - **A scenario oracle** (such as [`cases/express-orders/oracle`](cases/express-orders/oracle/)): the source service's behaviour recorded as HTTP scenarios under `oracle.toml`, driven through the built guest alone, with no reference guest to measure against.
 
 When you run `--build --target omnia` on a case with a reference, the runner adds a `## Reference comparison` section to `run-N.fidelity.md`. For a guest reference it covers two checks; for a scenario oracle, the third alone:
@@ -219,44 +206,14 @@ Each scenario is reported as `pass` or `fail` with its first failing step: the s
 
 ### Standalone oracle mode (`--oracle`)
 
-You can re-run the reference comparison on an existing scorecard's `run-1` build without invoking any model turns:
+You can re-run the reference comparison on the candidate an existing scorecard's `run-1` build left, without invoking any model turns:
 
 ```bash
 cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 cargo run -p evals -- --oracle 2026-11-07T06-05-54Z express-orders
 ```
 
-`--oracle` exports the built tree to `run-1.oracle/` (keeping the directory so subsequent runs reuse the compiled `target/` cache and finish in seconds) and writes `run-1.oracle.md` and `run-1.oracle.log`. You can edit files inside `run-1.oracle/` to test manual fixes against the oracle; delete `run-1.oracle/` to force a fresh export from the Git repository. Every toolchain command the runner puts over an exported tree builds into that tree's own `target/` whatever `CARGO_TARGET_DIR` the environment names, since an export carries its commit's timestamps and a shared target directory would answer an earlier export's artefacts as fresh.
-
----
-
-## Building a plan again
-
-To compare target adapter changes or model settings without re-running `emery specify` (which would introduce specification and slicing variance), use `--rebuild` or `--resume`.
-
-### Full rebuild (`--rebuild`)
-
-`--rebuild <card> [--target <name>] [--budget <N>] [case|adapter..]` copies the sealed `run-1` specification from `<card>` into a new scorecard directory and runs `emery build` from scratch using your current `EMERY_BIN`, target adapter `.wasm`, `CURSOR_MODEL` / `GENAI_MODEL`, `EVAL_JOBS`, and `--budget` / `EVAL_BUDGET`:
-
-```bash
-cargo run -p evals -- --rebuild 2026-10-09T18-15-59Z --target omnia express-orders
-```
-
-The runner clones `.emery/vcs/repos/run-1` at its initial `Revision <id>` commit (without the previous run's result branch `emery/run-1`, so the engine reads the revision at the head on first use), rewrites `[target]` in `emery.toml` for the selected target adapter, and reuses the source card's specification metrics in the new scorecard.
-
-### Wave-level resume (`--resume --at`)
-
-`--resume <card> --at <wave> [--target <name>] [case|adapter..]` copies the repository from `<card>` and resets the result branch `emery/run-1` to the final commit of `<wave> - 1` before invoking `emery build`:
-
-```bash
-cargo run -p evals -- --resume 2026-10-21T06-28-53Z --at 3 --target omnia express-orders
-```
-
-How `--resume --at` isolates a single wave:
-
-- All slices merged in waves `1` through `<wave> - 1` (plus any no-op `start` slices in earlier waves, which the runner seals as empty commits) are treated by the engine as already `resumed`.
-- The model under test starts at `<wave>`, building on top of the exact Git tree produced by the source card's earlier waves.
-- `--at` must be `>= 2` (resuming at wave `1` is identical to `--rebuild`). If the local [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.1.0) pins have drifted from the seed repository in `<card>`, pass `--drifted` to allow the resume.
+`--oracle` needs a candidate that still stands (a build whose verdict failed; see [How `--build` stages and runs](#how---build-stages-and-runs)). It exports that candidate to `run-1.oracle/` (keeping the directory so subsequent runs reuse the compiled `target/` cache and finish in seconds) and writes `run-1.oracle.md` and `run-1.oracle.log`. You can edit files inside `run-1.oracle/` to test manual fixes against the oracle; delete `run-1.oracle/` to force a fresh export of the candidate. Every toolchain command the runner puts over an exported tree builds into that tree's own `target/` whatever `CARGO_TARGET_DIR` the environment names, since an export carries its commit's timestamps and a shared target directory would answer an earlier export's artefacts as fresh.
 
 ---
 
@@ -278,7 +235,6 @@ cargo build --manifest-path ../emery/Cargo.toml --release --features genai --tar
 
 | `omnia-genai` variable | Typical small-model value | Purpose |
 | --- | --- | --- |
-| `EVAL_JOBS` | `1` | Runs one slice build at a time so concurrent turns do not compete for local GPU memory. |
 | `EVAL_BUILD_RUNG` | `7200/600` | Sets `GENAI_TIMEOUT_SECS=7200` per turn and `GENAI_SHELL_TIMEOUT_SECS=600` per shell command. |
 | `GENAI_MAX_ROUNDS` | `64` | Caps tool-use rounds per turn so stuck turns fail fast into the engine's retry loop. |
 | `GENAI_MAX_CANDIDATES` | `3` | Maximum final-answer validation/correction attempts per turn. |
@@ -294,17 +250,17 @@ ollama pull qwen3-coder:30b
 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 \
   OLLAMA_KEEP_ALIVE=-1 OLLAMA_NUM_PARALLEL=1 ollama serve
 
-# In a second shell, rebuild a seed card through emery-dev
+# In a second shell, specify and build through emery-dev
 EMERY_BIN=../emery/target/release/emery-dev GENAI_MODEL=qwen3-coder:30b GENAI_ENDPOINT=http://127.0.0.1:11434/ \
-  EVAL_RUNS=1 EVAL_JOBS=1 EVAL_BUILD_RUNG=7200/600 GENAI_MAX_ROUNDS=64 GENAI_MAX_CANDIDATES=3 \
-  cargo run -p evals -- --rebuild 2026-10-19T04-08-24Z --target omnia express-orders
+  EVAL_RUNS=1 EVAL_BUILD_RUNG=7200/600 GENAI_MAX_ROUNDS=64 GENAI_MAX_CANDIDATES=3 \
+  cargo run -p evals -- --build --target omnia express-orders
 
 pkill -f 'ollama serve'
 ```
 
 ### Historical archive: Rounds G–M RunPod H200 setup
 
-> **Archival note:** From Round F through Round M ([`evals/cards/README.md`](cards/README.md#protocol)), `omnia` evaluation rounds paired `composer-2.5` against an untrained small-model arm (`Qwen/Qwen3-Coder-Next-FP8` on a single NVIDIA H200 pod via RunPod). The untrained small-model ladder concluded at Round M when its stop rule fired, and standard `omnia` rounds now run single-arm under `emery` and `composer-2.5`. The configuration below is preserved as an archival reference for reproducing Rounds G–M or benchmarking fine-tuned checkpoints.
+> **Archival note:** From Round F through Round M ([`evals/cards/README.md`](cards/README.md#protocol)), `omnia` evaluation rounds paired `composer-2.5` against an untrained small-model arm (`Qwen/Qwen3-Coder-Next-FP8` on a single NVIDIA H200 pod via RunPod). The untrained small-model ladder concluded at Round M when its stop rule fired, and standard `omnia` rounds now run single-arm under `emery` and `composer-2.5`. The configuration below is preserved as an archival reference for reproducing Rounds G–M or benchmarking fine-tuned checkpoints. Its wave probes ran `--resume`, which the harness no longer carries since the engine builds one assignment rather than waves of slices; reproducing them needs the harness at the commit each card records.
 
 1. **vLLM server configuration (`/workspace/start-vllm.sh`):** Served `Qwen/Qwen3-Coder-Next-FP8` (79.7B total / 3B active parameters, FP8) on an H200 (143 GB VRAM) with vLLM `0.32.0`:
    ```bash
@@ -371,7 +327,7 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 - `[[source]]`: Configures `adapter` (`typescript`, `python`, `documentation`, `intent`), `fixture` path (or inline `description`), optional `name` and authority `rank`, expected `stems`, and `[[source.surface]]` pairs (`entry`, `stem`).
 - `[[requirement]]`, `[[criterion]]`, `[[decision]]`: Expected claims, each with `stem`, source `anchor` (`path#Ln` or `path#Ln-Lm`), one-line `gloss`, and `source` name.
 - `[[absent]]`: Source spans (`anchor`, `gloss`) where **no** `requirement` claim should anchor (such as startup credential fetching, client construction, or signal handlers that belong in the design document rather than behavioral requirements).
-- `[[behaviour]]` (multi-source cases): Expected reconciled requirements across sources, specifying contributing `claims`, expected authority `status` (`agreed`, `unknown`, `divergence`, `conflict`), and optional `loser` source name.
+- `[[behaviour]]` (multi-source cases): Expected reconciled requirements across sources, specifying contributing `claims`, and optionally how the authority rule reconciles them: `status = "conflict"` (sources tied at the top rank disagree, so the engine refuses the run as `proposal-unresolved`) or `status = "divergence"` with the outranked `loser` source (the run is staged with the winner's statement).
 - `reference` (optional): Path to a hand-written Omnia reference guest, or to a scenario oracle directory holding an `oracle.toml`, for [Reference comparison](#reference-comparison).
 
 ### `typescript` cases
@@ -416,8 +372,8 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 | Case | What it probes | Expected reconciliation |
 | --- | --- | --- |
 | [`orders-triad`](cases/orders-triad/expected.toml) | Documentation (`docs`), TypeScript (`code`), and inline intent (`brief`) with differing stem names. | 5 shared behaviors, 2 doc-only behaviors. |
-| [`orders-divergence`](cases/orders-divergence/expected.toml) | Documentation and TypeScript code disagreeing on two rules. | `divergence` on both rules. |
-| [`orders-conflict`](cases/orders-conflict/expected.toml) | Two `documentation` sources (`docs` and `faq`) contradicting each other at equal rank. | `conflict`. |
+| [`orders-divergence`](cases/orders-divergence/expected.toml) | Documentation and TypeScript code disagreeing on two rules. | `divergence` on both rules: staged, the documentation winning. |
+| [`orders-conflict`](cases/orders-conflict/expected.toml) | Two `documentation` sources (`docs` and `faq`) contradicting each other at equal rank. | `conflict`: refused as `proposal-unresolved`. |
 | [`orders-broker`](cases/orders-broker/expected.toml) | Two ADRs naming Confluent Kafka and KeyVault alongside TypeScript code with vendor-named identifiers. | `leaks = 0`; vendor choices recorded as `decision` claims; secret surface stemmed as `secrets`. |
 | [`nestjs-pair`](cases/nestjs-pair/expected.toml) | `nestjs-docs` combined with the 177-module `nestjs-boilerplate` codebase. | 14 shared behaviors, 3 doc-only behaviors. |
 | [`train-pair`](cases/train-pair/expected.toml) | Multi-repo pipeline combining the SOAP `connector` and Kafka `train` services into one specification. | `inbound` and `train-update` stems. |
@@ -453,44 +409,24 @@ Each run writes a Markdown scorecard to `target/eval/<card>.md` and per-run arti
 | `stems` | `exact`, or the list of missed (`-`) and invented (`+`) stems (points to mount resolution or bootstrap rules). |
 | `surfaces` | `matched/expected ~restemmed +extra`. Grades the survey turn (`survey.md` and `survey/surface.rs`). |
 | `behaviours` | For multi-source cases: `met/expected`, plus `~k` split requirements and `!k` wrong merges across distinct behaviors. |
-| `waves` | Shape of the staged build plan (`<wave_count> (<slice_counts_per_wave>)`, e.g., `3 (1/2/1)`). |
-| `mechanism` | `named/cited`: Requirements whose body text mentions source-platform code identifiers (decorators, classes, or `mechanism` design types) rather than platform-neutral behavior. |
-| `leaks` | Count of technology names from `emery_sdk::Lexicon` appearing in accepted `requirement`/`criterion` claims or specification prose/scenarios. Expected to be `0`. |
-| `exit` | On a failed run, names the turn where execution stopped (`survey-*` or `evidence-*` for adapter failures; `grouping`, `spec-draft`, `design-draft`, or `slicing` for engine turns). |
+| `added` / `changed` / `retired` | The records the staged proposal adds, changes, and retires, from the `specify` envelope's change list. A new target's proposal adds alone. |
+| `decisions` | The proposed design's decisions. |
+| `mechanism` | `named/cited`: Requirements whose statement mentions source-platform code identifiers (decorators, classes, calls) rather than platform-neutral behavior. |
+| `leaks` | Count of technology names from `emery_sdk::Lexicon` appearing in accepted `requirement`/`criterion` claims or the proposal's statements and scenarios. Expected to be `0`. |
+| `exit` | On a failed run, names the turn where execution stopped (`survey-*` or `evidence-*` for adapter failures; `grouping` or `spec-draft` for engine turns). |
 
 ### Build metrics (`--build`)
 
 | Column | Meaning |
 | --- | --- |
-| `built` | `merged/slices` (plus `~k` slices requiring AI merge conflict resolution, and the failure code if the build aborted). |
-| `verified` | `passed/waves` across the waves executed by `emery build`. |
+| `build` | `ok`, or the failure code the build ended with (`verify-failed`, `spec-rewritten`, `secret-detected`). |
 | `build wall` | Total wall-clock time for the `emery build` process. |
-| `speedup` | Ratio of serial turn time to critical-path wave time, alongside the theoretical schedule width factor (`slices ÷ waves`). |
-| `covered` | Self-reported `covered` requirement IDs across merged slices vs. total requirements assigned to those slices. |
-| `host checks` | Independent host verification result (`ok <passed>/<total>` when install, typecheck/clippy, and tests all pass, or `✗` on the failing step). |
+| `covered` | Record IDs the build reported `covered` vs. the records it was assigned. |
+| `checks` | The checks the passing verdict carried, or `k unmet` from a `verify-failed` refusal. |
+| `host checks` | Independent host verification of the candidate (`ok <passed>/<total>` when install, typecheck/clippy, and tests all pass, or `✗` on the failing step); `—` where no candidate stands. |
 | `scenarios named` | `named/scenarios (p%) · k outside · u unreached · p probes` from `run-N.fidelity.md`. |
 
-### Plan shape and schedule sections
-
-Below the per-run notes, the scorecard renders two structural tables for each case:
-
-- **`## Plan shape`** (rendered whenever a run stages a plan or runs a `slicing` turn):
-
-  | Column | Meaning |
-  | --- | --- |
-  | `slicing` | Outcome and wall duration of the `slicing` turn (`ok (14s)`, `corrected (38s)`, `exhausted (120s)`, or `no turn` for a single-stem specification). |
-  | `cap exhausted` | Count of `slicing` completions that exhausted their retry budget over a slice-size or pair-merge finding. Expected to be `0`. |
-  | `parts` | Number of logical `PART-NNN` parts in the staged `plan.json`. |
-  | `waves` | Wave count and per-wave part widths (`3 (1/2/1)`). |
-  | `widest` | Maximum number of parts ready to build in a single wave. |
-  | `merged stems` | Count and names of domain stems merged into another stem's part (`0` when each domain stem is one part; a `start` requirement placed into another stem's part by a shared route/topic trigger is not counted as a merged stem). |
-  | `derived edges` | Inter-part `depends-on` edges derived from a type owned by the dependent part referencing a type owned by the dependency part in its signature (`1 (\`orders\` → \`customers\` (\`Customer\`))`; rendered as `type-backed edges` on pre-grammar-10 plans without `uses`). |
-  | `named edges` | Inter-part `depends-on` edges explained by the dependent part's `uses` list alone (`1 (\`audit\` → \`orders\` (\`Order\`))`; rendered as `unbacked edges` on pre-grammar-10 plans without `uses`). |
-  | `onto typeless` | Count of inter-part `depends-on` edges whose target part owns no data type, expected to be `0` (`unbacked onto start` on pre-grammar-10 plans without `uses`). |
-
-- **`## Schedule`** (rendered on `--build`, `--rebuild`, and `--resume` runs):
-  - Summarizes the resolved requirement `budget` and its source (`flag`, `config`, `adapter`, `default`), total scheduled slices, schedule wave shape, `widest` wave, and the count and IDs of slices flagged `over budget`.
-  - Lists one row per scheduled slice (`SLICE-NNN <name> (index/count)`), its `part` (`PART-NNN`), scheduled `wave`, requirement count (`req`), total acceptance `scenarios` across its requirements in `spec.json`, `over budget` (`yes`/`no`), and the `duration` and token counts (`input`, `cached`, `output`, `reasoning`) summed across its `build-SLICE-NNN` completions.
+Each run's notes list the paths the build wrote, the records left uncovered, each check of the verdict with its obligation and status, the refused checks of a failed one, and every build and verify completion with its writes and shell time.
 
 ### Diagnostic notes and stability
 

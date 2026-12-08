@@ -1,11 +1,11 @@
 use super::{
     EMPTY_REPORT, OMNIA_FUNCTION_MODULE, OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_TEST_FILLED,
-    OMNIA_TEST_MARKER, assert_parses, line_of, omnia_function_entry, omnia_slice, omnia_tree,
-    scaffold_slice, scenario,
+    OMNIA_TEST_MARKER, assert_parses, line_of, omnia_function_entry, omnia_tree, omnia_work,
+    scaffold_work, scenario,
 };
 use crate::{
-    Edit, File, OMNIA, Scenario, ScriptedModel, correction, edit_files, routed, slice, slice_for,
-    text, write_files,
+    Edit, File, OMNIA, ScriptedModel, correction, edit_files, routed, text, work, work_for,
+    write_files,
 };
 
 // A scenario stating a status other than `200` gives its handler a `(StatusCode, Json<Output>)`
@@ -13,24 +13,20 @@ use crate::{
 #[tokio::test]
 async fn status() {
     let project = omnia_tree().await;
-    let mut slice = omnia_slice();
-    slice.requirements[0].scenarios.push(Scenario {
-        and: vec!["the body names `not_found`".to_owned()],
-        ..scenario(
-            "An unknown order is refused",
-            &["no order 7"],
-            "GET /orders/7 is called",
-            "the status is 404",
-        )
-    });
-    slice.design = "# Design\n\n## Type: Order\n\nAn id and its items.\n\n## APIs and \
+    let mut work = omnia_work();
+    work.requirements[0].scenarios.push(scenario(
+        &["no order 7"],
+        "GET /orders/7 is called",
+        "the status is 404 and the body names `not_found`",
+    ));
+    work.design = "# Design\n\n## Type: Order\n\nAn id and its items.\n\n## APIs and \
                     integrations\n\nStore (PostgreSQL): orders are read from the database. \
                     Cache (Redis): an order is cached under a TTL.\n"
         .to_owned();
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
-    let reading = text(&project, "crates/orders/src/reading.rs");
+    let reading = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "use axum::http::StatusCode;\n",
         "Handlers::new().route(ORDERS_ID, get(read))\n",
@@ -39,7 +35,7 @@ async fn status() {
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
     assert!(!reading.contains("Result<Json<ReadOutput>>"), "the pair takes the place of the JSON");
-    assert_parses(&project, &["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]);
 
     for carried in [
         "Its `Ok` is a `(StatusCode, Json<ReadOutput>)` pair, since a scenario states a status: \
@@ -64,31 +60,23 @@ async fn status() {
 
     // a `200` scenario keeps `Json<Output>` beside a sibling stating `201`
     let project = omnia_tree().await;
-    let mut slice = slice_for("orders-writing", &["orders.create", "orders.read"]);
-    slice.requirements[0].trigger = Some(routed("POST", "/orders"));
-    slice.requirements[0].scenarios = vec![Scenario {
-        and: vec!["the status is 201".to_owned()],
-        ..scenario(
-            "An order is created",
-            &["no order"],
-            "POST /orders is called with the order in the body",
-            "the order is created",
-        )
-    }];
-    slice.requirements[1].trigger = Some(routed("GET", "/orders/{id}"));
-    slice.requirements[1].scenarios = vec![Scenario {
-        and: vec!["the body holds 640 lines".to_owned()],
-        ..scenario(
-            "An order is read",
-            &["an order 42 of 640 lines"],
-            "GET /orders/42 is called",
-            "the status is 200",
-        )
-    }];
+    let mut work = work_for(&["orders.create", "orders.read"]);
+    work.requirements[0].trigger = Some(routed("POST", "/orders"));
+    work.requirements[0].scenarios = vec![scenario(
+        &["no order"],
+        "POST /orders is called with the order in the body",
+        "the order is created and the status is 201",
+    )];
+    work.requirements[1].trigger = Some(routed("GET", "/orders/{id}"));
+    work.requirements[1].scenarios = vec![scenario(
+        &["an order 42 of 640 lines"],
+        "GET /orders/42 is called",
+        "the status is 200 and the body holds 640 lines",
+    )];
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
-    let module = text(&project, "crates/orders/src/writing.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "use axum::http::StatusCode;\n",
         "    Handlers::new().route(ORDERS, post(create)).route(ORDERS_ID, get(read))\n",
@@ -99,7 +87,7 @@ async fn status() {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
     assert_eq!(module.matches("StatusCode").count(), 2, "one import, one pair: {module}");
-    assert_parses(&project, &["crates/orders/src/writing.rs", "crates/orders/tests/writing.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]);
 
     for carried in [
         "Its `Ok` is a `(StatusCode, Json<CreateOutput>)` pair, since a scenario states a status: \
@@ -113,46 +101,46 @@ async fn status() {
     }
 }
 
-// `SCREAMING_SNAKE` keys in the slice lay `<Part>Settings` and `"<value>"` seeds in `backends()`,
+// `SCREAMING_SNAKE` keys in the build lay `<Part>Settings` and `"<value>"` seeds in `backends()`,
 // excluding status names and the part's path constant, and covering the requirement with `"<value>"`
 // left in `backends()` is refused.
 #[tokio::test]
 async fn settings_laid() {
     let project = omnia_tree().await;
-    let mut slice = omnia_slice();
-    slice.requirements[0].statement = vec![
+    let mut work = omnia_work();
+    work.requirements[0].statement =
         "Answers the order by its id, priced through the rates service at `ORDERS_RATE_URL` \
          under the order type `ORDERS_TYPE`."
-            .to_owned(),
-    ];
-    slice.requirements[0].scenarios[0].and =
-        vec!["the status is `OK` and the rate came from `ORDERS_RATE_URL`".to_owned()];
+            .to_owned();
+    work.requirements[0].scenarios[0]
+        .then
+        .push_str(concat!(" and ", "the status is `OK` and the rate came from `ORDERS_RATE_URL`"));
     let seeds = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"<value>\"), \
                  (\"ORDERS_TYPE\", \"<value>\")])\n";
     let seeded = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"http://rates\"), \
                   (\"ORDERS_TYPE\", \"retail\")])\n";
-    let loaded = "    let settings = ReadingSettings::load().await?;\n    let _ = (&id, \
+    let loaded = "    let settings = OrdersSettings::load().await?;\n    let _ = (&id, \
                   &settings);\n    Ok(Json(ReadOutput {}))\n";
     let scaffolded_use = "use omnia_sdk::{Handlers, Result, Settings};\n";
-    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]}"#;
+    let report = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
             [edit_files([
-                Edit::new("crates/orders/src/reading.rs", OMNIA_HANDLER_MARKER, loaded),
-                Edit::new("crates/orders/tests/reading.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
+                Edit::new("crates/orders/src/orders.rs", OMNIA_HANDLER_MARKER, loaded),
+                Edit::new("crates/orders/tests/orders.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
             ])],
         )
-        .calling(1, [edit_files([Edit::new("crates/orders/tests/reading.rs", seeds, seeded)])]);
+        .calling(1, [edit_files([Edit::new("crates/orders/tests/orders.rs", seeds, seeded)])]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("the seeded tree is accepted");
+    OMNIA.build_work(&project, &model, &work).await.expect("the seeded tree is accepted");
     model.assert_exhausted();
 
-    let module = text(&project, "crates/orders/src/reading.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         scaffolded_use,
         "// The settings the part reads: `ORDERS_RATE_URL`, `ORDERS_TYPE`.\n#[derive(Debug, \
-         Settings)]\n#[setting(prefix = \"ORDERS_\")]\npub(crate) struct ReadingSettings {\n    \
+         Settings)]\n#[setting(prefix = \"ORDERS_\")]\npub(crate) struct OrdersSettings {\n    \
          rate_url: String,\n    #[setting(key = \"ORDERS_TYPE\")]\n    type_: String,\n}\n",
         loaded,
     ] {
@@ -161,7 +149,7 @@ async fn settings_laid() {
     for absent in ["ok: String", "id: String,\n    #[setting"] {
         assert!(!module.contains(absent), "`{absent}` is no setting: {module}");
     }
-    let tests = text(&project, "crates/orders/tests/reading.rs");
+    let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in [
         "use omnia_test::host::{Backends, send};\n",
         "// The backends every scenario starts from, the part's settings seeded: give each its\n\
@@ -172,12 +160,12 @@ async fn settings_laid() {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
     assert!(!tests.contains("<value>"), "the seeds are filled: {tests}");
-    assert_parses(&project, &["crates/orders/src/reading.rs", "crates/orders/tests/reading.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]);
 
     let correction = correction(&model);
     let seeds_at = line_of(&tests, "Backends::defaults().await.config(");
     let finding = format!(
-        "crates/orders/tests/reading.rs:{seeds_at}: REQ-001 is covered and `backends()` \
+        "crates/orders/tests/orders.rs:{seeds_at}: REQ-001 is covered and `backends()` \
          seeds the placeholder `\"<value>\"`"
     );
     for line in [
@@ -191,11 +179,11 @@ async fn settings_laid() {
 
     let brief = &model.seen()[0].messages[0];
     for carried in [
-        "The settings `ReadingSettings` in `crates/orders/src/reading.rs` read `ORDERS_RATE_URL` \
-         and `ORDERS_TYPE`, as the slice spells them: load them with \
-         `ReadingSettings::load().await?` where a body needs one, narrow each field from \
-         `String` to the type its value parses as, drop a field the slice spells for something \
-         other than a setting, and give each key its value in place of `\"<value>\"` in the \
+        "The settings `OrdersSettings` in `crates/orders/src/orders.rs` read `ORDERS_RATE_URL` \
+         and `ORDERS_TYPE`, as the requirements spell them: load them with \
+         `OrdersSettings::load().await?` where a body needs one, narrow each field from \
+         `String` to the type its value parses as, drop a field the requirements spell for \
+         something other than a setting, and give each key its value in place of `\"<value>\"` in the \
          tests' `backends()`.\n",
         "From `references/omnia-api.md`, under \"Settings — `omnia_sdk::Settings`\":",
         "| `config` | `.config([(\"RATES_URL\", \"https://rates.example/v1\")])` |",
@@ -209,20 +197,19 @@ async fn settings_laid() {
 #[tokio::test]
 async fn probe() {
     let project = omnia_tree().await;
-    let mut slice = omnia_slice();
-    slice.requirements[0].subject = "health.ready".to_owned();
-    slice.requirements[0].statement =
-        vec!["Answers whether the store answers a probe within its deadline.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("GET", "/health/ready"));
-    slice.requirements[0].scenarios[0].when = "GET /health/ready is called".to_owned();
-    slice.requirements[0].scenarios[0].then = "the store's readiness is answered".to_owned();
-    slice.name = "health".to_owned();
+    let mut work = omnia_work();
+    work.requirements[0].subject = "health.ready".to_owned();
+    work.requirements[0].statement =
+        "Answers whether the store answers a probe within its deadline.".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/health/ready"));
+    work.requirements[0].scenarios[0].when = "GET /health/ready is called".to_owned();
+    work.requirements[0].scenarios[0].then = "the store's readiness is answered".to_owned();
     let model = ScriptedModel::answering([EMPTY_REPORT]).calling(
         0,
         [write_files([File::new("crates/health/src/health.rs", "//! Written over.\n")])],
     );
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    OMNIA.build_work(&project, &model, &work).await.expect("a turn filling nothing");
     model.assert_exhausted();
 
     let health = text(&project, "crates/health/src/health.rs");
@@ -265,8 +252,7 @@ async fn probe() {
     let refusal = write.outcome.expect_err("a write dropping the skeleton is refused");
     assert!(
         refusal.contains(
-            "`REQ-001`, `fn ready`, `struct ReadyOutput`, `const HEALTH_READY`, `struct Order`, \
-             `fn handlers`"
+            "`REQ-001`, `fn ready`, `struct ReadyOutput`, `const HEALTH_READY`, `fn handlers`"
         ),
         "the guard keeps the id and every item the scaffold named: {refusal}"
     );
@@ -278,7 +264,7 @@ async fn probe() {
     let model = ScriptedModel::answering([EMPTY_REPORT])
         .calling(0, [write_files([File::new("crates/health/Cargo.toml", &held)])]);
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("a turn filling nothing");
+    OMNIA.build_work(&project, &model, &work).await.expect("a turn filling nothing");
     model.assert_exhausted();
 
     assert_eq!(text(&project, "crates/health/Cargo.toml"), held, "the held manifest stands");
@@ -294,16 +280,16 @@ async fn probe() {
     write.outcome.expect("a write of the manifest as held passes");
 }
 
-// Roles are scoped to the slice's own text and design paragraphs citing its ids (including
+// Roles are scoped to the build's own text and design paragraphs citing its ids (including
 // `through` ranges) or citing none, and inbound `HTTP`/`REST`/`API` words select no upstream role.
 #[tokio::test]
 async fn scoped_roles() {
     let project = omnia_tree().await;
-    let mut slice = omnia_slice();
-    slice.requirements[0].id = "REQ-002".to_owned();
-    slice.requirements[0].statement =
-        vec!["Answers the order by its id to a caller presenting a bearer token.".to_owned()];
-    slice.design = r"# Design
+    let mut work = omnia_work();
+    work.requirements[0].id = "REQ-002".to_owned();
+    work.requirements[0].statement =
+        "Answers the order by its id to a caller presenting a bearer token.".to_owned();
+    work.design = r"# Design
 
 ## APIs and integrations
 
@@ -317,7 +303,7 @@ Store (PostgreSQL via `pg:Pool`): connection string from `DATABASE_URL`; order f
 "
     .to_owned();
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
     assert_eq!(
         text(&project, "crates/orders/Cargo.toml"),
@@ -325,7 +311,7 @@ Store (PostgreSQL via `pg:Pool`): connection string from `DATABASE_URL`; order f
         "the SQL store names no crate beyond the four fixed lines"
     );
     let (_, scaffolded) = brief
-        .split_once("What the adapter scaffolded for this slice before this turn:\n\n")
+        .split_once("What the adapter scaffolded for this build before this turn:\n\n")
         .expect("the brief carries the scaffold section after the design");
     for carried in [
         "- `crates/orders/Cargo.toml`: scaffolded. One `<crate>.workspace = true` line at the \
@@ -342,7 +328,7 @@ Store (PostgreSQL via `pg:Pool`): connection string from `DATABASE_URL`; order f
     ] {
         assert!(
             scaffolded.contains(carried),
-            "the slice's own words, a paragraph citing its id within a range, and an uncited \
+            "the build's own words, a paragraph citing its id within a range, and an uncited \
              paragraph select `{carried}`: {scaffolded}"
         );
     }
@@ -369,14 +355,14 @@ Store (PostgreSQL via `pg:Pool`): connection string from `DATABASE_URL`; order f
     ] {
         assert!(
             !scaffolded.contains(absent),
-            "a paragraph citing other slices' ids alone and the inbound surface's words select \
+            "a paragraph citing other works' ids alone and the inbound surface's words select \
              no `{absent}`, and the design's words select no idiom: {scaffolded}"
         );
     }
 }
 
-// Idiom passages follow the slice's own words, stand after the scaffold section, and do not count
-// as slice text when cutting unreferenced design types.
+// Idiom passages follow the build's own words, stand after the scaffold section, and do not count
+// as work text when cutting unreferenced design types.
 #[tokio::test]
 async fn idioms() {
     for (subject, statement, carried, absent, fenced) in [
@@ -410,14 +396,11 @@ async fn idioms() {
         ),
     ] {
         let project = omnia_tree().await;
-        let mut slice = omnia_slice();
-        subject.clone_into(&mut slice.requirements[0].subject);
-        slice.requirements[0].statement = vec![statement.to_owned()];
-        slice.design.push_str(
-            "\nType: cache.memory\n```\ninterface Memory {\n  entries: number;\n}\n```\n",
-        );
+        let mut work = omnia_work();
+        subject.clone_into(&mut work.requirements[0].subject);
+        work.requirements[0].statement = statement.to_owned();
 
-        let brief = scaffold_slice(&project, &slice).await;
+        let brief = scaffold_work(&project, &work).await;
 
         let section = format!("From `references/handlers.md`, under \"{carried}\":\n\n");
         assert!(
@@ -449,13 +432,6 @@ async fn idioms() {
             passages.starts_with("From `references/"),
             "the passages stand after the scaffold section, as the brief's own text: {passages}"
         );
-        assert!(
-            before.contains(
-                "Design types left out, owned by other slices and named by none of this slice's \
-                 text: `cache.memory`."
-            ),
-            "the passages name `Memory` and keep no design type in the cut: {before}"
-        );
     }
 }
 
@@ -464,24 +440,24 @@ async fn idioms() {
 #[tokio::test]
 async fn shared_route() {
     let project = omnia_tree().await;
-    let mut slice = slice_for(
-        "orders-reading",
-        &["orders.get-id.return-order", "orders.get-id.refuse-unknown", "orders.delete-id"],
-    );
-    for (requirement, (method, statement)) in slice.requirements.iter_mut().zip([
+    let mut work = work_for(&[
+        "orders.get-id.return-order",
+        "orders.get-id.refuse-unknown",
+        "orders.delete-id",
+    ]);
+    for (requirement, (method, statement)) in work.requirements.iter_mut().zip([
         ("GET", "GET /orders/{id} answers the order by its id."),
         ("GET", "GET /orders/{id} answers `not_found` for an id no order holds."),
         ("DELETE", "DELETE /orders/{id} removes the order."),
     ]) {
-        requirement.statement = vec![statement.to_owned()];
+        requirement.statement = statement.to_owned();
         requirement.trigger = Some(routed(method, "/orders/{id}"));
-        requirement.scenarios =
-            vec![scenario("The order is answered", &[], "the route is called", "it answers")];
+        requirement.scenarios = vec![scenario(&[], "the route is called", "it answers")];
     }
 
-    scaffold_slice(&project, &slice).await;
+    scaffold_work(&project, &work).await;
 
-    let module = text(&project, "crates/orders/src/reading.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n",
         "    Handlers::new().route(ORDERS_ID, get(get_id)).route(ORDERS_ID, delete(delete_id))\n",
@@ -498,13 +474,13 @@ async fn shared_route() {
         assert!(module.contains(carried), "the part carries `{carried}`: {module}");
     }
     assert_eq!(module.matches("const ORDERS_ID").count(), 1, "one constant per path: {module}");
-    let tests = text(&project, "crates/orders/tests/reading.rs");
+    let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in [
-        "#[ignore = \"REQ-001 The order is answered: unfilled\"]\nasync fn the_order_is_answered() {",
-        "#[ignore = \"REQ-002 The order is answered: unfilled\"]\nasync fn \
-         the_order_is_answered_002() {",
-        "#[ignore = \"REQ-003 The order is answered: unfilled\"]\nasync fn \
-         the_order_is_answered_003() {",
+        "#[ignore = \"REQ-001 scenario 1: unfilled\"]\nasync fn the_route_is_called() {",
+        "#[ignore = \"REQ-002 scenario 1: unfilled\"]\nasync fn \
+         the_route_is_called_002() {",
+        "#[ignore = \"REQ-003 scenario 1: unfilled\"]\nasync fn \
+         the_route_is_called_003() {",
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
@@ -513,14 +489,14 @@ async fn shared_route() {
 #[tokio::test]
 async fn start_stem() {
     let project = omnia_tree().await;
-    let slice = slice_for("start", &["start.refuse-without-secret", "orders.read"]);
+    let work = work_for(&["start.refuse-without-secret", "orders.read"]);
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
     assert!(project.read("crates/start/Cargo.toml").is_none(), "no `start` crate is scaffolded");
     assert!(
-        project.read("crates/orders/src/start.rs").is_some(),
-        "the other stem's part is named for the slice"
+        project.read("crates/orders/src/orders.rs").is_some(),
+        "the other stem's module is scaffolded"
     );
     assert!(
         brief.contains(
@@ -536,20 +512,20 @@ async fn start_stem() {
 #[tokio::test]
 async fn plain_fn() {
     let project = omnia_tree().await;
-    let brief = scaffold_slice(&project, &slice()).await;
+    let brief = scaffold_work(&project, &work()).await;
 
-    assert_eq!(text(&project, "crates/orders/src/reading.rs"), OMNIA_FUNCTION_MODULE);
+    assert_eq!(text(&project, "crates/orders/src/orders.rs"), OMNIA_FUNCTION_MODULE);
     assert_eq!(
         text(&project, "crates/orders/src/lib.rs"),
         omnia_function_entry(),
         "the entry's array is empty"
     );
-    assert_parses(&project, &["crates/orders/src/lib.rs", "crates/orders/src/reading.rs"]);
-    assert!(project.read("crates/orders/tests/reading.rs").is_none(), "no test file is scaffolded");
+    assert_parses(&project, &["crates/orders/src/lib.rs", "crates/orders/src/orders.rs"]);
+    assert!(project.read("crates/orders/tests/orders.rs").is_none(), "no test file is scaffolded");
     for carried in [
-        "- `crates/orders/src/lib.rs`: scaffolded, `pub mod reading;` in its list.",
+        "- `crates/orders/src/lib.rs`: scaffolded, `pub mod orders;` in its list.",
         "- No scenario states a test, so no test file was scaffolded.",
-        "1. The function `get_id_return_order` in `crates/orders/src/reading.rs`, key `REQ-001 \
+        "1. The function `get_id_return_order` in `crates/orders/src/orders.rs`, key `REQ-001 \
          orders.get-id.return-order: the behaviour`, since the requirement states no route and \
          no message: replace this block with the function whole, the signature the behaviour \
          needs over its body.\n\n```rust\npub fn get_id_return_order() -> Result<()> {\n    \
@@ -560,7 +536,7 @@ async fn plain_fn() {
     for absent in ["Routing — `Handlers::route`", "The doubles"] {
         assert!(
             !brief.contains(absent),
-            "no `{absent}` passage for a slice with no route and no test: {brief}"
+            "no `{absent}` passage for a build with no route and no test: {brief}"
         );
     }
 }
@@ -570,12 +546,12 @@ async fn plain_fn() {
 #[tokio::test]
 async fn conflict() {
     let project = omnia_tree().await;
-    let mut slice = slice();
-    slice.requirements[0].statement = Vec::new();
+    let mut work = work();
+    work.requirements[0].statement = String::new();
 
-    let brief = scaffold_slice(&project, &slice).await;
+    let brief = scaffold_work(&project, &work).await;
 
-    let reading = text(&project, "crates/orders/src/reading.rs");
+    let reading = text(&project, "crates/orders/src/orders.rs");
     assert!(
         reading.contains(
             "// REQ-001 orders.get-id.return-order: [conflict] the sources disagree; the \
@@ -589,10 +565,10 @@ async fn conflict() {
         reading.contains("    todo!(\"REQ-001 orders.get-id.return-order: the behaviour\")\n"),
         "the marker stands as for any requirement: {reading}"
     );
-    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs"]);
     assert!(
         brief.contains(
-            "1. The function `get_id_return_order` in `crates/orders/src/reading.rs`, key `REQ-001 \
+            "1. The function `get_id_return_order` in `crates/orders/src/orders.rs`, key `REQ-001 \
              orders.get-id.return-order: the behaviour`, since the requirement states no route \
              and no message:"
         ),

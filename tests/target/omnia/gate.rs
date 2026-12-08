@@ -1,8 +1,8 @@
 use super::{
     OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, assert_parses,
-    line_of, omnia_slice, omnia_tree, scaffold_slice, scenario,
+    line_of, omnia_tree, omnia_work, scaffold_work, scenario,
 };
-use crate::{Edit, OMNIA, ScriptedModel, Slice, correction, edit_files, routed, slice_for, text};
+use crate::{Edit, OMNIA, ScriptedModel, Work, correction, edit_files, routed, text, work_for};
 
 // Spells `/api` in its gate sentences more often than `/health`, beside a store paragraph naming
 // no gate.
@@ -62,35 +62,25 @@ pub async fn authenticate(headers: &HeaderMap) -> std::result::Result<(), GateEr
 }
 "#;
 
-fn gated_slice() -> Slice {
-    let mut slice = slice_for("orders-reading", &["orders.read", "orders.create", "health.live"]);
-    slice.requirements[0].statement = vec!["Answers the order by its id.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "An order is returned by its id",
-        &["an order 42"],
-        "GET /api/orders/42 is called",
-        "the order is answered",
-    )];
-    slice.requirements[1].statement = vec!["Creates the order the body states.".to_owned()];
-    slice.requirements[1].trigger = Some(routed("POST", "/api/orders"));
-    slice.requirements[1].scenarios = vec![scenario(
-        "An order is created",
+fn gated_slice() -> Work {
+    let mut work = work_for(&["orders.read", "orders.create", "health.live"]);
+    work.requirements[0].statement = "Answers the order by its id.".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "GET /api/orders/42 is called", "the order is answered")];
+    work.requirements[1].statement = "Creates the order the body states.".to_owned();
+    work.requirements[1].trigger = Some(routed("POST", "/api/orders"));
+    work.requirements[1].scenarios = vec![scenario(
         &["no order"],
         "POST /api/orders is called with the order in the body",
         "the status is 201",
     )];
-    slice.requirements[2].statement = vec!["Answers that the process is live.".to_owned()];
-    slice.requirements[2].trigger = Some(routed("GET", "/health/live"));
-    slice.requirements[2].scenarios = vec![scenario(
-        "Liveness is answered",
-        &[],
-        "GET /health/live is called",
-        "the status is 200",
-    )];
-    GATED_DESIGN.clone_into(&mut slice.design);
-    slice.brief = vec!["Reads and creates orders.".to_owned()];
-    slice
+    work.requirements[2].statement = "Answers that the process is live.".to_owned();
+    work.requirements[2].trigger = Some(routed("GET", "/health/live"));
+    work.requirements[2].scenarios =
+        vec![scenario(&[], "GET /health/live is called", "the status is 200")];
+    GATED_DESIGN.clone_into(&mut work.design);
+    work
 }
 
 fn gated_orders_manifest() -> String {
@@ -109,21 +99,21 @@ fn assert_gate_brief(brief: &str) {
          `[dependencies]` for the gate's error type and `thiserror.workspace = true` among its \
          `[dependencies]` for the gate's error type. One `<crate>.workspace = true` line at the \
          end of `[dependencies]` for each crate your code uses beyond the six it holds;",
-        "1. The gate `authenticate` in `crates/orders/src/reading.rs`, key `authenticate: the \
+        "1. The gate `authenticate` in `crates/orders/src/orders.rs`, key `authenticate: the \
          gate under /api`: replace this block with the body, the rule as the design states it \
          over `GateSettings::load().await?` and the request's headers, `Ok(())` for an accepted \
          credential and `Err(GateError::Unauthorized)` for a missing or unknown one; keep the \
          signature, which every handler under `/api` calls.\n\n```rust\n    let _ = headers;\n    \
          todo!(\"authenticate: the gate under /api\")\n```\n",
-        "2. The handler `read` of `GET /api/orders/{id}` in `crates/orders/src/reading.rs`",
-        "The gate under `/api` the design's rules spell is laid in `crates/orders/src/reading.rs`: \
+        "2. The handler `read` of `GET /api/orders/{id}` in `crates/orders/src/orders.rs`",
+        "The gate under `/api` the design's rules spell is laid in `crates/orders/src/orders.rs`: \
          `pub async fn authenticate(headers: &HeaderMap) -> std::result::Result<(), GateError>` \
          beside `GateError` (its `Unauthorized` answering `401 {\"error\": \"unauthorized\"}`, \
          its `Host` passing the host's error through) and `GateSettings` over `API_TOKENS` and \
          `BEARER_PREFIX`, which `backends()` seeds in every test file under `/api`. Fill the \
          gate's marker, listed under the stem, with the rule as the design states it, \
          `Err(GateError::Unauthorized)` where the credential is missing or unknown, and every \
-         handler of this slice under `/api` takes `headers: HeaderMap`, calls \
+         handler of this build under `/api` takes `headers: HeaderMap`, calls \
          `authenticate(&headers).await?` before anything else, and answers \
          `std::result::Result<_, GateError>`, as laid; its tests send `AUTHORIZATION` from `let \
          authorization = \"<authorization>\";`, which you fill with a credential the seeded \
@@ -135,14 +125,14 @@ fn assert_gate_brief(brief: &str) {
     }
 }
 
-// The first stem of the slice with a route under the design's prefix owns the laid gate, while a
+// The first stem of the build with a route under the design's prefix owns the laid gate, while a
 // route outside the prefix stays ungated.
 #[tokio::test]
 async fn gate() {
     let project = omnia_tree().await;
-    let brief = scaffold_slice(&project, &gated_slice()).await;
+    let brief = scaffold_work(&project, &gated_slice()).await;
 
-    let reading = text(&project, "crates/orders/src/reading.rs");
+    let reading = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         "use axum::http::{HeaderMap, StatusCode};\nuse axum::response::{IntoResponse, \
          Response};\nuse axum::routing::{get, post};\nuse omnia_sdk::{Handlers, Settings};\n",
@@ -161,7 +151,7 @@ async fn gate() {
     ] {
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
-    let health = text(&project, "crates/health/src/orders_reading.rs");
+    let health = text(&project, "crates/health/src/health.rs");
     assert!(
         health.contains(
             "pub(crate) async fn live() -> Result<Json<LiveOutput>> {\n    todo!(\"REQ-003 \
@@ -183,7 +173,7 @@ async fn gate() {
         "a stem outside the prefix names the four alone"
     );
 
-    let tests = text(&project, "crates/orders/tests/reading.rs");
+    let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in [
         "use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};\n",
         "use omnia_test::host::{Backends, send};\n",
@@ -201,17 +191,17 @@ async fn gate() {
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }
-    let health_tests = text(&project, "crates/health/tests/orders_reading.rs");
+    let health_tests = text(&project, "crates/health/tests/health.rs");
     for absent in ["AUTHORIZATION", "authorization", ".config(", "<value>"] {
         assert!(!health_tests.contains(absent), "no `{absent}` outside the prefix: {health_tests}");
     }
     assert_parses(
         &project,
         &[
-            "crates/orders/src/reading.rs",
-            "crates/orders/tests/reading.rs",
-            "crates/health/src/orders_reading.rs",
-            "crates/health/tests/orders_reading.rs",
+            "crates/orders/src/orders.rs",
+            "crates/orders/tests/orders.rs",
+            "crates/health/src/health.rs",
+            "crates/health/tests/health.rs",
         ],
     );
     assert_gate_brief(&brief);
@@ -222,8 +212,8 @@ async fn gate() {
 #[tokio::test]
 async fn gate_bearer() {
     let project = omnia_tree().await;
-    let mut slice = gated_slice();
-    slice.design = r"# Design
+    let mut work = gated_slice();
+    work.design = r"# Design
 
 The program is an HTTP service: health probes without API authentication, bearer-protected order APIs, and a SQL store. The API layer applies bearer token checks on `/api` routes (REQ-001, REQ-002).
 
@@ -233,9 +223,9 @@ HTTP middleware stack: health at /health without auth; bearer auth on /api; orde
 "
     .to_owned();
 
-    scaffold_slice(&project, &slice).await;
+    scaffold_work(&project, &work).await;
 
-    let reading = text(&project, "crates/orders/src/reading.rs");
+    let reading = text(&project, "crates/orders/src/orders.rs");
     for carried in [
         GATE_ERROR,
         "pub(crate) async fn read(\n    headers: HeaderMap, Path(id): Path<String>,\n) -> \
@@ -244,22 +234,21 @@ HTTP middleware stack: health at /health without auth; bearer auth on /api; orde
         assert!(reading.contains(carried), "the part carries `{carried}`: {reading}");
     }
     assert!(!reading.contains("GateSettings"), "no key is spelled, so no settings: {reading}");
-    let health = text(&project, "crates/health/src/orders_reading.rs");
+    let health = text(&project, "crates/health/src/health.rs");
     assert!(!health.contains("authenticate"), "the gate stays under `/api`: {health}");
 }
 
-fn customers_slice() -> Slice {
-    let mut slice = slice_for("customers-reading", &["customers.read"]);
-    slice.requirements[0].trigger = Some(routed("GET", "/api/customers/{id}"));
-    slice.requirements[0].scenarios = vec![scenario(
-        "A customer is returned by its id",
+fn customers_slice() -> Work {
+    let mut work = work_for(&["customers.read"]);
+    work.requirements[0].id = "REQ-002".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/api/customers/{id}"));
+    work.requirements[0].scenarios = vec![scenario(
         &["a customer 7"],
         "GET /api/customers/7 is called",
         "the customer is answered",
     )];
-    GATED_DESIGN.clone_into(&mut slice.design);
-    slice.brief = vec!["Reads customers.".to_owned()];
-    slice
+    GATED_DESIGN.clone_into(&mut work.design);
+    work
 }
 
 // A later stem under the prefix imports `GateError` and `authenticate` from the crate that owns
@@ -267,18 +256,17 @@ fn customers_slice() -> Slice {
 #[tokio::test]
 async fn gate_existing() {
     let project = omnia_tree().await;
-    let mut first = slice_for("orders-reading", &["orders.read"]);
+    let mut first = work_for(&["orders.read"]);
     first.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
     first.design = GATED_DESIGN.to_owned();
-    first.brief = vec!["Reads orders.".to_owned()];
-    scaffold_slice(&project, &first).await;
+    scaffold_work(&project, &first).await;
 
-    let brief = scaffold_slice(&project, &customers_slice()).await;
+    let brief = scaffold_work(&project, &customers_slice()).await;
 
-    let module = text(&project, "crates/customers/src/reading.rs");
+    let module = text(&project, "crates/customers/src/customers.rs");
     for carried in [
         "use axum::http::HeaderMap;\nuse axum::routing::get;\nuse omnia_sdk::Handlers;\nuse \
-         orders::reading::{GateError, authenticate};\nuse serde::Serialize;\n",
+         orders::orders::{GateError, authenticate};\nuse serde::Serialize;\n",
         "pub(crate) async fn read(\n    headers: HeaderMap, Path(id): Path<String>,\n) -> \
          std::result::Result<Json<ReadOutput>, GateError> {\n    authenticate(&headers).await?;\n",
     ] {
@@ -295,7 +283,7 @@ async fn gate_existing() {
         ),
         "the importing stem's manifest names the gate's crate by path where it sorts"
     );
-    let tests = text(&project, "crates/customers/tests/reading.rs");
+    let tests = text(&project, "crates/customers/tests/customers.rs");
     for carried in [
         "use axum::http::header::AUTHORIZATION;\n",
         "    Backends::defaults().await.config([(\"API_TOKENS\", \"<value>\"), (\"BEARER_PREFIX\", \
@@ -309,15 +297,15 @@ async fn gate_existing() {
     }
     assert_parses(
         &project,
-        &["crates/customers/src/reading.rs", "crates/customers/tests/reading.rs"],
+        &["crates/customers/src/customers.rs", "crates/customers/tests/customers.rs"],
     );
     for carried in [
         "- `crates/customers/Cargo.toml`: scaffolded, `orders = { path = \"../orders\" }` among \
          its `[dependencies]` for the gate it imports.",
-        "The gate under `/api` is `orders::reading::authenticate` in \
-         `crates/orders/src/reading.rs`, imported into `crates/customers/src/reading.rs`, \
+        "The gate under `/api` is `orders::orders::authenticate` in \
+         `crates/orders/src/orders.rs`, imported into `crates/customers/src/customers.rs`, \
          `orders = { path = \"../orders\" }` under its `[dependencies]`, and every handler of \
-         this slice under `/api` takes `headers: HeaderMap`, calls `authenticate(&headers).await?` \
+         this build under `/api` takes `headers: HeaderMap`, calls `authenticate(&headers).await?` \
          before anything else,",
         "Write no second gate.\n",
         "From `references/handlers.md`, under \"A gate\":\n\n",
@@ -332,18 +320,18 @@ async fn gate_existing() {
 #[tokio::test]
 async fn gate_named() {
     let project = omnia_tree().await;
-    scaffold_slice(&project, &omnia_slice()).await;
+    scaffold_work(&project, &omnia_work()).await;
     project.write(
-        "crates/orders/src/reading.rs",
+        "crates/orders/src/orders.rs",
         format!(
             "{OMNIA_MODULE}\n/// Whether the headers carry an accepted bearer.\npub fn \
              check_bearer(headers: &axum::http::HeaderMap) -> bool {{\n    \
              headers.contains_key(\"authorization\")\n}}\n"
         ),
     );
-    let brief = scaffold_slice(&project, &customers_slice()).await;
+    let brief = scaffold_work(&project, &customers_slice()).await;
 
-    let module = text(&project, "crates/customers/src/reading.rs");
+    let module = text(&project, "crates/customers/src/customers.rs");
     for absent in ["HeaderMap", "authenticate", "GateError", "check_bearer"] {
         assert!(!module.contains(absent), "nothing of the gate is laid: {module}");
     }
@@ -355,8 +343,8 @@ async fn gate_named() {
     assert!(
         brief.contains(
             "The tree already holds a function taking the request's headers, \
-             `orders::reading::check_bearer` in `crates/orders/src/reading.rs`, outside the laid \
-             shape, so no gate was laid and the handlers of this slice under `/api` take no \
+             `orders::orders::check_bearer` in `crates/orders/src/orders.rs`, outside the laid \
+             shape, so no gate was laid and the handlers of this build under `/api` take no \
              `HeaderMap` yet: give each `headers: HeaderMap` and call it before anything else, \
              send `AUTHORIZATION` from each test under `/api`, and write no second gate.\n"
         ),
@@ -364,30 +352,25 @@ async fn gate_named() {
     );
 }
 
-// A later serial slice of the module that owns the gate appends handlers calling it without
+// A later build of the module that owns the gate appends handlers calling it without
 // re-laying or importing it.
 #[tokio::test]
 async fn gate_held() {
     let project = omnia_tree().await;
-    let mut first = slice_for("orders-reading", &["orders.read"]);
+    let mut first = work_for(&["orders.read"]);
     first.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
-    first.count = 2;
     first.design = GATED_DESIGN.to_owned();
-    first.brief = vec!["Reads orders.".to_owned()];
-    scaffold_slice(&project, &first).await;
-    let held = text(&project, "crates/orders/src/reading.rs");
+    scaffold_work(&project, &first).await;
+    let held = text(&project, "crates/orders/src/orders.rs");
 
-    let mut second = slice_for("orders-reading", &["orders.create"]);
+    let mut second = work_for(&["orders.create"]);
     second.requirements[0].id = "REQ-002".to_owned();
-    second.requirements[0].statement = vec!["Creates the order the body states.".to_owned()];
+    second.requirements[0].statement = "Creates the order the body states.".to_owned();
     second.requirements[0].trigger = Some(routed("POST", "/api/orders"));
-    second.index = 2;
-    second.count = 2;
     second.design = GATED_DESIGN.to_owned();
-    second.brief = vec!["Reads orders.".to_owned()];
-    let brief = scaffold_slice(&project, &second).await;
+    let brief = scaffold_work(&project, &second).await;
 
-    let module = text(&project, "crates/orders/src/reading.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     for kept in [GATE_ERROR, GATE] {
         assert!(held.contains(kept) && module.contains(kept), "the held gate stands: {module}");
     }
@@ -408,11 +391,11 @@ async fn gate_held() {
         gated_orders_manifest(),
         "the held manifest already names the error crates"
     );
-    assert_parses(&project, &["crates/orders/src/reading.rs"]);
+    assert_parses(&project, &["crates/orders/src/orders.rs"]);
     assert!(
         brief.contains(
-            "The gate under `/api` stands in `crates/orders/src/reading.rs` from an earlier \
-             slice, and every handler of this slice under `/api` takes `headers: HeaderMap`,"
+            "The gate under `/api` stands in `crates/orders/src/orders.rs` from an earlier \
+             build, and every handler of this build under `/api` takes `headers: HeaderMap`,"
         ),
         "the brief says the gate stands: {brief}"
     );
@@ -424,11 +407,10 @@ async fn gate_held() {
 #[tokio::test]
 async fn gate_unfilled() {
     let project = omnia_tree().await;
-    let mut slice = slice_for("orders-reading", &["orders.read"]);
-    slice.requirements[0].statement = vec!["Answers the order by its id.".to_owned()];
-    slice.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
-    slice.design = GATED_DESIGN.to_owned();
-    slice.brief = vec!["Reads orders.".to_owned()];
+    let mut work = work_for(&["orders.read"]);
+    work.requirements[0].statement = "Answers the order by its id.".to_owned();
+    work.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    work.design = GATED_DESIGN.to_owned();
     let handler_filled = "    let _ = &id;\n    Ok(Json(ReadOutput {}))\n";
     let gate_marker = "    let _ = headers;\n    todo!(\"authenticate: the gate under /api\")\n";
     let gate_filled = r"    let settings = GateSettings::load().await?;
@@ -443,37 +425,37 @@ async fn gate_unfilled() {
         Err(GateError::Unauthorized)
     }
 ";
-    let report = r#"{"covered": [], "written": ["crates/orders/src/reading.rs"]}"#;
+    let report = r#"{"covered": [], "written": ["crates/orders/src/orders.rs"]}"#;
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
             [edit_files([Edit::new(
-                "crates/orders/src/reading.rs",
+                "crates/orders/src/orders.rs",
                 OMNIA_HANDLER_MARKER,
                 handler_filled,
             )])],
         )
         .calling(
             1,
-            [edit_files([Edit::new("crates/orders/src/reading.rs", gate_marker, gate_filled)])],
+            [edit_files([Edit::new("crates/orders/src/orders.rs", gate_marker, gate_filled)])],
         );
 
-    OMNIA.build_slice(&project, &model, &slice).await.expect("the filled gate is accepted");
+    OMNIA.build_work(&project, &model, &work).await.expect("the filled gate is accepted");
     model.assert_exhausted();
 
-    let module = text(&project, "crates/orders/src/reading.rs");
+    let module = text(&project, "crates/orders/src/orders.rs");
     assert!(module.contains(gate_filled), "the gate is filled: {module}");
     assert!(!module.contains("todo!"), "no stub stands: {module}");
     let correction = correction(&model);
     let gate_at = line_of(&module, "pub async fn authenticate(");
     let finding = format!(
-        "crates/orders/src/reading.rs:{gate_at}: `authenticate` holds its `todo!` while a \
+        "crates/orders/src/orders.rs:{gate_at}: `authenticate` holds its `todo!` while a \
          handler calling it is filled"
     );
     for carried in [
         "a handler under the gate's prefix is filled while the gate it calls first is still \
          the scaffold's stub, so every request to it would panic at the gate: fill \
-         `authenticate` in `crates/orders/src/reading.rs` through `edit_files` under its \
+         `authenticate` in `crates/orders/src/orders.rs` through `edit_files` under its \
          marker key, `authenticate: the gate under <prefix>`,",
         &finding,
     ] {

@@ -1,4 +1,4 @@
-//! Reference passage selection for the shapes, roles, and idioms of a slice.
+//! Reference passage selection for the shapes, roles, and idioms of a build.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -84,9 +84,6 @@ pub enum Laid {
     // Gate under the design's prefix, laid or called by the handlers.
     Gate,
     Tests,
-    Types,
-    // Reference table data file and reader fn.
-    Data,
 }
 
 pub struct Passage {
@@ -179,11 +176,6 @@ pub fn passages(docs: &[Doc], needs: &Needs<'_>) -> Vec<Passage> {
         {
             passages.push(Passage::markdown(HANDLERS, &heading, status));
         }
-        if has(Laid::Data)
-            && let Some((heading, table)) = section(handlers, "A reference table")
-        {
-            passages.push(Passage::markdown(HANDLERS, &heading, table));
-        }
     }
 
     // host harness blocks and calls arranged by tests
@@ -222,25 +214,20 @@ pub fn passages(docs: &[Doc], needs: &Needs<'_>) -> Vec<Passage> {
         passages.push(Passage::markdown(HANDLERS, &heading, sql_query));
     }
 
-    // role and design-type translations
+    // role translations
     if let Some(translation) = body(docs, TRANSLATION) {
-        translation_passages(translation, &roles, has(Laid::Types), &mut passages);
+        translation_passages(translation, &roles, &mut passages);
     }
     passages
 }
 
-fn translation_passages(
-    translation: &str, roles: &BTreeSet<Role>, laid_types: bool, passages: &mut Vec<Passage>,
-) {
+fn translation_passages(translation: &str, roles: &BTreeSet<Role>, passages: &mut Vec<Passage>) {
     if let Some((heading, table_section)) = section(translation, "The table") {
-        let mut leads: Vec<&str> = TRANSLATION_ROWS
+        let leads: Vec<&str> = TRANSLATION_ROWS
             .iter()
             .filter(|(role, _)| roles.contains(role))
             .map(|(_, lead)| *lead)
             .collect();
-        if laid_types {
-            leads.push("a design type");
-        }
         let rows = table(table_section, |first| leads.iter().any(|lead| first.starts_with(lead)));
         if !rows.is_empty() {
             passages.push(Passage::markdown(TRANSLATION, &heading, &rows));

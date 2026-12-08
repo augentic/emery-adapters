@@ -1,12 +1,11 @@
-//! Host roles the slice and its design reach.
+//! Host roles the build's requirements and its design reach.
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::Slice;
-
 use super::{cited, own_words, section, spell};
+use crate::scaffold::Work;
 
-// What the slice's text and the design's `## APIs and integrations` name
+// What the build's requirements and the design's `## APIs and integrations` name
 // the program reaching, read by the words of their text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
@@ -162,13 +161,12 @@ const ROLE_WORDS: &[(Role, &[&str])] = &[
     ),
 ];
 
-// Paragraphs citing another slice's ids alone are excluded; paragraphs
-// citing one of this slice's ids or citing none speak to this slice.
-pub fn roles(slice: &Slice) -> BTreeSet<Role> {
-    let ids: Vec<&str> =
-        slice.requirements.iter().map(|requirement| requirement.id.as_str()).collect();
-    let mut spelled = own_words(slice);
-    if let Some((_, section)) = section(&slice.design, "APIs and integrations") {
+// Paragraphs citing other requirements' ids alone are excluded; paragraphs
+// citing one of the build's ids or citing none speak to the build.
+pub fn roles(work: &Work) -> BTreeSet<Role> {
+    let ids: Vec<&str> = work.ids().collect();
+    let mut spelled = own_words(work);
+    if let Some((_, section)) = section(&work.design, "APIs and integrations") {
         for paragraph in section.split("\n\n") {
             let cited = cited(paragraph);
             if cited.is_empty() || cited.iter().any(|id| ids.contains(&id.as_str())) {

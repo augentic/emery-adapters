@@ -1,10 +1,11 @@
-//! Builds each slice of a plan into an Omnia guest in Rust, and verifies the integrated tree.
+//! Builds a proposal's assignment into an Omnia guest in Rust, and verifies the built tree.
 //!
-//! Initialises the repository with the guest template of [`omnia_template`],
-//! scaffolds each slice into its stem's member crate whose handlers the root
-//! component merges, holds the tree to the layout's rules before accepting a
-//! report or verdict, and runs `cargo clippy`, `cargo test`, and the
-//! `wasm32-wasip3` check at each slice and wave.
+//! Initialises the repository with the guest template of [`omnia_template`]
+//! and gives each stem a member crate whose handlers the root component
+//! merges. Before the build turn it lays the skeleton of each requirement the
+//! tree's code does not hold yet, then holds the tree to the layout's rules.
+//! The build runs `cargo clippy`, `cargo test`, and the `wasm32-wasip3`
+//! check; the verification reruns them, one check per obligation.
 
 mod layout;
 mod scaffold;
@@ -14,11 +15,11 @@ mod tree;
 use std::path::Path;
 
 use emery_sdk::target::{
-    self, BuildContext, Grant, MergeRule, Metadata, Outcome, Report, TargetAdapter, Task,
+    self, BuildContext, Grant, Metadata, Outcome, Report, TargetAdapter, Task,
 };
 use emery_sdk::{Doc, Error, tracing};
 
-use self::scaffold::Scaffold;
+use self::scaffold::{Scaffold, Work};
 use self::tree::Tree;
 
 /// The adapter implementation.
@@ -27,21 +28,12 @@ pub struct Adapter;
 impl TargetAdapter for Adapter {
     fn metadata() -> Metadata {
         Metadata {
-            rules: vec![
-                MergeRule::ours("Cargo.lock"),
-                MergeRule::union("Cargo.toml"),
-                MergeRule::union("src/lib.rs"),
-                MergeRule::union("crates/common/src/topic.rs"),
-                MergeRule::union("crates/*/Cargo.toml"),
-                MergeRule::union("crates/*/src/lib.rs"),
-            ],
             grants: vec![
                 Grant::new().egress(["index.crates.io", "static.crates.io", "github.com"]),
                 Grant::new()
                     .read(["~/.rustup", "~/.cargo/bin"])
                     .env([("RUSTUP_HOME", "~/.rustup")]),
             ],
-            budget: Some(12),
         }
     }
 
@@ -66,16 +58,9 @@ impl TargetAdapter for Adapter {
 
 async fn build(ctx: BuildContext) -> Result<Report, Error> {
     let root = Path::new(&ctx.workspace);
-    let plan = Scaffold::plan(&ctx.slice, root)?;
-    if plan.is_empty() {
-        tracing::info!(
-            slice = ctx.slice.id,
-            "every requirement is `start`'s and none carries a route; no turn"
-        );
-        return Ok(Report::default());
-    }
-    let scaffold = plan.write(root)?;
-    tracing::info!(scaffolded = scaffold.written().len(), "scaffolded the slice's skeleton");
+    let work = Work::of(&ctx.assignment, root)?;
+    let scaffold = Scaffold::plan(&work, root)?.write(root)?;
+    tracing::info!(scaffolded = scaffold.written().len(), "scaffolded the build's skeleton");
     let ctx = ctx.with_scaffold(scaffold.prepare(PROSE));
     target::build(&ctx, PROSE, |report| {
         Tree::read(Path::new(&ctx.workspace))?.check_build(&scaffold, report)

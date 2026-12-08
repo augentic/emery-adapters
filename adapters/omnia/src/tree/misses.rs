@@ -69,7 +69,7 @@ impl Tree<'_> {
         ))
     }
 
-    // Held to stems of the slice that consume a stream (laying a consumer or
+    // Held to stems of the build that consume a stream (laying a consumer or
     // having a part-level inbound stream in the design).
     pub fn refused_skips(&self, scaffold: &Scaffold) -> Option<String> {
         let skips = scaffold.skips();

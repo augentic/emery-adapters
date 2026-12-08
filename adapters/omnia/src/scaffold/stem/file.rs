@@ -126,7 +126,7 @@ impl File {
             }
             Err(err) => {
                 return Err(bad_request!(
-                    "`{}` {err}, where the slice's scaffold writes a file",
+                    "`{}` {err}, where the build's scaffold writes a file",
                     self.path
                 ));
             }
@@ -145,7 +145,7 @@ impl File {
         }
     }
 
-    // Whether the scaffold laid this slice's items into the file: a fresh
+    // Whether the scaffold laid this build's items into the file: a fresh
     // file it created, or a held one it extended in place.
     pub const fn laid(&self) -> bool {
         !self.held || self.extended

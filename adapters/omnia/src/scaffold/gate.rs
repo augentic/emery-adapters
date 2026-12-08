@@ -1,4 +1,4 @@
-//! The gate on the requests under one prefix: where the tree holds it, which stem of the slice lays it, and how a handler reaches it.
+//! The gate on the requests under one prefix: where the tree holds it, which stem of the build lays it, and how a handler reaches it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -8,7 +8,7 @@ use emery_sdk::Error;
 use super::reference::Gate;
 use crate::{layout, syntax};
 
-// The gate as one stem of the slice reaches it: the gate read from the
+// The gate as one stem of the build reaches it: the gate read from the
 // design, where its function stands, and how this stem's code gets to it.
 pub struct Gating {
     pub gate: Gate,
@@ -20,7 +20,7 @@ pub struct Gating {
 impl Gating {
     // Where the stem at `dir`, whose part module is `module` at `file`,
     // reaches the gate: the one its held module declares, else the one the
-    // tree holds, else the one the slice's first stem under the prefix
+    // tree holds, else the one the build's first stem under the prefix
     // lays, this stem where it is that one.
     pub fn resolve(
         gated: &Gated<'_>, dir: &str, module: &str, file: &str, held: bool,
@@ -96,14 +96,14 @@ impl Gating {
 
 // How a stem's handlers reach the gate.
 pub enum Source {
-    // Laid in this stem's module by this slice.
+    // Laid in this stem's module by this build.
     Laid,
-    // Declared in this module by an earlier slice of the stem.
+    // Declared in this module by an earlier build.
     Held,
     // Exported by another module, imported from `path`, with the crate's
     // line in the manifest where the module is another crate's.
     Imported { path: String, dependency: Option<Dependency> },
-    // A function taking the request's headers that another slice wrote
+    // A function taking the request's headers that another build wrote
     // outside the laid shape: named to the turn, called by no laid code.
     Named { path: String },
 }
@@ -132,8 +132,8 @@ pub struct Found {
 
 impl Found {
     // The gate the tree holds: the first `pub fn` taking a `HeaderMap` in a
-    // module of a stem crate, in crate and path order, the slice's own part
-    // modules passed over since they are this slice's to write, and a file
+    // module of a stem crate, in crate and path order, the build's own part
+    // modules passed over since they are this build's to write, and a file
     // `syn` refuses passed over since the checks name it.
     pub fn scan(
         root: &Path, crates: &BTreeSet<String>, own: &[String],
@@ -170,14 +170,14 @@ impl Found {
 }
 
 // What a stem resolves its gate against: the gate read, the one the tree
-// holds, and the stem of this slice that lays it where the tree holds none.
+// holds, and the stem of this build that lays it where the tree holds none.
 pub struct Gated<'g> {
     pub gate: &'g Gate,
     pub found: Option<&'g Found>,
     pub first: Option<&'g Laying>,
 }
 
-// A part module in a stem crate, such as the slice's first stem with a route
+// A part module in a stem crate, such as the build's first stem with a route
 // under the gate's prefix.
 pub struct Laying {
     dir: String,
