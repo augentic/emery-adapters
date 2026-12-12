@@ -44,7 +44,7 @@ cargo run --manifest-path ../emery/Cargo.toml -- show amendment --config example
 cargo run --manifest-path ../emery/Cargo.toml -- build -v --config examples/emery.toml
 ```
 
-The target names no `repository`, so it is new: `build` initialises a throwaway repository beneath `.emery/vcs/worktrees/`, commits the candidate there, and verifies a clean copy of it. The build envelope names the candidate and the checks the verdict carried. Nothing publishes the candidate or moves `emery/omnia` yet ([emery#424](https://github.com/augentic/emery/issues/424)), and a successful build removes its trees. A failed verification leaves the candidate and its repository for inspection and names both.
+The target names no `repository`, so it is new: `specify` starts the repository Emery keeps at `.emery/vcs/repos/omnia` with a first commit, and `build` initialises a working copy of it beneath `.emery/vcs/worktrees/`, commits the candidate, and verifies a clean copy of it. The build envelope names the candidate and the checks the verdict carried. A passing verdict publishes the candidate to `emery/omnia` in that repository and removes the working copies. A failed verification publishes nothing and names the candidate and any working copy it leaves for inspection.
 
 ## Retire by scope
 
@@ -56,7 +56,7 @@ cargo run --manifest-path ../emery/Cargo.toml -- specify -v --config examples/am
 cargo run --manifest-path ../emery/Cargo.toml -- show amendment --config examples/amend/emery.toml
 ```
 
-Retirement needs a pair on the target's result branch, which no verb writes until emery#424 publishes a verified candidate. Until then, a new target's proposal holds additions alone and `scope = "whole"` is ignored. See [Retiring requirements by scope](https://github.com/augentic/emery/blob/main/docs/how-to/retire-requirements.md).
+Retirement needs a pair on the target's result branch, which a passing `build` publishes. Until `emery build --config examples/amend/emery.toml` publishes one, the target is new: its proposal holds additions alone and `scope = "whole"` is ignored. See [Retiring requirements by scope](https://github.com/augentic/emery/blob/main/docs/how-to/retire-requirements.md).
 
 ## Further reading
 

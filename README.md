@@ -43,7 +43,7 @@ A source adapter implements the `source-adapter` world (`metadata` and `extract`
 
 ### Target adapters
 
-A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build`, the engine hands the adapter one assignment: the requirements and decisions the proposal adds, changes, or retires, with the proposed pair as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it, answering one check per obligation.
+A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build`, the engine hands the adapter one assignment: the requirements and decisions the proposal adds, changes, or retires, with the proposed pair as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it, answering one check per obligation. A passing verdict publishes the candidate to the target's result branch.
 
 | Crate | Target output | Layout and verification |
 | --- | --- | --- |

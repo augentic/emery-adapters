@@ -43,20 +43,26 @@ pub fn build(
         failure: failure(&stderr),
         completions: completions(&stderr),
         tail: tail(&stderr),
-        fidelity: None,
+        host: Host::Skipped,
     };
     // the host's pass is read beside the build, never in its place: a
     // toolchain the host lacks leaves the cells empty and the card whole
-    if let Some(candidate) = Candidate::left(project, &build) {
-        eprintln!("eval: `{tag}` host checks over {candidate}");
-        match Fidelity::read(project, tag, &candidate, &build, spec, reference.as_ref()) {
-            Ok(fidelity) => {
-                fs::write(project.join(&fidelity.file), fidelity.to_string())?;
-                build.fidelity = Some(fidelity);
+    build.host = match Candidate::left(project, &build) {
+        Ok(candidate) => {
+            eprintln!("eval: `{tag}` host checks over {candidate}");
+            match Fidelity::read(project, tag, &candidate, &build, spec, reference.as_ref()) {
+                Ok(fidelity) => {
+                    fs::write(project.join(&fidelity.file), fidelity.to_string())?;
+                    Host::Read(Box::new(fidelity))
+                }
+                Err(error) => {
+                    eprintln!("eval: `{tag}` host checks not read: {error}");
+                    Host::Unread(error)
+                }
             }
-            Err(error) => eprintln!("eval: `{tag}` host checks not read: {error}"),
         }
-    }
+        Err(missing) => Host::Missing(missing),
+    };
 
     Ok(build)
 }
@@ -75,11 +81,8 @@ pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, Str
         ));
     }
     let build = Build::recorded(project, RUN_1, Target::Omnia)?;
-    let candidate = Candidate::left(project, &build).ok_or_else(|| {
-        io::Error::other(format!(
-            "`{RUN_1}` left no candidate to read: a new target's is discarded with its \
-             throwaway repository once its verdict passes"
-        ))
+    let candidate = Candidate::left(project, &build).map_err(|missing| {
+        io::Error::other(format!("`{RUN_1}` left no candidate to read: {missing}"))
     })?;
 
     // the export kept, so its build directory is
@@ -114,9 +117,7 @@ pub struct Build {
     pub failure: Option<Failure>,
     pub completions: Vec<Completion>,
     pub tail: String,
-    // the host's own pass over the candidate the build committed; none
-    // where no candidate stands
-    pub fidelity: Option<Fidelity>,
+    pub host: Host,
 }
 
 impl Build {
@@ -147,7 +148,7 @@ impl Build {
             failure,
             completions: completions(&stderr),
             tail: tail(&stderr),
-            fidelity: None,
+            host: Host::Skipped,
         })
     }
 
@@ -233,6 +234,26 @@ impl Build {
     }
 }
 
+// What the host's own pass over the candidate a build committed came to.
+pub enum Host {
+    // No pass was made: the build was read back from its files, or is a
+    // journey's, which probes its candidate instead.
+    Skipped,
+    Read(Box<Fidelity>),
+    Missing(Missing),
+    // The repository holds the candidate and the pass over it failed.
+    Unread(io::Error),
+}
+
+impl Host {
+    pub const fn fidelity(&self) -> Option<&Fidelity> {
+        match self {
+            Self::Read(fidelity) => Some(fidelity),
+            Self::Skipped | Self::Missing(_) | Self::Unread(_) => None,
+        }
+    }
+}
+
 pub struct Failure {
     pub code: String,
     pub message: String,
@@ -259,10 +280,10 @@ pub fn failure(stderr: &str) -> Option<Failure> {
 
 // The candidate commit a build left to read, and the repository holding it:
 // the one its envelope names, where that repository still stands, else the
-// one its failure names. A new target's candidate lives in a throwaway
-// repository the engine discards once the verdict passes, so a build that
-// landed one leaves none to read, while one whose verification failed
-// names it beside the repository it leaves for inspection.
+// one its failure names. A passing build publishes its candidate to the
+// target's result branch, a new target's in the repository the engine keeps,
+// while one whose verification failed names it beside the repository it
+// leaves for inspection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub repository: PathBuf,
@@ -270,7 +291,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn left(project: &Path, build: &Build) -> Option<Self> {
+    pub fn left(project: &Path, build: &Build) -> Result<Self, Missing> {
         let named = build
             .envelope
             .as_ref()
@@ -280,9 +301,16 @@ impl Candidate {
                     commit: out["candidate"].as_str()?.to_owned(),
                 })
             })
-            .or_else(|| Self::named(project, &build.failure.as_ref()?.message))?;
+            .or_else(|| Self::named(project, &build.failure.as_ref()?.message))
+            .ok_or(Missing::Unnamed)?;
         let object = format!("{}^{{commit}}", named.commit);
-        git(&named.repository, &["cat-file", "-e", &object]).is_ok().then_some(named)
+        match git(&named.repository, &["cat-file", "-e", &object]) {
+            Ok(_) => Ok(named),
+            Err(error) => Err(Missing::Unheld {
+                candidate: named,
+                error,
+            }),
+        }
     }
 
     // The candidate a failure's description names, as the engine spells it:
@@ -302,5 +330,26 @@ impl Candidate {
 impl Display for Candidate {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "the candidate `{}`", short(&self.commit))
+    }
+}
+
+// Why a build left no candidate to read.
+#[derive(Debug)]
+pub enum Missing {
+    // Neither the build's envelope nor its failure names one.
+    Unnamed,
+    // The host's git found no such commit in the repository named; `error`
+    // is what it answered.
+    Unheld { candidate: Candidate, error: io::Error },
+}
+
+impl Display for Missing {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unnamed => write!(f, "the build names no candidate"),
+            Self::Unheld { candidate, error } => {
+                write!(f, "{candidate} is not in the repository the build names: {error}")
+            }
+        }
     }
 }

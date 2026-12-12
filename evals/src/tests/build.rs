@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{build_from, scratch, timed};
-use crate::build::{Build, Candidate};
+use crate::build::{Build, Candidate, Missing};
 use crate::stage::git;
 
 const LANDED: &str = r#"{
@@ -82,8 +82,8 @@ fn build_failures() {
 }
 
 // A candidate is read where its repository still holds it: the one a landed
-// envelope names, or the one a failure names; a new target's throwaway
-// repository, discarded once the verdict passed, leaves none.
+// envelope names, or the one a failure names. An envelope naming none is a
+// build already published, which carries its `result` alone.
 #[test]
 fn candidate_left() {
     let project = scratch("candidate", &[("repo/README.md", "# kept\n")]);
@@ -103,14 +103,21 @@ fn candidate_left() {
     assert_eq!(left.commit, commit);
     assert_eq!(left.to_string(), format!("the candidate `{}`", &commit[..8]));
 
-    let discarded = build_from(0, &envelope("0123456789abcdef0123456789abcdef01234567"), "");
-    assert_eq!(Candidate::left(&project, &discarded), None, "a discarded candidate is no tree");
+    let unheld = build_from(0, &envelope("0123456789abcdef0123456789abcdef01234567"), "");
+    assert!(matches!(
+        Candidate::left(&project, &unheld),
+        Err(Missing::Unheld { candidate, .. }) if candidate.repository == repo
+    ));
+
+    let unnamed =
+        build_from(0, &format!(r#"{{"repository": "./repo", "result": "{commit}"}}"#), "");
+    assert!(matches!(Candidate::left(&project, &unnamed), Err(Missing::Unnamed)));
 
     let stderr = format!(
         "{{\n  \"error\": \"verify-failed\",\n  \"message\": \"unmet\\n\\ncandidate `{commit}` in \
          repository `repo`\",\n  \"exit-code\": 1\n}}\n"
     );
     let failed: Build = build_from(1, "", &stderr);
-    assert_eq!(Candidate::left(&project, &failed).map(|left| left.commit), Some(commit));
+    assert_eq!(Candidate::left(&project, &failed).ok().map(|left| left.commit), Some(commit));
     fs::remove_dir_all(project).unwrap();
 }

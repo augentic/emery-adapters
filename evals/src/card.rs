@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter, Write as _};
 use emery_sdk::ClaimKind;
 use serde_json::Value;
 
-use crate::build::Build;
+use crate::build::{Build, Host, Missing};
 use crate::grade::{Attempt, Behaviours, Report, SourceGrade, citations, cited_alike, stem};
 use crate::run::Run;
 use crate::{Backend, Rung, Settings};
@@ -248,7 +248,7 @@ fn build_cells(f: &mut Formatter<'_>, attempt: &Attempt) -> fmt::Result {
         let refused = build.verify_failures().len();
         if refused > 0 { format!("{refused} unmet") } else { "—".to_owned() }
     };
-    let (host, scenarios) = build.fidelity.as_ref().map_or_else(
+    let (host, scenarios) = build.host.fidelity().map_or_else(
         || ("—".to_owned(), "—".to_owned()),
         |fidelity| (fidelity.host_cell(), fidelity.scenarios_cell()),
     );
@@ -427,7 +427,8 @@ fn build_notes(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
 
 // What the build left to read: the paths it wrote, the records it left
 // uncovered, the checks its verdict carried or refused, and what the host's
-// checks say of the candidate.
+// checks say of the candidate. A failed build naming no candidate was refused
+// before any commit, so its absence takes no line.
 fn build_findings(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
     let written = build.written();
     if !written.is_empty() {
@@ -451,30 +452,30 @@ fn build_findings(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
     for failure in build.verify_failures() {
         writeln!(f, "- verify refused: {failure}")?;
     }
-    if let Some(fidelity) = &build.fidelity {
-        let agree = match (build.landed(), fidelity.clean()) {
-            (true, true) => "the host's checks agree with the verdict",
-            (true, false) => "the host's checks disagree with the passed verdict",
-            (false, true) => "the host's checks pass the candidate the run left",
-            (false, false) => "the host's checks fail the candidate the run left",
-        };
-        writeln!(
-            f,
-            "- host checks over {}: {}; scenarios named {}; {agree} (`{}`)",
-            fidelity.tree,
-            fidelity.host_cell(),
-            fidelity.scenarios_cell(),
-            fidelity.file,
-        )?;
-        if let Some(comparison) = &fidelity.reference {
-            writeln!(f, "- {} (`{}`)", comparison.finding(), fidelity.file)?;
+    match &build.host {
+        Host::Read(fidelity) => {
+            let agree = match (build.landed(), fidelity.clean()) {
+                (true, true) => "the host's checks agree with the verdict",
+                (true, false) => "the host's checks disagree with the passed verdict",
+                (false, true) => "the host's checks pass the candidate the run left",
+                (false, false) => "the host's checks fail the candidate the run left",
+            };
+            writeln!(
+                f,
+                "- host checks over {}: {}; scenarios named {}; {agree} (`{}`)",
+                fidelity.tree,
+                fidelity.host_cell(),
+                fidelity.scenarios_cell(),
+                fidelity.file,
+            )?;
+            if let Some(comparison) = &fidelity.reference {
+                writeln!(f, "- {} (`{}`)", comparison.finding(), fidelity.file)?;
+            }
         }
-    } else if build.landed() {
-        writeln!(
-            f,
-            "- host checks: none, a new target's candidate is discarded with its throwaway \
-             repository once its verdict passes"
-        )?;
+        Host::Missing(Missing::Unnamed) if !build.landed() => {}
+        Host::Missing(missing) => writeln!(f, "- host checks: none, {missing}")?,
+        Host::Unread(error) => writeln!(f, "- host checks: not read, {error}")?,
+        Host::Skipped => {}
     }
     Ok(())
 }
