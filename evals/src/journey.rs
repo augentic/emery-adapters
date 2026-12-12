@@ -12,7 +12,7 @@ use std::{fs, io};
 
 use serde_json::Value;
 
-use crate::build::{Build, Candidate, failure};
+use crate::build::{Build, Candidate, Host, failure};
 use crate::case::{ARM_TARGET, ARM_WORKTREE, Arm, CONTROL, Case, Journey, PROPOSAL};
 use crate::run::{completions, tail};
 use crate::stage::{copy_tree, export, git};
@@ -258,7 +258,7 @@ fn build<'a>(
             failure: failure(&stderr),
             completions: completions(&stderr),
             tail: tail(&stderr),
-            fidelity: None,
+            host: Host::Skipped,
         })
     } else {
         None

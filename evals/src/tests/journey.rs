@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::{case, refused};
 use crate::Args;
-use crate::build::{Build, Failure};
+use crate::build::{Build, Failure, Host};
 use crate::case::Case;
 use crate::fidelity::Target;
 use crate::journey::{Expect, Outcome, Probed};
@@ -124,7 +124,7 @@ fn build(envelope: Option<serde_json::Value>, failure: Option<Failure>) -> Build
         failure,
         completions: Vec::new(),
         tail: String::new(),
-        fidelity: None,
+        host: Host::Skipped,
     }
 }
 

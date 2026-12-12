@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::build::{Build, failure};
+use crate::build::{Build, Host, failure};
 use crate::case::Expected;
 use crate::fidelity::Target;
 use crate::run::{Run, accepted, completions, surveyed, unreached};
@@ -69,7 +69,7 @@ fn build_from(exit: i32, stdout: &str, stderr: &str) -> Build {
         failure: failure(stderr),
         completions: completions(stderr),
         tail: String::new(),
-        fidelity: None,
+        host: Host::Skipped,
     }
 }
 fn accepted_line(source: &str, claims: &str) -> String {

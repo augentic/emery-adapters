@@ -121,8 +121,8 @@ Passing `--build [--target <node|omnia>] [case|adapter..]` extends each `emery s
 ### How `--build` stages and runs
 
 1. **Isolated target per run:** Run `N` proposes for its own new target `run-N`, so its build starts from an empty tree.
-2. **Build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` in a throwaway repository beneath `.emery/vcs/worktrees/` (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed pair under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
-3. **What stands after:** Nothing publishes the candidate or moves a result branch yet ([emery#424](https://github.com/augentic/emery/issues/424)). A build whose verdict passes removes its throwaway repository, candidate and all. A failed verification leaves both and names them in its failure envelope.
+2. **Build (`emery build`):** `emery build --config emery.toml` cuts a working copy beneath `.emery/vcs/worktrees/` at the first commit `emery specify` made in the target's repository, `.emery/vcs/repos/run-N`, and runs `Task::Init` there (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed pair under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+3. **What stands after:** A build whose verdict passes publishes the candidate to the result branch `emery/run-N` in `.emery/vcs/repos/run-N`, which the envelope names as `repository`, and removes only its working copies. A failed verification publishes nothing; its failure envelope names the candidate, its repository, and any working copy left for inspection.
 
 ### Toolchain requirements and worker grants
 
@@ -159,7 +159,7 @@ Because `covered` record IDs and the verdict's checks are reported by the model'
    - **Unreached modules and topics:** Flags modules or stem crates that are never exported or wired in: for `node`, into `src/index.ts`; for `omnia`, a part whose `handlers()` its stem's entry does not name, a stem crate whose `handlers()` the root `src/lib.rs` router does not list, and unused topic constants in `crates/common/src/topic.rs`.
    - **Probe routes:** Lists the HTTP routes each part's `handlers()` registers (`.route(<path>, <method>(<handler>))`) and flags any route whose stem has no requirement carrying an HTTP trigger as a **probe**.
 
-The host checks run only where a candidate stands: a build whose verdict failed. A passing build's candidate is discarded with its throwaway repository, so its row carries the envelope's readings and `—` in the host columns until emery#424 publishes candidates.
+The host checks run over every candidate its repository still holds, whether the verdict passed or failed, so a passing row sets the host's checks beside the verdict. The host columns carry `—` where the build names no candidate, the repository it names does not hold the commit, or the host's pass over it could not be read. The run's notes say which, except for a failed build that was refused before any commit.
 
 ### A journey case (`[journey]`)
 
@@ -249,7 +249,7 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 cargo run -p evals -- --oracle 2026-11-07T06-05-54Z express-orders
 ```
 
-`--oracle` needs a candidate that still stands (a build whose verdict failed; see [How `--build` stages and runs](#how---build-stages-and-runs)). It exports that candidate to `run-1.oracle/` (keeping the directory so subsequent runs reuse the compiled `target/` cache and finish in seconds) and writes `run-1.oracle.md` and `run-1.oracle.log`. You can edit files inside `run-1.oracle/` to test manual fixes against the oracle; delete `run-1.oracle/` to force a fresh export of the candidate. Every toolchain command the runner puts over an exported tree builds into that tree's own `target/` whatever `CARGO_TARGET_DIR` the environment names, since an export carries its commit's timestamps and a shared target directory would answer an earlier export's artefacts as fresh.
+`--oracle` needs a candidate its repository still holds (the published result of a passing build, or the candidate a failed verification names; see [How `--build` stages and runs](#how---build-stages-and-runs)). It exports that candidate to `run-1.oracle/` (keeping the directory so subsequent runs reuse the compiled `target/` cache and finish in seconds) and writes `run-1.oracle.md` and `run-1.oracle.log`. You can edit files inside `run-1.oracle/` to test manual fixes against the oracle; delete `run-1.oracle/` to force a fresh export of the candidate. Every toolchain command the runner puts over an exported tree builds into that tree's own `target/` whatever `CARGO_TARGET_DIR` the environment names, since an export carries its commit's timestamps and a shared target directory would answer an earlier export's artefacts as fresh.
 
 ---
 
@@ -460,7 +460,7 @@ Each run writes a Markdown scorecard to `target/eval/<card>.md` and per-run arti
 | `build wall` | Total wall-clock time for the `emery build` process. |
 | `covered` | Record IDs the build reported `covered` vs. the records it was assigned. |
 | `checks` | The checks the passing verdict carried, or `k unmet` from a `verify-failed` refusal. |
-| `host checks` | Independent host verification of the candidate (`ok <passed>/<total>` when install, typecheck/clippy, and tests all pass, or `✗` on the failing step); `—` where no candidate stands. |
+| `host checks` | Independent host verification of the candidate (`ok <passed>/<total>` when install, typecheck/clippy, and tests all pass, or `✗` on the failing step); `—` where none was read. |
 | `scenarios named` | `named/scenarios (p%) · k outside · u unreached · p probes` from `run-N.fidelity.md`. |
 
 Each run's notes list the paths the build wrote, the records left uncovered, each check of the verdict with its obligation and status, the refused checks of a failed one, and every build and verify completion with its writes and shell time.
