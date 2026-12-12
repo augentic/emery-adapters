@@ -402,7 +402,9 @@ fn probe(
 
 // The variables a candidate's `npm install` and probe keep. Both run code the
 // model wrote, so the rest of the operator's environment, every backend's
-// credential among it, is cleared rather than stripped by name.
+// key among it, is cleared rather than stripped by name. This covers
+// variables alone: the code still runs as the operator and can read files
+// under `HOME`.
 const CANDIDATE_ENV: &[&str] = &[
     "PATH",
     "HOME",
