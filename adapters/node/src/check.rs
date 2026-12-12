@@ -65,8 +65,10 @@ impl Tree {
     }
 
     // A retired requirement's route still spelled in a source file, unless a
-    // requirement the proposal keeps serves the same path. The rule reads
-    // text, so a comment naming the path is refused as a handler is.
+    // requirement of the proposal serves that path or one beneath it. Text
+    // cannot tell a retired handler from the mount or base path of a kept
+    // route, so the rule stands aside where both could be spelled. The rule
+    // reads text, so a comment naming the path is refused as a handler is.
     fn retired_routes(&self, assignment: &Assignment, held: &impl Fn(&str) -> bool) -> Vec<String> {
         let mut findings = Vec::new();
         for operation in &assignment.operations {
@@ -80,7 +82,7 @@ impl Tree {
                 continue;
             };
             let standing = assignment.requirements.iter().any(|requirement| {
-                matches!(&requirement.trigger, Some(Trigger::Http(other)) if other.path == route.path)
+                matches!(&requirement.trigger, Some(Trigger::Http(other)) if under(&other.path, &route.path))
             });
             if !held(&old.id) || standing || route.path == "/" {
                 continue;

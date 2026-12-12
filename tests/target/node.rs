@@ -227,6 +227,45 @@ async fn verify_retired() {
     assert!(error.contains(live), "the refusal names the live route: {error}");
 }
 
+// Retiring a route a kept route sits beneath leaves the mount that serves
+// the kept one: the line spelling the shared prefix is no retired handler.
+#[tokio::test]
+async fn retire_mounted() {
+    let project = scratch();
+    project.write(
+        "src/orders/index.ts",
+        "export function register(app) {\n  app.use(\"/orders\", router);\n}\n",
+    );
+    let assignment = Assignment {
+        proposal: "mounted".to_owned(),
+        base: BASE.to_owned(),
+        operations: vec![Operation::Retire {
+            old: Item::Requirement(Requirement {
+                id: "REQ-001".to_owned(),
+                subject: "orders.list".to_owned(),
+                statement: "An operator lists their orders.".to_owned(),
+                trigger: Some(routed("GET", "/orders")),
+                scenarios: Vec::new(),
+            }),
+        }],
+        keep: Vec::new(),
+        requirements: vec![Requirement {
+            id: "REQ-002".to_owned(),
+            subject: "orders.read".to_owned(),
+            statement: "An operator reads one order by its id.".to_owned(),
+            trigger: Some(routed("GET", "/orders/{id}")),
+            scenarios: Vec::new(),
+        }],
+        decisions: Vec::new(),
+    };
+    let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+
+    NODE.verify_assignment(&project, &model, assignment)
+        .await
+        .expect("the mount of the kept route is accepted");
+    model.assert_exhausted();
+}
+
 // A verification over a tree lacking a scenario's test is refused, however
 // green its checks.
 #[tokio::test]

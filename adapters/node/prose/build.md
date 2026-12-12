@@ -17,7 +17,7 @@ Implement the whole assignment in one pass, keeping to the [layout](references/l
 
 - **Add a requirement**, or **keep** one the tree lacks: implement it in its stem's directory with a test per scenario.
 - **Change a requirement**: find its code by its id and subject, change the behaviour and the tests to what the proposed record states, and drop what the old record stated and the new one does not.
-- **Retire a requirement**: remove its behaviour, its tests, and any route, handler, or export only it needed. Keep what another requirement still uses. A stem left empty loses its directory, its manifest, its test file, and its line in `src/index.ts`. A report covering a retired requirement is refused while a file under `src/` still spells its route, unless a requirement of the proposal serves the same path.
+- **Retire a requirement**: remove its behaviour, its tests, and any route, handler, or export only it needed. Keep what another requirement still uses. A stem left empty loses its directory, its manifest, its test file, and its line in `src/index.ts`. A report covering a retired requirement is refused while a file under `src/` still spells its route, unless a requirement of the proposal serves that path or one beneath it.
 - **A decision** added or changed: build the requirements it governs over the technology it names. Retired: move them off it.
 
 Read `src/` and `test/` before writing: the tree may hold a stem's module already, and a record you change or retire lives there.
