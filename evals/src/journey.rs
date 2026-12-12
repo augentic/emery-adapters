@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use crate::build::{Build, Candidate, failure};
 use crate::case::{ARM_TARGET, ARM_WORKTREE, Arm, CONTROL, Case, Journey, PROPOSAL};
-use crate::fidelity::host_check;
 use crate::run::{completions, tail};
 use crate::stage::{copy_tree, export, git};
 use crate::{Settings, Turns, emery};
@@ -357,9 +356,7 @@ fn keep(project: &Path, step: &str, output: &std::process::Output) -> io::Result
 }
 
 // The candidate exported beside the project, its packages installed, and
-// the case's probe run over it. Both run the candidate's own code, so
-// neither is handed the backend's key.
-#[expect(clippy::disallowed_types, reason = "the eval runs the host's `node`")]
+// the case's probe run over it, each under `candidate_command`.
 fn probe(
     project: &Path, settings: &Settings, journey: &Journey, commit: &str,
 ) -> Result<Vec<Probed>, String> {
@@ -369,14 +366,19 @@ fn probe(
     };
     let tree = PathBuf::from(format!("{}.candidate", project.display()));
     export(&candidate, &tree).map_err(|error| format!("exporting the candidate: {error}"))?;
-    let installed = host_check(&tree, "npm install", &["--no-audit", "--no-fund"]);
-    if !installed.passed() {
-        return Err(format!("npm install: {}", installed.note));
+    let installed = candidate_command("npm", &tree)
+        .args(["install", "--no-audit", "--no-fund"])
+        .output()
+        .map_err(|error| format!("npm install: {error}"))?;
+    if !installed.status.success() {
+        return Err(format!(
+            "npm install: {}",
+            tail(&String::from_utf8_lossy(&installed.stderr)).trim()
+        ));
     }
-    let output = std::process::Command::new("node")
+    let output = candidate_command("node", &tree)
         .arg(settings.root.join(&journey.probe))
         .arg(&tree)
-        .env_remove("CURSOR_API_KEY")
         .output()
         .map_err(|error| format!("node: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -396,6 +398,35 @@ fn probe(
             })
             .collect()
     }))
+}
+
+// The variables a candidate's `npm install` and probe keep. Both run code the
+// model wrote, so the rest of the operator's environment, every backend's
+// credential among it, is cleared rather than stripped by name.
+const CANDIDATE_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "NODE_EXTRA_CA_CERTS",
+];
+
+#[expect(clippy::disallowed_types, reason = "the eval runs the host's `npm` and `node`")]
+fn candidate_command(program: &str, at: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command.current_dir(at).env_clear();
+    for name in CANDIDATE_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
 }
 
 // Each arm's component, built from a snapshot of this tree, uncommitted

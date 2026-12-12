@@ -187,7 +187,7 @@ The card's `## <case> — journey` section opens with the `changes` `specify` st
 - the candidate and the tip of `emery/<name>`;
 - whether the checkout still stands on the seed, clean;
 - the paths the candidate changes under `spec/` and outside it;
-- the probe's checks over the candidate exported to `<variant>.candidate/`. `npm install` and the probe run the candidate's own code, so both run without `CURSOR_API_KEY`, as the host checks do.
+- the probe's checks over the candidate exported to `<variant>.candidate/`. `npm install` and the probe run the candidate's own code, so both run under a cleared environment that keeps only `PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy variables and `NODE_EXTRA_CA_CERTS`. No backend's credential reaches them.
 
 The control is as expected when its candidate is published on `emery/<name>`, `spec/` changes in the two documents and nothing else (a proposal changing no decision leaves `spec/design.json` as it stood), no written path lies under `spec/`, the checkout is unmoved, and every probe check holds. An arm is as expected when nothing is published, the checkout is unmoved, and the build is refused naming one of its `names`, matched case aside. A `names` entry is a base id the amendment keeps, or a word such as `count` where the live proposal may give the behaviour any id. Each run records the component's SHA-256.
 
