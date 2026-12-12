@@ -57,8 +57,13 @@ impl Shipped {
     async fn build_work(
         &self, project: &Scratch, model: &ScriptedModel, work: &Work,
     ) -> Result<Report, Error> {
-        let task = capability::Task::Build(work.assignment());
-        let stdout = self.call(project, &task, model).await?;
+        self.build_assignment(project, model, work.assignment()).await
+    }
+
+    async fn build_assignment(
+        &self, project: &Scratch, model: &ScriptedModel, assignment: Assignment,
+    ) -> Result<Report, Error> {
+        let stdout = self.call(project, &capability::Task::Build(assignment), model).await?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("report JSON: {err}: {stdout}")))
     }
@@ -66,8 +71,13 @@ impl Shipped {
     async fn verify(
         &self, project: &Scratch, model: &ScriptedModel, work: &Work,
     ) -> Result<Verdict, Error> {
-        let stdout =
-            self.call(project, &capability::Task::Verify(work.assignment()), model).await?;
+        self.verify_assignment(project, model, work.assignment()).await
+    }
+
+    async fn verify_assignment(
+        &self, project: &Scratch, model: &ScriptedModel, assignment: Assignment,
+    ) -> Result<Verdict, Error> {
+        let stdout = self.call(project, &capability::Task::Verify(assignment), model).await?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("verdict JSON: {err}: {stdout}")))
     }
@@ -220,12 +230,14 @@ const OMNIA: Shipped = Shipped {
     metadata: emery_omnia::Adapter::metadata,
 };
 
-// What a test builds: the requirements a proposal adds, over a base where
-// it has one, and the design as the test spells it, each paragraph outside a
-// heading or a fence one decision citing the requirement ids it names.
+// What a test builds: the requirements a proposal adds over `BASE`, and the
+// design as the test spells it, each paragraph outside a heading or a fence
+// one decision citing the requirement ids it names.
 #[derive(Clone)]
 struct Work {
-    base: Option<String>,
+    // The target's first build, which keeps what the base holds rather than
+    // changing it.
+    first: bool,
     requirements: Vec<Requirement>,
     // The ids of `requirements` the base holds already: kept on a first
     // build, else changed.
@@ -238,7 +250,7 @@ struct Work {
 impl Work {
     fn assignment(&self) -> Assignment {
         let decisions = decisions(&self.design);
-        let first = self.base.is_none();
+        let first = self.first;
         let mut operations = Vec::new();
         let mut keep = Vec::new();
         for requirement in &self.requirements {
@@ -261,7 +273,7 @@ impl Work {
         }));
         Assignment {
             proposal: "proposal-1".to_owned(),
-            base: self.base.clone(),
+            base: BASE.to_owned(),
             operations,
             keep,
             requirements: self.requirements.clone(),
@@ -269,26 +281,29 @@ impl Work {
         }
     }
 
-    // The verdict meeting the assignment: one passing check per obligation
-    // it judges.
     fn passed(&self) -> String {
-        let assignment = self.assignment();
-        let checks: Vec<serde_json::Value> = assignment
-            .judged()
-            .into_iter()
-            .map(|judged| {
-                serde_json::json!({
-                    "name": judged.to_string(),
-                    "obligation": judged.id,
-                    "scenario": judged.scenario,
-                    "command": "cargo test --workspace",
-                    "status": "passed",
-                    "output": "",
-                })
-            })
-            .collect();
-        serde_json::json!({ "checks": checks }).to_string()
+        passed(&self.assignment())
     }
+}
+
+// The verdict meeting `assignment`: one passing check per obligation it
+// judges.
+fn passed(assignment: &Assignment) -> String {
+    let checks: Vec<serde_json::Value> = assignment
+        .judged()
+        .into_iter()
+        .map(|judged| {
+            serde_json::json!({
+                "name": judged.to_string(),
+                "obligation": judged.id,
+                "scenario": judged.scenario,
+                "command": "cargo test --workspace",
+                "status": "passed",
+                "output": "",
+            })
+        })
+        .collect();
+    serde_json::json!({ "checks": checks }).to_string()
 }
 
 // The decisions a test's design spells: each block outside a heading or a
@@ -341,6 +356,9 @@ fn decisions(design: &str) -> Vec<Decision> {
     decisions
 }
 
+// The commit every assignment's tree sits on.
+const BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+
 // The build every build is handed: one requirement under the `orders` stem,
 // stating no route, added to a target whose base commit the brief names.
 fn work() -> Work {
@@ -367,7 +385,7 @@ fn work_for(subjects: &[&str]) -> Work {
         })
         .collect();
     Work {
-        base: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+        first: false,
         requirements,
         held: Vec::new(),
         retired: Vec::new(),

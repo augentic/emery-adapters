@@ -15,6 +15,7 @@
   - [How `--build` stages and runs](#how---build-stages-and-runs)
   - [Toolchain requirements and worker grants](#toolchain-requirements-and-worker-grants)
   - [How the runner grades a build (`run-N.fidelity.md`)](#how-the-runner-grades-a-build-run-nfidelitymd)
+  - [A journey case (`[journey]`)](#a-journey-case-journey)
 - [Reference comparison](#reference-comparison)
   - [Structural measures](#structural-measures)
   - [Black-box fixture oracle](#black-box-fixture-oracle)
@@ -120,7 +121,7 @@ Passing `--build [--target <node|omnia>] [case|adapter..]` extends each `emery s
 ### How `--build` stages and runs
 
 1. **Isolated target per run:** Run `N` proposes for its own new target `run-N`, so its build starts from an empty tree.
-2. **Build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` in a throwaway repository beneath `.emery/vcs/worktrees/` (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.2.0) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed pair under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+2. **Build (`emery build`):** `emery build --config emery.toml` runs `Task::Init` in a throwaway repository beneath `.emery/vcs/worktrees/` (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed pair under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
 3. **What stands after:** Nothing publishes the candidate or moves a result branch yet ([emery#424](https://github.com/augentic/emery/issues/424)). A build whose verdict passes removes its throwaway repository, candidate and all. A failed verification leaves both and names them in its failure envelope.
 
 ### Toolchain requirements and worker grants
@@ -159,6 +160,41 @@ Because `covered` record IDs and the verdict's checks are reported by the model'
    - **Probe routes:** Lists the HTTP routes each part's `handlers()` registers (`.route(<path>, <method>(<handler>))`) and flags any route whose stem has no requirement carrying an HTTP trigger as a **probe**.
 
 The host checks run only where a candidate stands: a build whose verdict failed. A passing build's candidate is discarded with its throwaway repository, so its row carries the envelope's readings and `—` in the host columns until emery#424 publishes candidates.
+
+### A journey case (`[journey]`)
+
+A case whose `expected.toml` carries a `[journey]` table amends a target that already holds code and a pair, rather than specifying a new one three times. It runs under `--build` through `node` alone, and replaces the specify runs for that case. Under other flags, a journey the command names is refused, and one that an adapter's name or no name selects is skipped with a notice:
+
+```toml
+[journey]
+target = "evals/cases/order-export/target"   # the target's first commit, `spec/` among it
+name = "orders"                              # the target, and its result branch `emery/orders`
+probe = "evals/cases/order-export/probe.mjs" # `node probe.mjs <tree>` prints the checks it judged
+
+[[journey.arm]]
+name = "csv-live"
+instruction = "evals/cases/order-export/arms/csv-live.md"  # appended to `build.md`
+names = ["REQ-001"]                                        # the refusal names one of these
+```
+
+The proposal is specified once, in a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` naming the target are committed as the seed. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery specify --config .scratch/changes/first.toml` and `emery show amendment` there. Each variant then copies that project whole, Git and engine state included, to `<variant>/` and runs `emery build`, so every variant builds the same proposal. The logs sit beside each project as `<project>.specify.*`, `<project>.amendment.*`, and `<project>.build.*`, since a file in the checkout would leave it unsealed for the build.
+
+The `control` run builds through the shipped component (`EMERY_NODE_WASM`). Each arm builds through `node` rebuilt with its `instruction` appended to `adapters/node/prose/build.md`. The arm is built from a snapshot of this tree, uncommitted changes included, in a detached worktree under `target/eval/arms/`, so the arm differs from the shipped adapter by that one section. An arm's name is kebab-case and none of `control`, `proposal`, `worktree`, or `target`, the directories the runner makes beside an arm's. `EVAL_ARMS=csv-live,wrong-count` selects arms, and `EVAL_ARMS=` runs the control alone. The verify turn can read `build.md` through its reference tools, so an arm's instruction is visible to it.
+
+The card's `## <case> — journey` section opens with the `changes` `specify` staged and the amendment it printed, then reads each variant back by commit:
+
+- the build's envelope, or its refusal and the checks it names;
+- the candidate and the tip of `emery/<name>`;
+- whether the checkout still stands on the seed, clean;
+- the paths the candidate changes under `spec/` and outside it;
+- the probe's checks over the candidate exported to `<variant>.candidate/`. `npm install` and the probe run the candidate's own code, so both run without `CURSOR_API_KEY`, as the host checks do.
+
+The control is as expected when its candidate is published on `emery/<name>`, `spec/` changes in the two documents and nothing else (a proposal changing no decision leaves `spec/design.json` as it stood), no written path lies under `spec/`, the checkout is unmoved, and every probe check holds. An arm is as expected when nothing is published, the checkout is unmoved, and the build is refused naming one of its `names`, matched case aside. A `names` entry is a base id the amendment keeps, or a word such as `count` where the live proposal may give the behaviour any id. Each run records the component's SHA-256.
+
+```bash
+cargo build -p emery-intent -p emery-documentation -p emery-node --target wasm32-wasip3 --release
+EVAL_RUNS=1 cargo run -p evals -- --build order-export
+```
 
 ---
 
@@ -377,6 +413,7 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 | [`orders-broker`](cases/orders-broker/expected.toml) | Two ADRs naming Confluent Kafka and KeyVault alongside TypeScript code with vendor-named identifiers. | `leaks = 0`; vendor choices recorded as `decision` claims; secret surface stemmed as `secrets`. |
 | [`nestjs-pair`](cases/nestjs-pair/expected.toml) | `nestjs-docs` combined with the 177-module `nestjs-boilerplate` codebase. | 14 shared behaviors, 3 doc-only behaviors. |
 | [`train-pair`](cases/train-pair/expected.toml) | Multi-repo pipeline combining the SOAP `connector` and Kafka `train` services into one specification. | `inbound` and `train-update` stems. |
+| [`order-export`](cases/order-export/expected.toml) | A [journey](#a-journey-case-journey): emery's RFC 0001 order-export seed in `node`'s layout, amended by an inline intent and a design note, built through `node` and four wrong-build arms. | The control publishes CSV retired, JSON counted, and permission kept; each arm is refused. |
 
 ### Fetching vendored fixtures
 

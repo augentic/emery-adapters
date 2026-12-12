@@ -89,13 +89,13 @@ emery-sdk = "0.39.0"
 
 omnia = { version = "0.39.0", default-features = false, features = ["jit"] }
 omnia-sdk = { version = "0.39.0", default-features = false }
-omnia-template = { git = "https://github.com/augentic/omnia-exemplar", tag = "v0.2.0" }
+omnia-template = { git = "https://github.com/augentic/omnia-exemplar" }
 omnia-test = { version = "0.39.0", default-features = false }
 omnia-wasi-model = "0.39.0"
 omnia-wasi-otel = "0.39.0"
 
 [patch.crates-io]
-emery-sdk = { git = "https://github.com/augentic/emery", branch = "main" }
+emery-sdk = { git = "https://github.com/augentic/emery" }
 
 [profile.release]
 lto = true

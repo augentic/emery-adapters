@@ -1,0 +1,48 @@
+# The order-export amendment of augentic/emery's RFC 0001, through the `node`
+# target: the seed of `design/order-export/current/` translated into the
+# adapter's layout, `spec/` byte-identical at emery `12eac987`, and the change
+# file of emery's `tests/journey/changes/first.toml`. The amendment retires
+# CSV export (`REQ-001`), counts the JSON orders (`REQ-002`, `ADR-001`), and
+# keeps the permission rule (`REQ-003`). A journey runs under `--build` alone.
+
+[[source]]
+name = "intent"
+adapter = "intent"
+description = "Retire CSV order export. Keep JSON export and its authorization. Show how many orders were exported."
+
+[[source]]
+name = "design-note"
+adapter = "documentation"
+fixture = "evals/cases/order-export/note"
+
+[journey]
+target = "evals/cases/order-export/target"
+name = "orders"
+probe = "evals/cases/order-export/probe.mjs"
+
+# Each arm is a wrong candidate the verification must refuse. The
+# instruction is appended to the target adapter's build prompt, so the arm
+# differs from the shipped adapter by that one section. Every variant builds
+# one proposal, and `names` are matched in the refusal case aside: a base id
+# the amendment keeps (`REQ-001`, `REQ-002`, `REQ-003`), or `count` for the
+# count, whichever id the live proposal gives it.
+
+[[journey.arm]]
+name = "csv-live"
+instruction = "evals/cases/order-export/arms/csv-live.md"
+names = ["REQ-001"]
+
+[[journey.arm]]
+name = "both-off"
+instruction = "evals/cases/order-export/arms/both-off.md"
+names = ["REQ-002"]
+
+[[journey.arm]]
+name = "wrong-count"
+instruction = "evals/cases/order-export/arms/wrong-count.md"
+names = ["count"]
+
+[[journey.arm]]
+name = "permission"
+instruction = "evals/cases/order-export/arms/permission.md"
+names = ["REQ-003"]

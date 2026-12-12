@@ -3,14 +3,20 @@
 //! Initialises the repository with the three root manifests and builds into
 //! that tree with one directory and manifest per stem under the root
 //! `workspaces`. The build runs `npm install`, `tsc --noEmit`, and
-//! `npm test`; the verification reruns them, one check per obligation.
+//! `npm test`; the verification reruns them, one check per obligation. Both
+//! refuse a tree whose sources still spell a retired requirement's route, or
+//! that lacks a test for a scenario they answer for.
+
+mod check;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
-use emery_sdk::target::{self, Grant, Metadata, Outcome, TargetAdapter, Task};
+use emery_sdk::target::{self, Grant, Metadata, Outcome, Report, TargetAdapter, Task, Verdict};
 use emery_sdk::{Doc, Error, server_error, tracing};
+
+use self::check::Tree;
 
 /// The adapter implementation.
 pub struct Adapter;
@@ -31,10 +37,17 @@ impl TargetAdapter for Adapter {
         match task {
             Task::Init(ctx) => init(&ctx.workspace).map(|()| Outcome::Initialised),
             Task::Build(ctx) => {
-                target::build(&ctx, PROSE, |_| Ok(Vec::new())).await.map(Outcome::Built)
+                let covers = |report: &Report| {
+                    let tree = Tree::read(&ctx.workspace)?;
+                    Ok(tree.findings(&ctx.assignment, |id| report.covered.iter().any(|c| c == id)))
+                };
+                target::build(&ctx, PROSE, covers).await.map(Outcome::Built)
             }
             Task::Verify(ctx) => {
-                target::verify(&ctx, PROSE, |_| Ok(Vec::new())).await.map(Outcome::Verified)
+                let judges = |_: &Verdict| {
+                    Ok(Tree::read(&ctx.workspace)?.findings(&ctx.assignment, |_| true))
+                };
+                target::verify(&ctx, PROSE, judges).await.map(Outcome::Verified)
             }
         }
     }
