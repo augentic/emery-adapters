@@ -100,7 +100,7 @@ fn check_verdict(verdict: &Verdict, assignment: &Assignment) {
 fn first() -> Assignment {
     Assignment {
         proposal: "proposal-1".to_owned(),
-        base: None,
+        base: "89abcdef0123456789abcdef0123456789abcdef".to_owned(),
         operations: vec![
             Operation::Add {
                 id: "REQ-001".to_owned(),
@@ -126,7 +126,7 @@ fn first() -> Assignment {
 fn amended() -> Assignment {
     Assignment {
         proposal: "proposal-2".to_owned(),
-        base: Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         operations: vec![Operation::Add {
             id: "REQ-002".to_owned(),
         }],

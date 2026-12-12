@@ -1005,12 +1005,14 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "emery-adapter"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery?branch=main#7f76a64dbd5ee43c1dd2f77eb96380c5f48517ad"
+source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
 dependencies = [
+ "hex",
  "omnia-sdk",
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "strum 0.28.0",
  "wit-bindgen 0.64.0",
 ]
@@ -1057,7 +1059,7 @@ dependencies = [
 [[package]]
 name = "emery-lexicon"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery?branch=main#7f76a64dbd5ee43c1dd2f77eb96380c5f48517ad"
+source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
 
 [[package]]
 name = "emery-node"
@@ -1079,7 +1081,7 @@ dependencies = [
 [[package]]
 name = "emery-prose"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery?branch=main#7f76a64dbd5ee43c1dd2f77eb96380c5f48517ad"
+source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
 
 [[package]]
 name = "emery-python"
@@ -1094,7 +1096,7 @@ dependencies = [
 [[package]]
 name = "emery-sdk"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery?branch=main#7f76a64dbd5ee43c1dd2f77eb96380c5f48517ad"
+source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
 dependencies = [
  "anyhow",
  "emery-adapter",
@@ -1147,7 +1149,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2523,7 +2525,7 @@ dependencies = [
 [[package]]
 name = "omnia-template"
 version = "0.2.0"
-source = "git+https://github.com/augentic/omnia-exemplar?tag=v0.2.0#1a92c6c4f604c47b324e07d4e9e45eef6f69be15"
+source = "git+https://github.com/augentic/omnia-exemplar#d46af0cf458985f0110eb37bd333748be879985b"
 
 [[package]]
 name = "omnia-test"
@@ -3417,7 +3419,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3910,7 +3912,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3978,7 +3980,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4494,10 +4496,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5680,7 +5682,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

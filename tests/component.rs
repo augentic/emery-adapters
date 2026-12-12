@@ -22,8 +22,7 @@ const BRIEF: &str = "Let users reset passwords by email.";
 const CLAIM: &str =
     r#"{"claims":[{"kind":"requirement","id":"orders.create","statement":"Creates an order."}]}"#;
 
-const REPORT: &str =
-    r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts"]}"#;
+const REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
 const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
 // The handler and test markers the omnia adapter scaffolds for the assignment
 // the driver hands it, and the bodies the scripted turn puts in their place.
@@ -302,14 +301,19 @@ async fn emery_python() {
 }
 
 // The init scaffolds the root manifests in the lent tree with no turn, the
-// build writes the mount through `write_files`, its turns carry the worker
-// grant, and its report and the verdict lift back to the driver.
+// build writes the mount through `write_files`, a test titled for the
+// requirement's scenario among it, its turns carry the worker grant, and its
+// report and the verdict lift back to the driver.
 #[tokio::test]
 async fn emery_node() {
     let project = scratch();
     let written = write_files([
         File::new("src/orders/index.ts", "export function createOrder() {}\n"),
         File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
+        File::new(
+            "test/orders.test.ts",
+            "test(\"REQ-001 scenario 1: an order placed with an item is answered\", () => {});\n",
+        ),
     ]);
     let model = ScriptedModel::answering([REPORT, PASSED]).calling(0, [written]);
 
@@ -321,7 +325,7 @@ async fn emery_node() {
     )
     .await;
 
-    for path in ["src/orders/index.ts", "src/index.ts"] {
+    for path in ["src/orders/index.ts", "src/index.ts", "test/orders.test.ts"] {
         assert!(project.read(path).is_some(), "the tree holds `{path}` written through the lend");
     }
     assert_eq!(

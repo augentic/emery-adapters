@@ -64,7 +64,7 @@ Located under `adapters/{documentation,intent,typescript,python}` (crate name `e
 Located under `adapters/{node,omnia}` (crate name `emery-<kind>`):
 
 - `src/lib.rs`: Declares `pub struct Adapter` implementing `emery_sdk::target::TargetAdapter` (`metadata` returning the owned `Grant`s the build and verify turns' worker reaches, and `run` over `Task::Init`, `Task::Build`, and `Task::Verify`, each build and verification carrying the proposal's `Assignment`), `pub static PROSE`, and `emery_sdk::export_target!(Adapter)` on `wasm32`.
-- Scaffolding and syntax checks (`omnia`): `adapters/omnia` scaffolds the workspace template from [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.2.0) during `Task::Init`, lays the Rust skeleton of each assigned requirement the tree's code does not hold yet (`src/scaffold.rs`) before `Task::Build`, and validates the resulting syntax tree with `syn` (`src/tree.rs`) on every build and verify turn.
+- Scaffolding and syntax checks (`omnia`): `adapters/omnia` scaffolds the workspace template from [`omnia-template`](https://github.com/augentic/omnia-exemplar) during `Task::Init`, lays the Rust skeleton of each assigned requirement the tree's code does not hold yet (`src/scaffold.rs`) before `Task::Build`, and validates the resulting syntax tree with `syn` (`src/tree.rs`) on every build and verify turn.
 - `prose/`: Embedded Markdown prompts (`build.md`, `verify.md`, and `references/`).
 
 ### Test harness, examples, and evals

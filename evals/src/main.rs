@@ -23,6 +23,7 @@ mod card;
 mod case;
 mod fidelity;
 mod grade;
+mod journey;
 mod reference;
 mod run;
 mod stage;
@@ -223,13 +224,18 @@ impl Settings {
     // every case names it by, replacing the last run's, and answers the
     // reference: the store serves the file before any registry is asked.
     fn stage_component(&self, adapter: &str) -> io::Result<String> {
-        let reference = Self::reference(adapter);
+        self.stage_file(adapter, self.component(adapter)?)
+    }
+
+    // Stages the component at `path` under `adapter`'s `eval:` reference, as
+    // `stage_component` does: a journey's arm in place of the adapter's own.
+    fn stage_file(&self, adapter: &str, path: &Path) -> io::Result<String> {
         fs::create_dir_all(&self.store)?;
         fs::copy(
-            self.component(adapter)?,
+            path,
             self.store.join(format!("eval_{adapter}@{}.wasm", env!("CARGO_PKG_VERSION"))),
         )?;
-        Ok(reference)
+        Ok(Self::reference(adapter))
     }
 
     // The `eval:` reference every case names `adapter` by.
@@ -352,28 +358,22 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("CARGO_MANIFEST_DIR: no parent directory")?;
-    let Args {
-        filter,
-        facts_only,
-        build,
-        oracle,
-        target,
-    } = Args::parse(env::args().skip(1))?;
-    let cases = cases(root, &filter)?;
+    let args = Args::parse(env::args().skip(1))?;
+    let cases = cases(root, &args.filter)?;
     if cases.is_empty() {
         return Err(format!("no case under `{CASES}` matches").into());
     }
     let eval_dir = root.join("target/eval");
 
     // the oracle alone needs no binary, no component, and no model
-    if let Some(card) = oracle {
+    if let Some(card) = &args.oracle {
         for case in &cases {
             let Some(reference) = Reference::locate(root, case.expected.reference.as_deref())
             else {
                 eprintln!("eval: case `{}` names no reference; nothing driven", case.name);
                 continue;
             };
-            let project = eval_dir.join(&card).join(&case.name);
+            let project = eval_dir.join(card).join(&case.name);
             let (file, text) = self::oracle(&project, &reference)?;
             print!("{text}");
             eprintln!("eval: `{}` oracle at {}", case.name, file.display());
@@ -381,9 +381,14 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let adapters: BTreeSet<&str> = cases.iter().flat_map(|case| case.expected.adapters()).collect();
-    let settings = Settings::from_env(root, &adapters, target, build)?;
-    if facts_only {
+    let (journeys, cases) = args.journeys(cases)?;
+    if journeys.is_empty() && cases.is_empty() {
+        return Err(format!("no case under `{CASES}` runs under these flags").into());
+    }
+    let adapters: BTreeSet<&str> =
+        journeys.iter().chain(&cases).flat_map(|case| case.expected.adapters()).collect();
+    let settings = Settings::from_env(root, &adapters, args.target, args.build)?;
+    if args.facts_only {
         for case in &cases {
             let project = stage(&eval_dir.join("facts"), case, &settings)?;
             let text = facts(&project, &settings, case)?;
@@ -394,10 +399,15 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // run and grade every case, each run climbing the ladder while the cap
-    // is what fails it
     let started = now();
     let card_name = started.replace(':', "-");
+    let mut journeys_text = String::new();
+    for case in &journeys {
+        journeys_text.push_str(&journey::journey(&eval_dir.join(&card_name), &settings, case)?);
+    }
+
+    // run and grade every case, each run climbing the ladder while the cap
+    // is what fails it
     let mut reports = Vec::with_capacity(cases.len());
     for case in &cases {
         eprintln!("eval: case `{}`", case.name);
@@ -429,7 +439,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
         reports.push(Report { case, runs });
     }
 
-    write_scorecard(&eval_dir, &settings, &reports, &started, &card_name)
+    write_scorecard(&eval_dir, &settings, &reports, &journeys_text, &started, &card_name)
 }
 
 // What the command line asks for: the cases or adapters named, and the
@@ -495,6 +505,26 @@ impl Args {
             oracle,
             target: target.unwrap_or_default(),
         })
+    }
+
+    // Splits the journeys from `cases`, the journeys first. A journey runs
+    // under `--build` through `node` alone: under other flags, one the
+    // command names is refused, and one an adapter's name or no name
+    // selected is skipped, as a case lacking its fixture is.
+    fn journeys(&self, cases: Vec<Case>) -> Result<(Vec<Case>, Vec<Case>), String> {
+        const MODE: &str = "runs under `--build` through `node`";
+        let (journeys, cases): (Vec<Case>, Vec<Case>) =
+            cases.into_iter().partition(|case| case.expected.journey.is_some());
+        if self.build && self.target == Target::Node {
+            return Ok((journeys, cases));
+        }
+        if let Some(named) = journeys.iter().find(|case| self.filter.contains(&case.name)) {
+            return Err(format!("case `{}` is a journey, which {MODE}", named.name));
+        }
+        for case in &journeys {
+            eprintln!("eval: `{}` skipped, a journey {MODE}", case.name);
+        }
+        Ok((Vec::new(), cases))
     }
 }
 
@@ -564,9 +594,14 @@ fn attempt(
 }
 
 fn write_scorecard(
-    eval_dir: &Path, settings: &Settings, reports: &[Report<'_>], started: &str, card_name: &str,
+    eval_dir: &Path, settings: &Settings, reports: &[Report<'_>], journeys: &str, started: &str,
+    card_name: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let card = scorecard(settings, reports, started, card_name);
+    let mut card = scorecard(settings, reports, started, card_name);
+    if !journeys.is_empty() {
+        card.push('\n');
+        card.push_str(journeys);
+    }
     let out = eval_dir.join(format!("{card_name}.md"));
     fs::write(&out, &card)?;
     print!("{card}");

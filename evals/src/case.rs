@@ -13,6 +13,16 @@ use crate::stage::skipped_entry;
 
 pub const CASES: &str = "evals/cases";
 
+// The directories the runner makes where an arm's name makes one: the
+// journey's run through the shipped target adapter and its one proposal
+// beside each arm's run, and the worktree and Cargo target directory beside
+// each arm's component. No arm may take one.
+pub const CONTROL: &str = "control";
+pub const PROPOSAL: &str = "proposal";
+pub const ARM_WORKTREE: &str = "worktree";
+pub const ARM_TARGET: &str = "target";
+const HELD: &[&str] = &[CONTROL, PROPOSAL, ARM_WORKTREE, ARM_TARGET];
+
 pub struct Case {
     pub name: String,
     pub expected: Expected,
@@ -42,6 +52,46 @@ pub struct Expected {
     // repository root, which a build through `omnia` is compared with and
     // whose recorded fixtures the built guest is driven through
     pub reference: Option<String>,
+    // an amendment of a seeded target, built by the target adapter and by
+    // each wrong-build arm, in place of the specify runs graded above
+    pub journey: Option<Journey>,
+}
+
+// One amendment of a target seeded from `target`: the case's sources are
+// the change file `specify` reads, and `probe` judges each candidate over
+// loopback HTTP. Every path is relative to the repository root.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Journey {
+    // the tree the target's first commit holds, `spec/` among it
+    pub target: String,
+    // the target's name, which its result branch `emery/<name>` carries
+    pub name: String,
+    pub probe: String,
+    #[serde(default, rename = "arm")]
+    pub arms: Vec<Arm>,
+}
+
+// A deliberately wrong build: the target adapter built with `instruction`
+// appended to its build prompt, whose candidate verification must refuse,
+// naming one of `names`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arm {
+    pub name: String,
+    pub instruction: String,
+    pub names: Vec<String>,
+}
+
+impl Arm {
+    // Whether the name is one directory's: lowercase words and digits joined
+    // by single hyphens, so it holds no separator and climbs no path.
+    fn named_plainly(&self) -> bool {
+        self.name.split('-').all(|word| {
+            !word.is_empty()
+                && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+    }
 }
 
 impl Expected {
@@ -54,6 +104,7 @@ impl Expected {
             .iter()
             .filter_map(|source| source.fixture.as_deref())
             .chain(self.reference.as_deref())
+            .chain(self.journey.as_ref().map(|journey| journey.target.as_str()))
     }
 
     // The source an item names, or the case's one source when it names none.
@@ -82,6 +133,30 @@ impl Expected {
                 "names `reference = \"{reference}\"`, which is not a path relative to the \
                  repository root"
             ));
+        }
+        if let Some(journey) = &self.journey {
+            let mut arms = BTreeSet::new();
+            for arm in &journey.arms {
+                if arm.names.is_empty() {
+                    return Err(format!("arm `{}` names no id its refusal must name", arm.name));
+                }
+                if !arm.named_plainly() {
+                    return Err(format!(
+                        "arm `{}` is not a kebab-case name, which its run's directory takes",
+                        arm.name
+                    ));
+                }
+                if HELD.contains(&arm.name.as_str()) {
+                    return Err(format!(
+                        "arm `{}` takes the name of a directory the runner makes: {}",
+                        arm.name,
+                        HELD.join(", ")
+                    ));
+                }
+                if !arms.insert(arm.name.as_str()) {
+                    return Err(format!("arm `{}` is named twice", arm.name));
+                }
+            }
         }
         let mut names = BTreeSet::new();
         for source in &self.sources {

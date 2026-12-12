@@ -85,7 +85,7 @@ fn judged_by(verdict: &Verdict) -> Assignment {
     }
     Assignment {
         proposal: "worked".to_owned(),
-        base: None,
+        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         operations: requirements
             .iter()
             .map(|requirement| Operation::Add {

@@ -47,8 +47,8 @@ A target adapter implements the `target-adapter` world (`metadata` and `run` ove
 
 | Crate | Target output | Layout and verification |
 | --- | --- | --- |
-| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per stem under `src/<stem>/` with `node:test` suites under `test/`. Verifies with `npm install`, `npx tsc --noEmit`, and `npm test`. |
-| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar/tree/v0.2.0) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
+| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per stem under `src/<stem>/` with `node:test` suites under `test/`. Verifies with `npm install`, `npx tsc --noEmit`, and `npm test`. At both turns, refuses a tree whose sources still spell a retired requirement's route, or that lacks a test titled `<id> scenario <n>:` in a `*.test.ts` file for a scenario the turn answers for. |
+| `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
 
 ## Rust test loop
 

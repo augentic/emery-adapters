@@ -2,6 +2,7 @@ mod build;
 mod case;
 mod fidelity;
 mod grade;
+mod journey;
 mod reference;
 mod run;
 
