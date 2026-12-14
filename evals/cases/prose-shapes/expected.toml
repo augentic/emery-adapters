@@ -1,0 +1,57 @@
+# The documentation has line anchors. The inline brief has none: check
+# its accepted claims in run-N.evidence-brief-*.json against the table in
+# evals/cards/order-export.md, not the proposed design's decision count.
+
+[[source]]
+name = "docs"
+adapter = "documentation"
+fixture = "evals/cases/prose-shapes/fixture"
+stems = ["receipts"]
+
+[[source.surface]]
+entry = "receipts.md"
+stem = "receipts"
+
+[[source]]
+name = "brief"
+adapter = "intent"
+description = "Show the refund reason in a string field called reasonText. The existing refund reference field must be named refundRef. Refuse a second refund with 409. Send each approved refund to the ledger in Protobuf format."
+stems = ["refunds"]
+
+[[requirement]]
+source = "docs"
+stem = "receipts"
+anchor = "receipts.md#L3"
+gloss = "Show the tax paid in taxCents"
+
+[[decision]]
+source = "docs"
+anchor = "receipts.md#L3"
+gloss = "The taxCents field is an integer"
+
+[[decision]]
+source = "docs"
+anchor = "receipts.md#L5"
+gloss = "The receipt reference field is named receiptRef"
+
+[[absent]]
+source = "docs"
+anchor = "receipts.md#L5"
+gloss = "Naming the existing field adds no behaviour"
+
+[[requirement]]
+source = "docs"
+stem = "receipts"
+anchor = "receipts.md#L7"
+gloss = "A missing receipt returns 404"
+
+[[requirement]]
+source = "docs"
+stem = "receipts"
+anchor = "receipts.md#L9"
+gloss = "Send each issued receipt to the archive"
+
+[[decision]]
+source = "docs"
+anchor = "receipts.md#L9"
+gloss = "Encode archived receipts as Avro"
