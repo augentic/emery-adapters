@@ -15,7 +15,7 @@ stem = "receipts"
 [[source]]
 name = "brief"
 adapter = "intent"
-description = "Show the refund reason in a string field called reasonText. The existing refund reference field must be named refundRef. Refuse a second refund with 409. Send each approved refund to the ledger in Protobuf format."
+description = "Show the refund reason in a string field called reasonText. The existing refund reference field must be named refundRef. Refuse a second refund with 409. Send each approved refund to the ledger in Protobuf format. Keep the YAML refund export as it is."
 stems = ["refunds"]
 
 [[requirement]]
@@ -55,3 +55,9 @@ gloss = "Send each issued receipt to the archive"
 source = "docs"
 anchor = "receipts.md#L9"
 gloss = "Encode archived receipts as Avro"
+
+[[requirement]]
+source = "docs"
+stem = "receipts"
+anchor = "receipts.md#L11"
+gloss = "Customers can still print the HTML receipt page, with no decision"

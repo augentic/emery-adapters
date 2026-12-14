@@ -36,7 +36,7 @@ Quote a passage that fixes an interface's shape as a `decision`, even outside a 
 - **Shape alone:** `The currency field is named currencyCode.` is a `decision` alone.
 - **Behaviour and shape:** keep the exact field names, types and formats in the `requirement` too. The technology rule above takes precedence: for `Each invoice is published as Protobuf.`, the `requirement` is `Each invoice is published.` Only the `decision` names Protobuf.
 - **Outcome:** `An expired link is refused with 410.` is a `requirement`. The status code alone calls for no `decision`.
-- **Named feature:** a format that only names a behaviour the service already offers fixes no shape. `CSV order export is retired.` is a `retire` and `JSON export stays as it is.` a `requirement`, each keeping the feature's name as the docs spell it, and neither is a `decision`.
+- **Named feature:** a format that only names a behaviour the service already offers fixes no shape. `The PDF invoice download is withdrawn.` is a `retire` and `The XML price feed stays as it is.` a `requirement`, each keeping the feature's name as the docs spell it, and neither is a `decision`.
 
 A requirement's statement is the rule whole. A sentence that qualifies the one before it — which cases succeed, which are refused, a value or a threshold — is part of that requirement's statement, however many sentences the paragraph spends on it: never a second requirement under the same stem, and never a criterion, which is what the docs list beneath the rule, not what they state in its own paragraph. Cut the statement at its first sentence and the condition that tells this source from another is lost to reconciliation, which compares statements alone.
 

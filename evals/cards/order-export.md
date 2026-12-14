@@ -70,6 +70,9 @@ For each run, read `run-N.evidence-{docs,brief}-*.json` under `target/eval/<card
 | Shape alone | `receiptRef` | `refundRef` | Decision only |
 | Refusal | `404` | `409` | Requirement only, including the status |
 | Delivery format | Archive in Avro | Ledger in Protobuf | Requirement stating delivery by role and decision naming the format |
+| Named feature | HTML receipt page kept | YAML export kept | Requirement keeping the format's name, and no decision |
+
+The named-feature row was added after card `03-27-52Z`, under review, so the boundary is tested on wording neither prompt uses.
 
 Report each row per source across all three runs, with `leaks = 0` and no requirement at `receipts.md#L5`. A missing evidence file is not a pass.
 
@@ -95,8 +98,22 @@ Engine `emery` built from augentic/emery `12eac987`, `composer-2.5`, `emery-node
 | Refusal | requirement alone with `404` 3/3 | requirement alone with `409` 3/3 |
 | Delivery format | requirement by role, decision naming Avro 3/3 | requirement by role, decision naming Protobuf 3/3 |
 
+**Under review, the named-feature examples moved off the eval's wording.** The fixed prompts taught the case with `Retire CSV order export.` and `Keep JSON export.`, the order-export brief's own sentences, so `03-27-52Z` could not tell the rule from a copied answer. Both prompts now use a PDF invoice download and an XML price feed (`documentation` sha256 `786f7daa…`, `intent` `dcd47090…`), and `prose-shapes` gained the named-feature row in HTML and YAML. A first attempt at that row withdrew the HTML page, which the engine refused as `retire-unmatched` (card `03-47-25Z`), since the case specifies a new target with nothing standing to withdraw; the row now keeps the page.
+
+**Card `2026-12-14T03-44-17Z` (reviewed prompts): every prediction holds again.** `intent` answered no `decision` (a `retire` for `orders.csv-export`, `requirement`s for `orders.json-export` and `orders.export-count`). `design-note` answered the `decision` and the `requirement` at `note.md#L1`. The proposal stages the same 4 changes, the proposed `ADR-001` reading `Return a JSON object with an orders array. Return the count as an integer named orderCount alongside orders.` `11dc69b7` publishes on `emery/orders` with `spec/design.json` and `spec/spec.json` changed, covered 5 of 5, and 5 of 5 probe checks held.
+
+**Card `2026-12-14T03-49-49Z` (`prose-shapes`, 3 runs, reviewed prompts).** Every run exited 0, `leaks` 0, requirement recall 4/4, decision recall 3/3, no requirement at `receipts.md#L5`.
+
+| Row | `docs` | `brief` |
+| --- | --- | --- |
+| Behaviour and shape | 3/3, `taxCents` and `integer` in both claims | 3/3 |
+| Shape alone | decision alone 3/3 | decision alone 3/3 |
+| Refusal | requirement alone with `404` 3/3 | requirement alone with `409` 3/3 |
+| Delivery format | requirement by role, Avro in the decision alone 3/3 | requirement by role, Protobuf in the decision alone 3/3 |
+| Named feature | requirement keeping `HTML`, no decision 3/3 | 2/3 (run 1: a `decision` of `Keep the YAML refund export as it is.` beside a requirement that dropped `YAML`) |
+
 ### What it decides
 
-- **The change ships.** P1, P2, and P3 hold on the fixed prompts, and P4 with them. The design note now changes `ADR-001`, which the build read and covered.
-- **The first prompts did not.** A shape rule without the named-feature case turns a brief that names its exports by format into decisions the drafter cannot place. The case is now in both prompts and in the `AGENTS.md` invariant.
-- **One soft spot.** A requirement can still drop the field its passage names, 1 of 3 on `documentation`. The decision kept the field each time, so the design holds it; the requirement's wording is the specification's paraphrase, not the build's contract.
+- **The change ships.** P1, P2, and P3 hold on the fixed prompts and again on the reviewed ones, and P4 with them. The design note now changes `ADR-001`, which the build read and covered.
+- **The first prompts did not.** A shape rule without the named-feature case turns a brief that names its exports by format into decisions the drafter cannot place. The case is now in both prompts and in the `AGENTS.md` invariant, taught on wording no eval uses.
+- **Two soft spots, each 1 of 3.** A `documentation` requirement dropped the field its passage names once (`03-30-50Z`), and an `intent` keep directive naming its format became a decision once (`03-49-49Z`). Neither reached a build here. The second is the failure the first prompts made every time, so a recurrence in a journey would show as a refused `decision-draft`.
