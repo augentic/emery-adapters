@@ -19,7 +19,7 @@ Closed for this adapter:
 |---|---|---|
 | `requirement` | `statement` | A behavioural claim the docs state about the system, in the present tense: the behaviour and the conditions under which it succeeds or is refused, as the passage states them, each thing the system reaches named by its role. |
 | `criterion` | `criterion` | An acceptance criterion the docs list (often under "Acceptance:" or a bullet list under a requirement). |
-| `decision` | `decision` | A design or product decision the docs record (often "Decision:" lines or paragraphs), and every passage that prescribes a technology, platform, or product, verbatim. |
+| `decision` | `decision` | Quote each design or product decision, technology prescription, or choice of interface shape (field name or type, wire or file format, encoding) verbatim. |
 | `retire` | `statement` | A passage that withdraws a behaviour — deprecates, removes, or states it no longer applies — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as the passage states it. |
 | `section` | (free-form) | A bounded prose section worth carrying into synthesis verbatim when no finer-grained claim fits. |
 
@@ -30,6 +30,13 @@ A passage's kind is what the passage is, and one passage can be two. A decision 
 A passage that withdraws a behaviour is a `retire`, as [Withdrawals](claims.md#withdrawals) has it — a `Deprecated:` line, a changelog's `Removed` entry, a sentence saying a path is no longer offered — never a `requirement` stating the negative, and never for a behaviour the docs are merely silent on. A passage saying a behaviour stays as it is is a `requirement` restating that behaviour, so the engine classes it `unchanged`, never a `retire`; a passage that withdraws and restates one behaviour — replacing what it did with what it does now — is a `requirement` alone under that behaviour's id, since the engine reads a `retire` beside its own `requirement` as the restatement anyway. Its `id` leads with the subject's stem as a `requirement`'s does — as the standing requirement or the other sources spell it — and names the behaviour withdrawn, so the withdrawal matches the requirement it withdraws. A withdrawal that also prescribes a technology — `mirroring orders to S3 is retired` — is a `retire` by role and a `decision` verbatim at the same lines; a `retire` naming a technology comes back as a finding to restate.
 
 The technology is the design's, as [claims.md](claims.md) has it. A passage that prescribes one — a decision record choosing the broker, a page saying the secrets live in one vault, a line naming the framework — is a `decision` alone, verbatim, and no `requirement`: it states what was chosen, not what the system does. A rule that mentions a technology in passing — `reset tokens are kept in Redis and expire with the link` — is a `requirement` by the role the technology plays (`the cache`), and the mention a `decision` verbatim at the same line, so the specification keeps the rule and the design the product. A `requirement` or `criterion` naming a technology — in its `id` or its body, however the docs spell it — comes back as a finding to restate.
+
+Quote a passage that fixes an interface's shape as a `decision`, even outside a decision record. Add a `requirement` only if the passage also states a behaviour.
+
+- **Shape alone:** `The currency field is named currencyCode.` is a `decision` alone.
+- **Behaviour and shape:** keep the exact field names, types and formats in the `requirement` too. The technology rule above takes precedence: for `Each invoice is published as Protobuf.`, the `requirement` is `Each invoice is published.` Only the `decision` names Protobuf.
+- **Outcome:** `An expired link is refused with 410.` is a `requirement`. The status code alone calls for no `decision`.
+- **Named feature:** a format that only names a behaviour the service already offers fixes no shape. `The PDF invoice download is withdrawn.` is a `retire` and `The XML price feed stays as it is.` a `requirement`, each keeping the feature's name as the docs spell it, and neither is a `decision`.
 
 A requirement's statement is the rule whole. A sentence that qualifies the one before it — which cases succeed, which are refused, a value or a threshold — is part of that requirement's statement, however many sentences the paragraph spends on it: never a second requirement under the same stem, and never a criterion, which is what the docs list beneath the rule, not what they state in its own paragraph. Cut the statement at its first sentence and the condition that tells this source from another is lost to reconciliation, which compares statements alone.
 
@@ -76,6 +83,8 @@ Reset tokens are kept in Redis and expire with the link.
 Decision: use the existing transactional email provider rather than introducing a new notification service.
 
 Deprecated: security questions are no longer offered as a way to reset a password.
+
+A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires.
 ```
 
 Output:
@@ -90,12 +99,14 @@ Output:
     { "kind": "requirement", "id": "password-reset.token-store", "path": "password-reset.md#L13", "statement": "Reset tokens are kept in the cache and expire with the link." },
     { "kind": "decision", "path": "password-reset.md#L13", "decision": "Reset tokens are kept in Redis and expire with the link." },
     { "kind": "decision", "path": "password-reset.md#L15", "decision": "Use the existing transactional email provider rather than introducing a new notification service." },
-    { "kind": "retire", "id": "password-reset.security-questions", "path": "password-reset.md#L17", "statement": "Security questions are no longer offered as a way to reset a password." }
+    { "kind": "retire", "id": "password-reset.security-questions", "path": "password-reset.md#L17", "statement": "Security questions are no longer offered as a way to reset a password." },
+    { "kind": "requirement", "id": "password-reset.expiry-notice", "path": "password-reset.md#L19", "statement": "A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires." },
+    { "kind": "decision", "path": "password-reset.md#L19", "decision": "A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires." }
   ]
 }
 ```
 
-The second paragraph is one requirement: its second sentence states the conditions of the first, so the statement runs to the end of the paragraph and the expired-link refusal is no criterion. The third names the store's product in passing, so it is two claims at one line: the rule, a `requirement` by the role the product plays, and the product, a `decision` verbatim. The last line withdraws a reset path, so it is a `retire` under the subject's stem naming that path, and no `requirement` states that the questions are not offered.
+The second paragraph is one requirement: its second sentence states the conditions of the first, so the statement runs to the end of the paragraph and the expired-link refusal is no criterion. The third names the store's product in passing, so it is two claims at one line: the rule, a `requirement` by the role the product plays, and the product, a `decision` verbatim. The `Deprecated:` line withdraws a reset path, so it is a `retire` under the subject's stem naming that path, and no `requirement` states that the questions are not offered. The last line tells the requester when the link expires and names the field that carries it. Both claims keep `expiresInMinutes`.
 
 ## Determinism
 
