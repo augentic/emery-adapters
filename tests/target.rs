@@ -63,7 +63,11 @@ impl Shipped {
     async fn build_assignment(
         &self, project: &Scratch, model: &ScriptedModel, assignment: Assignment,
     ) -> Result<Report, Error> {
-        let stdout = self.call(project, &capability::Task::Build(assignment), model).await?;
+        let task = capability::Task::Build {
+            assignment,
+            failures: Vec::new(),
+        };
+        let stdout = self.call(project, &task, model).await?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("report JSON: {err}: {stdout}")))
     }

@@ -55,7 +55,11 @@ async fn exercise(assignments: &[Assignment]) {
     assert_eq!(run(&Task::Init).await, Outcome::Initialised, "an init answers an initialised tree");
 
     for assignment in assignments {
-        let outcome = run(&Task::Build(assignment.clone())).await;
+        let task = Task::Build {
+            assignment: assignment.clone(),
+            failures: Vec::new(),
+        };
+        let outcome = run(&task).await;
         let Outcome::Built(report) = outcome else {
             panic!("a build answers a report, not {outcome}");
         };

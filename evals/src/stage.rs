@@ -6,7 +6,7 @@ use std::{fs, io};
 
 use crate::Settings;
 use crate::build::Candidate;
-use crate::case::Case;
+use crate::case::{Case, Source};
 
 // Copies each source's fixture into a project of its own beneath `dir` —
 // `emery` mounts its invocation directory, so the tree must sit inside it,
@@ -21,35 +21,51 @@ pub fn stage(dir: &Path, case: &Case, settings: &Settings) -> io::Result<PathBuf
         fs::remove_dir_all(&project)?;
     }
     fs::create_dir_all(&project)?;
-    let mut config = String::new();
-    for source in &case.expected.sources {
-        let reference = settings.stage_component(&source.adapter)?;
-        let _ = write!(
-            config,
-            "[[source]]\nname = \"{}\"\nadapter = \"{reference}\"\n",
-            toml_escaped(source.name())
-        );
-        match (&source.fixture, &source.description) {
-            (Some(fixture), _) => {
-                copy_tree(&settings.root.join(fixture), &project.join(source.name()))?;
-                let _ = writeln!(config, "path = \"{}/\"", toml_escaped(source.name()));
-            }
-            (None, Some(description)) => {
-                let _ = writeln!(config, "description = \"{}\"", toml_escaped(description));
-            }
-            (None, None) => {}
-        }
-        if let Some(rank) = source.rank {
-            let _ = writeln!(config, "rank = {rank}");
-        }
-        config.push('\n');
-    }
+    let config = sources(case, settings, &project)?;
     fs::write(project.join("emery.toml"), config)?;
 
     Ok(project)
 }
 
-fn toml_escaped(text: &str) -> String {
+// The `[[source]]` tables of a config file in `dir` binding each of the
+// case's sources: each adapter's component staged, and each fixture copied
+// to `dir/<name>/`, which its table's `path` names.
+pub fn sources(case: &Case, settings: &Settings, dir: &Path) -> io::Result<String> {
+    let mut config = String::new();
+    for source in &case.expected.sources {
+        let reference = settings.stage_component(&source.adapter)?;
+        if let Some(fixture) = &source.fixture {
+            copy_tree(&settings.root.join(fixture), &dir.join(source.name()))?;
+        }
+        config.push_str(&source_table(source, &reference));
+    }
+    Ok(config)
+}
+
+// One source's `[[source]]` table under the adapter `reference`: its tree
+// as the directory named for it, or its inline value, and its rank.
+pub fn source_table(source: &Source, reference: &str) -> String {
+    let mut table = format!(
+        "[[source]]\nname = \"{}\"\nadapter = \"{reference}\"\n",
+        toml_escaped(source.name())
+    );
+    match (&source.fixture, &source.description) {
+        (Some(_), _) => {
+            let _ = writeln!(table, "path = \"{}/\"", toml_escaped(source.name()));
+        }
+        (None, Some(description)) => {
+            let _ = writeln!(table, "description = \"{}\"", toml_escaped(description));
+        }
+        (None, None) => {}
+    }
+    if let Some(rank) = source.rank {
+        let _ = writeln!(table, "rank = {rank}");
+    }
+    table.push('\n');
+    table
+}
+
+pub fn toml_escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
 }
 

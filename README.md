@@ -86,13 +86,14 @@ emery show amendment --config examples/documentation/emery.toml
 
 ## Graded live eval
 
-The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It runs `emery specify` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery build` of each proposal (`--build`) to grade the generated code. See [evals/README.md](evals/README.md) for details.
+The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It runs `emery specify` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery build` of each proposal (`--build`) to grade the generated code. A journey case (`order-export`) amends a seeded target twice through `emery:node`, with real Git and HTTP. It covers wrong builds the verification must refuse, a broken build that must outlast the engine's repair, a retry that publishes, and a rerun that finds the proposal published. See [evals/README.md](evals/README.md) for details.
 
 ```bash
 cargo run -p evals -- orders express-orders                  # grade specific cases
 cargo run -p evals -- python                                 # grade all cases for one source adapter
 cargo run -p evals -- --build express-orders                 # specify and build through emery:node
 cargo run -p evals -- --build --target omnia express-orders  # specify and build through emery:omnia
+cargo run -p evals -- --build order-export                   # both order-export amendments, repair and retry
 ```
 
 ## Adapter development loop
