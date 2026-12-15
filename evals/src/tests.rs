@@ -2,7 +2,6 @@ mod build;
 mod case;
 mod fidelity;
 mod grade;
-mod journey;
 mod reference;
 mod run;
 
@@ -13,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::build::{Build, Host, failure};
+use crate::build::{Build, failure};
 use crate::case::Expected;
 use crate::fidelity::Target;
 use crate::run::{Run, accepted, completions, surveyed, unreached};
@@ -50,7 +49,7 @@ fn completion(label: &str, outcome: &str) -> String {
     timed(label, outcome, 10)
 }
 
-fn timed(label: &str, outcome: &str, duration_ms: u64) -> String {
+pub fn timed(label: &str, outcome: &str, duration_ms: u64) -> String {
     format!(
         "INFO complete{{n=1 model=\"m\" format=schema label=\"{label}\"}}: \
              omnia_cursor::model::observe: completion outcome=\"{outcome}\" attempts=1 \
@@ -60,18 +59,10 @@ fn timed(label: &str, outcome: &str, duration_ms: u64) -> String {
 }
 
 // A build read from its log and envelope, as `build` reads them.
-fn build_from(exit: i32, stdout: &str, stderr: &str) -> Build {
-    Build {
-        target: Target::Node,
-        wall: Duration::ZERO,
-        exit: Some(exit),
-        envelope: serde_json::from_str(stdout).ok(),
-        failure: failure(stderr),
-        completions: completions(stderr),
-        tail: String::new(),
-        host: Host::Skipped,
-    }
+pub fn build_from(exit: i32, stdout: &str, stderr: &str) -> Build {
+    Build::read(Target::Node, Duration::ZERO, Some(exit), stdout, stderr)
 }
+
 fn accepted_line(source: &str, claims: &str) -> String {
     format!("TRACE emery_sdk: accepted source={source} seam=0 evidence={{\"claims\":[{claims}]}}\n")
 }
@@ -84,14 +75,14 @@ fn criterion(id: &str, path: &str) -> String {
     format!("{{\"kind\":\"criterion\",\"id\":\"{id}\",\"path\":\"{path}\",\"criterion\":\"c\"}}")
 }
 
-fn case(toml: &str) -> Result<Expected, String> {
+pub fn case(toml: &str) -> Result<Expected, String> {
     let expected: Expected = toml::from_str(toml).map_err(|error| error.to_string())?;
     expected.check()?;
     Ok(expected)
 }
 
 // The error a case's text is refused with.
-fn refused(toml: &str) -> String {
+pub fn refused(toml: &str) -> String {
     match case(toml) {
         Ok(_) => panic!("the case parsed: {toml}"),
         Err(error) => error,
@@ -162,7 +153,7 @@ fn cli_args() {
     clippy::disallowed_methods,
     reason = "a unit test writes its tree under the host's temp dir"
 )]
-fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
+pub fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!("emery-evals-{name}-{}", std::process::id()));
     if root.exists() {
         fs::remove_dir_all(&root).unwrap();

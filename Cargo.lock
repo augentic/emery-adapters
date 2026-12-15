@@ -474,7 +474,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dec64a10a1f3012c9950a1759c99e09444a61087441a9b1ced0039c21365f859"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.1",
+ "cpufeatures 0.2.17",
  "proptest",
  "serde_core",
 ]
@@ -1005,7 +1005,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "emery-adapter"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
+source = "git+https://github.com/augentic/emery#710a0bc4b6b0d6c280c14e83b48bca0b2db17c9b"
 dependencies = [
  "hex",
  "omnia-sdk",
@@ -1059,7 +1059,7 @@ dependencies = [
 [[package]]
 name = "emery-lexicon"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
+source = "git+https://github.com/augentic/emery#710a0bc4b6b0d6c280c14e83b48bca0b2db17c9b"
 
 [[package]]
 name = "emery-node"
@@ -1081,7 +1081,7 @@ dependencies = [
 [[package]]
 name = "emery-prose"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
+source = "git+https://github.com/augentic/emery#710a0bc4b6b0d6c280c14e83b48bca0b2db17c9b"
 
 [[package]]
 name = "emery-python"
@@ -1096,7 +1096,7 @@ dependencies = [
 [[package]]
 name = "emery-sdk"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#12eac987309232ed557222f2ff0e1a96b8e540f0"
+source = "git+https://github.com/augentic/emery#710a0bc4b6b0d6c280c14e83b48bca0b2db17c9b"
 dependencies = [
  "anyhow",
  "emery-adapter",

@@ -35,16 +35,7 @@ pub fn build(
     fs::write(project.join(format!("{tag}.build.stderr")), stderr.as_bytes())?;
     fs::write(project.join(format!("{tag}.build.stdout")), stdout.as_bytes())?;
 
-    let mut build = Build {
-        target: settings.target,
-        wall,
-        exit: output.status.code(),
-        envelope: serde_json::from_str(&stdout).ok(),
-        failure: failure(&stderr),
-        completions: completions(&stderr),
-        tail: tail(&stderr),
-        host: Host::Skipped,
-    };
+    let mut build = Build::read(settings.target, wall, output.status.code(), &stdout, &stderr);
     // the host's pass is read beside the build, never in its place: a
     // toolchain the host lacks leaves the cells empty and the card whole
     build.host = match Candidate::left(project, &build) {
@@ -121,15 +112,29 @@ pub struct Build {
 }
 
 impl Build {
+    pub fn read(
+        target: Target, wall: Duration, exit: Option<i32>, stdout: &str, stderr: &str,
+    ) -> Self {
+        Self {
+            target,
+            wall,
+            exit,
+            envelope: serde_json::from_str(stdout).ok(),
+            failure: failure(stderr),
+            completions: completions(stderr),
+            tail: tail(stderr),
+            host: Host::Skipped,
+        }
+    }
+
     // A build read back from the files `build` kept beside its run: the exit
     // is the envelope's success or the failure's class, and the wall time,
     // unkept, is zero.
     pub fn recorded(project: &Path, tag: &str, target: Target) -> io::Result<Self> {
         let stdout = fs::read_to_string(project.join(format!("{tag}.build.stdout")))?;
         let stderr = fs::read_to_string(project.join(format!("{tag}.build.stderr")))?;
-        let envelope: Option<Value> = serde_json::from_str(&stdout).ok();
-        let failure = failure(&stderr);
-        let exit = match (&envelope, &failure) {
+        let mut build = Self::read(target, Duration::ZERO, None, &stdout, &stderr);
+        build.exit = match (&build.envelope, &build.failure) {
             (Some(_), _) => Some(0),
             (None, Some(failure)) => Some(match failure.code.as_str() {
                 "not_found" => 2,
@@ -140,16 +145,7 @@ impl Build {
             }),
             (None, None) => None,
         };
-        Ok(Self {
-            target,
-            wall: Duration::ZERO,
-            exit,
-            envelope,
-            failure,
-            completions: completions(&stderr),
-            tail: tail(&stderr),
-            host: Host::Skipped,
-        })
+        Ok(build)
     }
 
     pub fn summary(&self) -> String {
@@ -314,16 +310,22 @@ impl Candidate {
     }
 
     // The candidate a failure's description names, as the engine spells it:
-    // `candidate `<commit>` in repository `<path>``.
+    // `candidate `<commit>` in repository `<path>``, which a failed repair
+    // follows with `, which repaired candidate `<commit>``.
     pub fn named(project: &Path, message: &str) -> Option<Self> {
-        let (_, rest) = message.rsplit_once("candidate `")?;
-        let (commit, rest) = rest.split_once('`')?;
-        let (_, rest) = rest.split_once(" in repository `")?;
+        let (head, rest) = message.rsplit_once("` in repository `")?;
+        let (_, commit) = head.rsplit_once("candidate `")?;
         let (repository, _) = rest.split_once('`')?;
         Some(Self {
             repository: project.join(repository),
             commit: commit.to_owned(),
         })
+    }
+
+    // The failed candidate a failed repair names as the one it repaired.
+    pub fn repaired(message: &str) -> Option<&str> {
+        let (_, rest) = message.rsplit_once("which repaired candidate `")?;
+        rest.split_once('`').map(|(commit, _)| commit)
     }
 }
 

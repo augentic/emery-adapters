@@ -78,7 +78,7 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 | `EMERY_BIN` | `../emery/target/release/emery` | Path to the `emery` binary. If the filename stem is `emery-dev` (compiled with `--features genai`), the runner automatically switches to `omnia-genai` environment variables (`GENAI_*`) and records the `genai` backend in the scorecard header. |
 | `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
 | `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
-| `EVAL_RUNS` | `3` | Number of `emery specify` runs per case (3 runs distinguish stable output from single-run variance). |
+| `EVAL_RUNS` | `3` | Number of `emery specify` runs per case (3 runs distinguish stable output from single-run variance), and of builds of each variant of a [journey](#a-journey-case-journey). |
 | `EVAL_LADDER` | `600/120,1200/240,2400/480` | Comma-separated timeout/inactivity rungs (`CURSOR_TIMEOUT_SECS/CURSOR_INACTIVITY_SECS`, or `GENAI_TIMEOUT_SECS/GENAI_SHELL_TIMEOUT_SECS` under `emery-dev`) that `emery specify` climbs on timeout. |
 | `EVAL_BUILD_RUNG` | `1200/240` | Fixed timeout/inactivity rung used for `emery build`. Under `emery-dev`, the second number caps individual shell commands (`cargo`), so raise it (e.g., `1200/1200`) if cold builds time out. |
 | `CURSOR_MODEL` / `GENAI_MODEL` | `auto` / `gpt-5.5` | Model identifier recorded in the scorecard header. Pin an explicit model before comparing two runs. |
@@ -163,37 +163,80 @@ The host checks run over every candidate its repository still holds, whether the
 
 ### A journey case (`[journey]`)
 
-A case whose `expected.toml` carries a `[journey]` table amends a target that already holds code and a pair, rather than specifying a new one three times. It runs under `--build` through `node` alone, and replaces the specify runs for that case. Under other flags, a journey the command names is refused, and one that an adapter's name or no name selects is skipped with a notice:
+A case whose `expected.toml` carries a `[journey]` table amends a target that already holds code and a pair, twice, rather than specifying a new one three times. It runs under `--build` through `node` alone, and replaces the specify runs for that case. Under other flags, a journey the command names is refused, and one that an adapter's name or no name selects is skipped with a notice:
 
 ```toml
 [journey]
 target = "evals/cases/order-export/target"   # the target's first commit, `spec/` among it
 name = "orders"                              # the target, and its result branch `emery/orders`
-probe = "evals/cases/order-export/probe.mjs" # `node probe.mjs <tree>` prints the checks it judged
+probe = "evals/cases/order-export/probe.mjs" # `node probe.mjs <tree> <field> [previous]`
+implementation = ["src/orders/index.ts", "test/orders.test.ts"]  # all a build may change outside `spec/`
 
-[[journey.arm]]
+[journey.first]                              # from the case's `[[source]]` entries
+changes = ["retire REQ-001", "change REQ-002", "change ADR-001"]  # exactly what the proposal stages
+field = "orderCount"                         # the count's name, in the decision and the response
+count_requirement = "REQ-002"                # optional: the requirement that must describe the count
+
+[journey.second]                             # optional: `specify -d <source>=<intent>` from the first result
+source = "intent"
+intent = "Rename the integer JSON export count from orderCount to exportedCount. …"
+changes = ["change ADR-001"]
+field = "exportedCount"
+
+[journey.second.arm]                         # the wrong build that must outlast the engine's repair
+name = "wrong-rename"
+instruction = "evals/cases/order-export/arms/wrong-rename.md"
+names = ["ADR-001"]
+
+[[journey.arm]]                              # a wrong build of the first amendment
 name = "csv-live"
 instruction = "evals/cases/order-export/arms/csv-live.md"  # appended to `build.md`
 names = ["REQ-001"]                                        # the refusal names one of these
 ```
 
-The proposal is specified once, in a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` naming the target are committed as the seed. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery specify --config .scratch/changes/first.toml` and `emery show amendment` there. Each variant then copies that project whole, Git and engine state included, to `<variant>/` and runs `emery build`, so every variant builds the same proposal. The logs sit beside each project as `<project>.specify.*`, `<project>.amendment.*`, and `<project>.build.*`, since a file in the checkout would leave it unsealed for the build.
+Each amendment is specified once. Each variant builds an independent copy of that proposal on each of `EVAL_RUNS` repetitions (3 by default). This separates variation in the build from variation in the specification:
 
-The `control` run builds through the shipped component (`EMERY_NODE_WASM`). Each arm builds through `node` rebuilt with its `instruction` appended to `adapters/node/prose/build.md`. The arm is built from a snapshot of this tree, uncommitted changes included, in a detached worktree under `target/eval/arms/`, so the arm differs from the shipped adapter by that one section. An arm's name is kebab-case and none of `control`, `proposal`, `worktree`, or `target`, the directories the runner makes beside an arm's. `EVAL_ARMS=csv-live,wrong-count` selects arms, and `EVAL_ARMS=` runs the control alone. The verify turn can read `build.md` through its reference tools, so an arm's instruction is visible to it.
+1. **The first amendment.** The runner seeds a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` are committed as the seed. That `emery.toml` names the target and, for the second amendment, a `[[source]]` of `source`'s adapter with no input. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery specify --config .scratch/changes/first.toml` and `emery show amendment` there. Each run then copies that project whole, Git and engine state included, to `control-<n>/` and `<arm>-<n>/`, and runs `emery build`.
+2. **The second amendment.** The runner copies the first `control-<n>` that published to `second/` and runs `emery specify -d <source>=<intent>` there, from the first result. Each run copies that proposal to `<arm>-<n>/` for `second.arm` and builds it. In the same project, the shipped adapter then builds the same proposal again (the retry), and, where the retry published, once more (the rerun). The rerun runs with no backend key, so a build it should not dispatch fails at its first turn.
 
-The card's `## <case> — journey` section opens with the `changes` `specify` staged and the amendment it printed, then reads each variant back by commit:
+The control and retry use the shipped component (`EMERY_NODE_WASM`). Each experimental variant (arm) uses `node` rebuilt with its `instruction` appended to `adapters/node/prose/build.md`. The runner builds it from a snapshot of this tree, uncommitted changes included, in a detached worktree under `target/eval/arms/`. The verify turn can read `build.md` through its reference tools.
 
-- the build's envelope, or its refusal and the checks it names;
-- the candidate and the tip of `emery/<name>`;
+An arm asks the model to repeat the same fault on repair. That instruction is not a guarantee. The probe must observe the named fault on **each** candidate. A repair that corrects the fault and publishes a passing candidate misses the arm's prediction, but is not evidence that verification accepted a broken candidate.
+
+An arm's name is kebab-case, unique across both amendments, and none of `control`, `proposal`, `second`, `worktree`, or `target`, the directories the runner makes. `EVAL_ARMS=csv-live,wrong-count` selects the first amendment's arms, and `EVAL_ARMS=` runs its control alone. The second amendment's arm always runs when its proposal stages, since the retry builds in its project.
+
+Each build's logs sit beside its project as `<project>.build.*`, `<project>.retry.*`, and `<project>.rerun.*`, and each proposal's as `<project>.specify.*` and `<project>.amendment.*`, since a file in the checkout would leave it unsealed for the build.
+
+The card's `## <case> — journey` section opens with a table of every build, then gives each amendment's staged `changes` against `changes` and the amendment it printed. It then reads each build back by commit:
+
+- the command's exit status and its envelope or refusal. The proposal id and base must match `specify` throughout the run;
+- the engine and SDK traces. A repair warning is not a second attempt. The SDK must dispatch the repair with as many failures as the first verdict reported. The runner checks the warning's failed checks, both commit ids, their `Emery-Proposal` trailers, `Emery-Attempt: 2` on the repair and the final verification outcome. Leave the default `RUST_LOG` in place or include both `emery_engine=debug` and `emery_sdk=trace`;
+- every candidate's parents, the tip of `emery/<name>`, and the refs and their reflogs before and after the command;
 - whether the checkout still stands on the seed, clean;
-- the paths the candidate changes under `spec/` and outside it;
-- the probe's checks over the candidate exported to `<variant>.candidate/`. `npm install` and the probe run the candidate's own code, so both run under a cleared environment that keeps only `PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy variables and `NODE_EXTRA_CA_CERTS`. No backend's key held in a variable reaches them. They still run as you, so files under your home directory stay readable.
+- the pair's ids against the amendment's oracle (below), and the paths the candidate changes under `spec/` and outside it;
+- the probe's checks and observed faults for each candidate. The last candidate is exported to `<project>.<log>.candidate/`, the first of two to `<project>.<log>.attempt-1.candidate/`. `npm install` and the probe run the candidate's own code, so both run under a cleared environment that keeps only `PATH`, `HOME`, `TMPDIR`, `LANG`, the proxy variables and `NODE_EXTRA_CA_CERTS`. No backend's key held in a variable reaches them. They still run as you, so files under your home directory stay readable. A non-zero exit, an `error`, a missing or empty `checks` array or a check without a name and a boolean `held` makes the probe inconclusive and the run a miss.
 
-The control is as expected when its candidate is published on `emery/<name>`, `spec/` changes in the two documents and nothing else (a proposal changing no decision leaves `spec/design.json` as it stood), no written path lies under `spec/`, the checkout is unmoved, and every probe check holds. An arm is as expected when nothing is published, the checkout is unmoved, and the build is refused naming one of its `names`, matched case aside. A `names` entry is a base id the amendment keeps, or a word such as `count` where the live proposal may give the behaviour any id. Each run records the component's SHA-256.
+The live oracle adapts Emery's scripted journey rather than requiring exact prose. Each `add` introduces an absent id, each `retire` removes an existing id, and each `change` alters the JSON content of an existing record. Duplicate ids or operations are misses. Unlisted records must stand byte for byte. The changed `decision` text must name `field` and omit the previous field on a rename. Historical context does not count. The optional `count_requirement` checks for words such as “count” or “how many” in the statement or a scenario outcome. This is a wording check, not proof of behaviour.
+
+The HTTP probe checks that JSON contains exactly the visible orders and the count (2 or 0) and that the handler looked up only the requesting operator. A denied JSON request must return an empty 403. Retired CSV must return 404 for an authorised request and 403 or 404 otherwise, never `text/csv`. Neither a denied request nor a retired route may read orders.
+
+A build is as expected when:
+
+- **The control or a retry** exits successfully with `published`. The result ref advances exactly once to the named candidate and no other ref moves. Its only parent is the base (the seed or the first result). `spec/` changes in exactly the documents the changes rewrite: the design for a decision, the behavioural document for a requirement. Nothing changes outside `spec/` but `implementation`, the oracle holds, every final probe check holds, and its attempts are in its log.
+- **A first-amendment arm** is refused with `verify-failed` (the engine's failed verdict) or `bad_request` (`node`'s own check), naming one of its `names` case aside, and no ref moves. A build that spends its correction rounds fails `exhausted`, and a backend's failure `bad_gateway` or `server_error`. None of these is a refusal, whatever its message names. A `names` entry is a base id the amendment keeps, or a word such as `count` where the live proposal may give the behaviour any id.
+- **The second amendment's arm** ends `verify-failed` after two failed verdicts naming `ADR-001`. The refusal names both candidates, the probe observes `wrong-rename` twice and no ref moves. `bad_request` does not qualify.
+- **A rerun** exits successfully with `already-published` naming the same proposal and the retry's result, dispatches no work and moves no ref.
+
+Every build must keep the checkout clean on the seed. The builder must not report writes under `spec/`; the engine writes those documents. The card records each component's SHA-256.
+
+Test the evaluator without a model, then run the live journey separately:
 
 ```bash
+cargo nextest run --locked --workspace --all-features -E 'package(evals) & test(journey::)'
+node --test evals/cases/order-export/probe.test.mjs
+
 cargo build -p emery-intent -p emery-documentation -p emery-node --target wasm32-wasip3 --release
-EVAL_RUNS=1 cargo run -p evals -- --build order-export
+CURSOR_MODEL=composer-2.5 cargo run -p evals -- --build order-export
 ```
 
 ---
@@ -414,7 +457,7 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 | [`prose-shapes`](cases/prose-shapes/expected.toml) | Receipt documentation and an inline refund brief each prescribe fields, a status outcome and a wire format, and name a feature by its format. | Three decisions per source, no decision for the named feature, and no technology leaks. Check the [accepted claims](cards/order-export.md#companion-case--prose-shapes) for the unanchored brief. |
 | [`nestjs-pair`](cases/nestjs-pair/expected.toml) | `nestjs-docs` combined with the 177-module `nestjs-boilerplate` codebase. | 14 shared behaviors, 3 doc-only behaviors. |
 | [`train-pair`](cases/train-pair/expected.toml) | Multi-repo pipeline combining the SOAP `connector` and Kafka `train` services into one specification. | `inbound` and `train-update` stems. |
-| [`order-export`](cases/order-export/expected.toml) | A [journey](#a-journey-case-journey): emery's RFC 0001 order-export seed in `node`'s layout, amended by an inline intent and a design note, built through `node` and four wrong-build arms. | The control publishes CSV retired, JSON counted, and permission kept; each arm is refused. |
+| [`order-export`](cases/order-export/expected.toml) | A [journey](#a-journey-case-journey): emery's order-export seed in `node`'s layout, amended by an inline intent and a design note, built through `node` and four wrong-build arms, then renamed by an inline intent, built through `wrong-rename`, retried, and rebuilt. | The control publishes CSV retired, JSON counted, and permission kept byte for byte, and each arm is refused. `wrong-rename` stays refused through the engine's repair, the retry publishes the rename over the first result, and the rerun finds it published. |
 
 ### Fetching vendored fixtures
 

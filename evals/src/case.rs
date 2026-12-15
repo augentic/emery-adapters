@@ -6,7 +6,8 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::{fs, io};
 
-use serde::Deserialize;
+use emery_sdk::target::Action;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::stage::skipped_entry;
@@ -14,14 +15,15 @@ use crate::stage::skipped_entry;
 pub const CASES: &str = "evals/cases";
 
 // The directories the runner makes where an arm's name makes one: the
-// journey's run through the shipped target adapter and its one proposal
-// beside each arm's run, and the worktree and Cargo target directory beside
+// journey's runs through the shipped target adapter and its two proposals
+// beside each arm's runs, and the worktree and Cargo target directory beside
 // each arm's component. No arm may take one.
 pub const CONTROL: &str = "control";
 pub const PROPOSAL: &str = "proposal";
+pub const SECOND: &str = "second";
 pub const ARM_WORKTREE: &str = "worktree";
 pub const ARM_TARGET: &str = "target";
-const HELD: &[&str] = &[CONTROL, PROPOSAL, ARM_WORKTREE, ARM_TARGET];
+const HELD: &[&str] = &[CONTROL, PROPOSAL, SECOND, ARM_WORKTREE, ARM_TARGET];
 
 pub struct Case {
     pub name: String,
@@ -57,9 +59,10 @@ pub struct Expected {
     pub journey: Option<Journey>,
 }
 
-// One amendment of a target seeded from `target`: the case's sources are
-// the change file `specify` reads, and `probe` judges each candidate over
-// loopback HTTP. Every path is relative to the repository root.
+// Two amendments of a target seeded from `target`. The case's sources are
+// the first's change file, `second` the inline intent of the next, and
+// `probe` judges each candidate over loopback HTTP. Every path is relative
+// to the repository root.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Journey {
@@ -68,8 +71,157 @@ pub struct Journey {
     // the target's name, which its result branch `emery/<name>` carries
     pub name: String,
     pub probe: String,
+    // the paths outside `spec/` a published candidate may change
+    pub implementation: Vec<String>,
+    pub first: Amendment,
+    pub second: Option<Second>,
+    // the wrong builds of the first amendment
     #[serde(default, rename = "arm")]
     pub arms: Vec<Arm>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub struct Change {
+    pub operation: Action,
+    pub id: String,
+}
+
+impl Display for Change {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.operation, self.id)
+    }
+}
+
+impl std::str::FromStr for Change {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || format!("`{text}` is not `<operation> <id>` (add, change or retire)");
+        let (verb, id) = text.split_once(' ').ok_or_else(invalid)?;
+        let operation = match verb {
+            "add" => Action::Add,
+            "change" => Action::Change,
+            "retire" => Action::Retire,
+            _ => return Err(invalid()),
+        };
+        let number = id.strip_prefix("REQ-").or_else(|| id.strip_prefix("ADR-"));
+        if !number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            operation,
+            id: id.to_owned(),
+        })
+    }
+}
+
+// The case spells each change on one line. The engine returns the same
+// operation and id as separate properties.
+fn changes<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<Change>, D::Error> {
+    Vec::<String>::deserialize(input)?
+        .iter()
+        .map(|text| text.parse().map_err(serde::de::Error::custom))
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Amendment {
+    #[serde(deserialize_with = "changes")]
+    pub changes: Vec<Change>,
+    pub field: String,
+    pub count_requirement: Option<String>,
+}
+
+impl Amendment {
+    fn check(&self, phase: &str) -> Result<(), String> {
+        if self.changes.is_empty() {
+            return Err(format!("the {phase} amendment lists no change"));
+        }
+        if self.field.trim().is_empty() {
+            return Err(format!("the {phase} amendment names no field"));
+        }
+        let mut ids = BTreeSet::new();
+        for change in &self.changes {
+            if !ids.insert(&change.id) {
+                return Err(format!("the {phase} amendment lists `{}` twice", change.id));
+            }
+        }
+        if let Some(id) = &self.count_requirement
+            && (!id.starts_with("REQ-")
+                || !self
+                    .changes
+                    .iter()
+                    .any(|change| &change.id == id && change.operation != Action::Retire))
+        {
+            return Err(format!(
+                "the {phase} amendment does not add or change `{id}` for the count"
+            ));
+        }
+        Ok(())
+    }
+}
+
+// The second amendment: `intent` bound to the configured source `source`
+// by `specify -d`, from the first amendment's result. Its proposal holds
+// `changes` and `field` as the first's does, and `arm` is the wrong build
+// that must stay refused through the engine's repair before the shipped
+// adapter's retry publishes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Second {
+    // the adapter the configured source runs under, by crate name
+    pub source: String,
+    pub intent: String,
+    #[serde(flatten)]
+    pub amendment: Amendment,
+    pub arm: Arm,
+}
+
+impl Journey {
+    // Every arm: the first amendment's, then the second's.
+    pub fn all_arms(&self) -> impl Iterator<Item = &Arm> {
+        self.arms.iter().chain(self.second.as_ref().map(|second| &second.arm))
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.implementation.is_empty() {
+            return Err("the journey names no `implementation` path a build may change".to_owned());
+        }
+        self.first.check("first")?;
+        if let Some(second) = &self.second {
+            second.amendment.check("second")?;
+            if second.amendment.field == self.first.field {
+                return Err(format!(
+                    "the second amendment's `field` is the first's, `{}`, so it renames nothing",
+                    second.amendment.field
+                ));
+            }
+        }
+        let mut arms = BTreeSet::new();
+        for arm in self.all_arms() {
+            if arm.names.is_empty() || arm.names.iter().any(|name| name.trim().is_empty()) {
+                return Err(format!("arm `{}` names no id its refusal must name", arm.name));
+            }
+            if !arm.named_plainly() {
+                return Err(format!(
+                    "arm `{}` is not a kebab-case name, which its run's directory takes",
+                    arm.name
+                ));
+            }
+            if HELD.contains(&arm.name.as_str()) {
+                return Err(format!(
+                    "arm `{}` takes the name of a directory the runner makes: {}",
+                    arm.name,
+                    HELD.join(", ")
+                ));
+            }
+            if !arms.insert(arm.name.as_str()) {
+                return Err(format!("arm `{}` is named twice", arm.name));
+            }
+        }
+        Ok(())
+    }
 }
 
 // A deliberately wrong build: the target adapter built with `instruction`
@@ -95,8 +247,14 @@ impl Arm {
 }
 
 impl Expected {
+    // Every adapter a run of the case loads as a source: a journey's second
+    // amendment's beside the case's own.
     pub fn adapters(&self) -> impl Iterator<Item = &str> {
-        self.sources.iter().map(|source| source.adapter.as_str())
+        let second = self.journey.as_ref().and_then(|journey| journey.second.as_ref());
+        self.sources
+            .iter()
+            .map(|source| source.adapter.as_str())
+            .chain(second.map(|second| second.source.as_str()))
     }
 
     pub fn trees(&self) -> impl Iterator<Item = &str> {
@@ -135,28 +293,7 @@ impl Expected {
             ));
         }
         if let Some(journey) = &self.journey {
-            let mut arms = BTreeSet::new();
-            for arm in &journey.arms {
-                if arm.names.is_empty() {
-                    return Err(format!("arm `{}` names no id its refusal must name", arm.name));
-                }
-                if !arm.named_plainly() {
-                    return Err(format!(
-                        "arm `{}` is not a kebab-case name, which its run's directory takes",
-                        arm.name
-                    ));
-                }
-                if HELD.contains(&arm.name.as_str()) {
-                    return Err(format!(
-                        "arm `{}` takes the name of a directory the runner makes: {}",
-                        arm.name,
-                        HELD.join(", ")
-                    ));
-                }
-                if !arms.insert(arm.name.as_str()) {
-                    return Err(format!("arm `{}` is named twice", arm.name));
-                }
-            }
+            journey.check()?;
         }
         let mut names = BTreeSet::new();
         for source in &self.sources {

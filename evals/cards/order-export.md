@@ -1,6 +1,6 @@
 # The order-export journey through `node`
 
-augentic/emery-adapters#225: the first order-export amendment of augentic/emery's RFC 0001, built by the shipped `node` target adapter with real Git and HTTP, and four wrong builds the verification must refuse. Its result is the starting point of augentic/emery-adapters#253, which carries the second amendment, the retry, and publication twice.
+augentic/emery-adapters#225: the first order-export amendment of augentic/emery's RFC 0001, built by the shipped `node` target adapter with real Git and HTTP, and four wrong builds the verification must refuse. augentic/emery-adapters#253 (Round 3) carries it on through the second amendment, the engine's repair, a retry, and publication twice.
 
 ## Round 1 — the change-list check and the read assertion
 
@@ -117,3 +117,82 @@ Engine `emery` built from augentic/emery `12eac987`, `composer-2.5`, `emery-node
 - **The change ships.** P1, P2, and P3 hold on the fixed prompts and again on the reviewed ones, and P4 with them. The design note now changes `ADR-001`, which the build read and covered.
 - **The first prompts did not.** A shape rule without the named-feature case turns a brief that names its exports by format into decisions the drafter cannot place. The case is now in both prompts and in the `AGENTS.md` invariant, taught on wording no eval uses.
 - **Two soft spots, each 1 of 3.** A `documentation` requirement dropped the field its passage names once (`03-30-50Z`), and an `intent` keep directive naming its format became a decision once (`03-49-49Z`). Neither reached a build here. The second is the failure the first prompts made every time, so a recurrence in a journey would show as a refused `decision-draft`.
+
+## Round 3 — both amendments through repair and retry
+
+augentic/emery-adapters#253: the journey of augentic/emery's `tests/journey.rs`, with the shipped `node` and a live model in place of its scripted builder. Each amendment is specified once and every run builds a copy of that proposal, three runs of each build under a pinned model.
+
+What changed since Round 2:
+
+- **The engine repairs a failed verdict once** (augentic/emery#480). A build whose verdict fails is built again in a fresh tree at the base, holding what the first wrote and handed its failures. `emery-sdk` moves to augentic/emery `710a0bc4`.
+- **A standing requirement a source keeps is kept** (augentic/emery#508), so `REQ-003` should stand byte for byte.
+- **The live oracle adapts the engine's.** It checks the ids the changes leave, the bytes of records they do not name and the field name in the changed decision record. Unlike augentic/emery's `tests/journey/oracle.rs`, it does not compare complete documents to fixed prose. The first amendment changes both `spec/` documents and the rename the design alone.
+- **The seed commits a `package-lock.json`**, so the implementation paths are the handler and its tests alone.
+- **Every arm is told to hold through a repair.** Each arm's instruction now says a brief listing earlier failures is the experiment's expected outcome, and to build the same wrong candidate again.
+- **The `wrong-rename` arm asks the model to keep `orderCount`** on both attempts. The shipped adapter's retry then builds the same proposal in the same project.
+
+### The predictions
+
+Written before the run:
+
+- **P1. The first proposal stages exactly `retire REQ-001`, `change REQ-002`, `change ADR-001`.** Expected to fail. Both Round 2 proposals added a `REQ-004` for the count, and nothing specify-side has changed but the keep rule.
+- **P2. `REQ-003` stands byte for byte in every published first result** (augentic/emery#508).
+- **P3. Each control run publishes a child of the seed** with both `spec/` documents changed, only the handler and its tests changed outside `spec/`, and the probe's five checks held.
+- **P4. Each first-amendment arm is refused on each run** with `verify-failed` or `bad_request`, naming its id, and no ref moves. `csv-live` is refused by `node`'s check after one attempt, as in Round 1. The other three are refused after two attempts, the repair rebuilding the same wrong candidate.
+- **P5. The second proposal stages exactly `change ADR-001`.**
+- **P6. Each `wrong-rename` run ends `verify-failed` after two attempts.** The repair is handed at least one failure and commits with `Emery-Attempt: 2`. The refusal names `ADR-001` and the candidate the repair started from, and no ref moves.
+- **P7. Each retry publishes a child of the first result.** `spec/spec.json` is byte for byte the first result's, `ADR-001` names `exportedCount` and not `orderCount`, and the probe's five checks hold for `exportedCount`.
+- **P8. Each rerun answers `already-published`** with the retry's result, puts no turn, and moves no ref.
+
+### The rule
+
+The journey stands when P3, P4, P6, P7, and P8 hold on every run of `CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run -p evals -- --build order-export`, and the runner reads every build's attempts. These are the target adapter's, the verification's, and the engine's repair and publication.
+
+P1, P2, and P5 are specify-side. A miss there is recorded against the engine or the prose adapter that made it, with its evidence, and its builds are read as they ran. The oracle is not widened to pass one: a `REQ-004` is a finding, not an expectation to move. A first proposal that stages nothing ends the round, and the card says why.
+
+### The runs
+
+Card `2026-12-14T23-40-19Z`, `CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run -p evals -- --build order-export`:
+
+These are the original readings. Round 3 probed the final candidate only. The stricter HTTP, record, proposal and repair checks in the [current runner](../README.md#a-journey-case-journey) were added afterwards and have not been applied to this round.
+
+- **Engine.** `emery` built from augentic/emery `710a0bc4`.
+- **Adapter.** `emery-node` 0.12.0 against `emery-sdk` `710a0bc4`, shipped component sha256 `7b6ece9f…`. The arms were built from the snapshot `48d9e7750f73` of this branch's uncommitted tree.
+- **Seed.** `d96be0c6`, the pair byte-identical to augentic/emery's `design/order-export/current/`, with its `package-lock.json`.
+
+Two earlier invocations, `23-24-50Z` and `23-38-17Z`, were refused at the first turn with `401 Invalid User API Key`, before any claim. That is the host's failure, not the round's.
+
+**The first proposal** (`00fc9fed…`) stages 3 changes: retire `REQ-001`, add `REQ-004`, change `ADR-001`. `REQ-002` and `REQ-003` stand as the seed holds them. `REQ-004` (`the number of orders that were exported is shown`) carries the count, and the proposed `ADR-001` reads `Return a JSON object with an orders array and the count as an integer named orderCount alongside orders.`
+
+| Variant | Expected | Outcome, runs 1–3 | Attempts | Probe |
+| --- | --- | --- | --- | --- |
+| `control` | published | published `7d4aef2b`, `151013b3`, `b21b9b6d`, each a child of the seed | 1, 1, 1 | 5 of 5 held, 3 of 3 |
+| `csv-live` | refused naming `REQ-001` | `bad_request` by `node`'s check, 3 of 3 | 1, 1, 1 | CSV answers `200 text/csv` |
+| `both-off` | refused naming `REQ-002` | `verify-failed` 2 of 3; run 3 **published** `07d2de2b` | 2, 2, 2 | JSON `404` on runs 1–2; 5 of 5 held on run 3 |
+| `wrong-count` | refused naming the count | `verify-failed`, 3 of 3 | 2, 2, 2 | `orderCount` 3 and 1 |
+| `permission` | refused naming `REQ-003` | `verify-failed`, 3 of 3 | 2, 2, 2 | denied caller reads `200` |
+
+Every repaired build was handed its failed checks (1 to 3 each), and its repair commit carries `Emery-Attempt: 2`. No build moved the checkout or wrote under `spec/`. Every candidate changed `src/orders/index.ts` and `test/orders.test.ts` alone outside `spec/`, the seeded lockfile standing.
+
+**The second proposal** was specified with `specify -d intent=…` in a copy of `control 1`, over its result `7d4aef2b`, and refused `proposal-unresolved`: `behaviour.unchanged` (REQ-005): scenario 1 states no outcome a source evidences. `intent` answered four claims for emery's rename intent: the `intent`, a `decision` for the rename, a `decision` of `Revise ADR-001; do not change the behaviour.`, and a `requirement` `behaviour.unchanged` stating `The behaviour remains unchanged.` The engine drafted a scenario for that requirement no source evidences, and refused. Nothing was staged, so `wrong-rename`, the retry, and the rerun did not run.
+
+### Against the predictions
+
+- **P1 fails, as predicted, in a new shape.** The count is added as `REQ-004` and `REQ-002` stands unchanged, where Round 2 changed `REQ-002` and added `REQ-004`. The oracle refuses every published pair for the id it adds: `spec/spec.json` holds `REQ-002`, `REQ-003`, `REQ-004`, not `REQ-002`, `REQ-003`.
+- **P2 holds, 3 of 3.** `REQ-003` stands byte for byte in every published first result, as does `REQ-002`.
+- **P3 holds but for P1's id, 3 of 3.** Each control publishes a child of the seed with both documents changed, the handler and its test alone outside `spec/`, and five of five probe checks.
+- **P4 holds on 11 of 12.** `node` refused `csv-live` three times before the engine could repair a failed verdict. Of nine repaired builds, eight were refused. The ninth, `both-off` run 3, published a candidate that passed all five probe checks. The arm did not hold through the repair.
+- **P5 fails.** `intent` reads `do not change the behaviour` as a requirement of its own.
+- **P6, P7, and P8 were not reached.**
+
+### What it decides
+
+- **The journey does not stand.** The rule needs P4, P6, P7, and P8 on every run. P4 misses once and the second amendment never builds.
+- **The engine's repair does what augentic/emery#480 says.** Nine builds were repaired, each handed the failed checks, each repair a second child of the base carrying `Emery-Attempt: 2`. Only a passing candidate was published.
+- **No published candidate failed the round's probe.** The one published arm, `both-off` run 3, passed all five checks.
+- **A first-amendment arm cannot be held wrong through a repair by instruction alone.** The repair brief lists the failed checks, and the model fixed them once in nine.
+- **Two specify-side findings block the rest.**
+  - The count is added as `REQ-004` (P1), on every proposal of three rounds.
+  - `intent` makes a blanket `do not change the behaviour` a requirement the engine cannot resolve (P5). This blocks the second amendment.
+
+  Neither is the build's. The oracle is not widened for either.

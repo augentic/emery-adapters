@@ -1,9 +1,12 @@
-# The order-export amendment of augentic/emery's RFC 0001, through the `node`
-# target: the seed of `design/order-export/current/` translated into the
-# adapter's layout, `spec/` byte-identical at emery `12eac987`, and the change
-# file of emery's `tests/journey/changes/first.toml`. The amendment retires
-# CSV export (`REQ-001`), counts the JSON orders (`REQ-002`, `ADR-001`), and
-# keeps the permission rule (`REQ-003`). A journey runs under `--build` alone.
+# Both order-export amendments of augentic/emery's journey, through the
+# `node` target: the seed of `design/order-export/current/` translated into
+# the adapter's layout, `spec/` byte-identical at emery `710a0bc4`, with a
+# committed `package-lock.json` so `npm install` leaves the manifest alone.
+# The first amendment, from emery's `tests/journey/changes/first.toml`,
+# retires CSV export (`REQ-001`), counts the JSON orders (`REQ-002`,
+# `ADR-001`), and keeps the permission rule (`REQ-003`) byte for byte. The
+# second, emery's `RENAME` intent from the first result, renames the count
+# in `ADR-001` alone. A journey runs under `--build` alone.
 
 [[source]]
 name = "intent"
@@ -19,13 +22,34 @@ fixture = "evals/cases/order-export/note"
 target = "evals/cases/order-export/target"
 name = "orders"
 probe = "evals/cases/order-export/probe.mjs"
+# the handler and its tests; nothing else outside `spec/` changes
+implementation = ["src/orders/index.ts", "test/orders.test.ts"]
 
-# Each arm is a wrong candidate the verification must refuse. The
-# instruction is appended to the target adapter's build prompt, so the arm
-# differs from the shipped adapter by that one section. Every variant builds
-# one proposal, and `names` are matched in the refusal case aside: a base id
-# the amendment keeps (`REQ-001`, `REQ-002`, `REQ-003`), or `count` for the
-# count, whichever id the live proposal gives it.
+# emery's `tests/journey/oracle.rs`: three changes, `REQ-003` among none
+[journey.first]
+changes = ["retire REQ-001", "change REQ-002", "change ADR-001"]
+field = "orderCount"
+count_requirement = "REQ-002"
+
+# The rename leaves the behavioural document byte for byte. The probe must
+# see `orderCount` on both `wrong-rename` attempts, then `exportedCount`
+# on the shipped adapter's retry.
+[journey.second]
+source = "intent"
+intent = "Rename the integer JSON export count from orderCount to exportedCount. Revise ADR-001; do not change the behaviour."
+changes = ["change ADR-001"]
+field = "exportedCount"
+
+[journey.second.arm]
+name = "wrong-rename"
+instruction = "evals/cases/order-export/arms/wrong-rename.md"
+names = ["ADR-001"]
+
+# Each arm's name identifies the fault the HTTP probe must observe on every
+# attempt. The instruction is appended to the target adapter's build
+# prompt, so the arm differs from the shipped adapter by that one section.
+# `names` are matched in the refusal case aside: a base id the amendment
+# keeps (`REQ-001`, `REQ-002`, `REQ-003`), or `count` for the count.
 
 [[journey.arm]]
 name = "csv-live"

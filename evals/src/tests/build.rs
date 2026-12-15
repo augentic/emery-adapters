@@ -79,6 +79,25 @@ fn build_failures() {
         })
     );
     assert_eq!(Candidate::named(Path::new("/p"), "refused before any commit"), None);
+    assert_eq!(Candidate::repaired(message), None, "a first verdict repaired nothing");
+}
+
+// A failed repair names the repair's candidate, then the one it repaired;
+// the build's candidate is the first, not the last named.
+#[test]
+fn repair_failed() {
+    let message = "the verification of proposal `p` did not pass:\n- `ADR-001`: `rename` \
+                   failed: the old candidate `orderCount` stays\n\ncandidate `bbbbbbbb` in \
+                   repository `.`, which repaired candidate `aaaaaaaa`";
+
+    assert_eq!(
+        Candidate::named(Path::new("/p"), message),
+        Some(Candidate {
+            repository: Path::new("/p/.").to_path_buf(),
+            commit: "bbbbbbbb".to_owned(),
+        })
+    );
+    assert_eq!(Candidate::repaired(message), Some("aaaaaaaa"));
 }
 
 // A candidate is read where its repository still holds it: the one a landed
