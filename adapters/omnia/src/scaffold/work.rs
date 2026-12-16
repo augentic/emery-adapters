@@ -86,13 +86,14 @@ impl Work {
     }
 }
 
-// `<decision> <context> Consequences: <each>. (<id>, <title>)`, one block
+// `<decision> <context> (<id>, <title>) Consequences: <each>.`, one block
 // per decision under the one heading, each on one line so no blank line
-// within a decision splits it.
+// within a decision splits it. The consequences come last, so a reader of
+// the choice that stops at them still reads the title.
 fn design(decisions: &[Decision]) -> String {
     let mut text = format!("# Design\n\n## {SECTION}\n");
     for decision in decisions {
-        let mut said: Vec<String> = [&decision.decision, &decision.context]
+        let said: Vec<String> = [&decision.decision, &decision.context]
             .into_iter()
             .map(|text| one_line(text))
             .filter(|text| !text.is_empty())
@@ -103,11 +104,12 @@ fn design(decisions: &[Decision]) -> String {
             .map(|text| one_line(text).trim_end_matches('.').to_owned())
             .filter(|text| !text.is_empty())
             .collect();
-        if !consequences.is_empty() {
-            said.push(format!("{CONSEQUENCES} {}.", consequences.join("; ")));
-        }
         let _ =
-            write!(text, "\n{} ({}, {})\n", said.join(" "), decision.id, one_line(&decision.title));
+            write!(text, "\n{} ({}, {})", said.join(" "), decision.id, one_line(&decision.title));
+        if !consequences.is_empty() {
+            let _ = write!(text, " {CONSEQUENCES} {}.", consequences.join("; "));
+        }
+        text.push('\n');
     }
     text
 }

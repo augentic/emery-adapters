@@ -365,7 +365,8 @@ fn passed(assignment: &Assignment) -> String {
 }
 
 // The decisions a test's design spells: each block outside a heading or a
-// fence, its `Consequence: ` lines its consequences.
+// fence, its `Consequence: ` lines its consequences and a `Title: ` line its
+// title.
 fn decisions(design: &str) -> Vec<Decision> {
     let mut decisions = Vec::new();
     let mut fenced = false;
@@ -374,6 +375,14 @@ fn decisions(design: &str) -> Vec<Decision> {
         if block.is_empty() {
             return;
         }
+        let number = decisions.len() + 1;
+        let mut title = format!("Decision {number}");
+        block.retain(|line| {
+            line.strip_prefix("Title: ").is_none_or(|given| {
+                given.clone_into(&mut title);
+                false
+            })
+        });
         let (consequences, said): (Vec<&str>, Vec<&str>) =
             block.drain(..).partition(|line| line.starts_with("Consequence: "));
         let text = said.join("\n");
@@ -382,10 +391,9 @@ fn decisions(design: &str) -> Vec<Decision> {
             .filter_map(|line| line.strip_prefix("Consequence: "))
             .map(str::to_owned)
             .collect();
-        let number = decisions.len() + 1;
         decisions.push(Decision {
             id: format!("ADR-{number:03}"),
-            title: format!("Decision {number}"),
+            title,
             context: String::new(),
             decision: text,
             consequences,

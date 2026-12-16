@@ -267,6 +267,16 @@ async fn xml_consumer() {
         "a build naming no format is told nothing of one: {brief}"
     );
 
+    // a decision naming the format in its title alone sets it, consequences beside
+    let project = omnia_tree().await;
+    work.design = "Dispatch notices are consumed from the shipments topic.\n\
+                   Title: Dispatch notices arrive as XML\n\
+                   Consequence: Each notice is decoded once.\n"
+        .to_owned();
+    let brief = scaffold_work(&project, &work).await;
+    let told = "The design says the inbound stream's payload is XML";
+    assert!(brief.contains(told), "the title's format sets the wire: {brief}");
+
     // scenario names XML delivery format
     let project = omnia_tree().await;
     work.design.clear();
