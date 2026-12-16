@@ -6,19 +6,20 @@ mod item;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use emery_sdk::target::{Marker, Requirement};
+use emery_sdk::spec::Requirement;
+use emery_sdk::target::Marker;
 use emery_sdk::{Error, Route};
 
 use self::file::HarnessFiles;
 pub use self::file::{File, Kind, lines_of};
 pub use self::item::{Act, Consumer, Function, Handler, Param, Stated, Test};
+use super::entry_point::{self, EntryPoints};
 use super::gate::{Gated, Gating};
 use super::lists::{Line, Lists, Place, TopicConstant, Topics};
 use super::names::{Names, flat, number, pascal, screaming, snake};
 use super::reference::Gate;
 use super::render::{self, dependency_line, topic_constant};
 use super::settings::Settings;
-use super::trigger;
 use crate::layout::{ENTRY, StemCrate, TOPIC_DEPENDENCY, TOPICS};
 use crate::syntax::{self, PathConst};
 
@@ -105,7 +106,9 @@ impl Stem {
 
     // A held module's and test file's names are taken before anything is
     // named. Settings run last once every path and topic constant is known.
-    pub fn plan(&mut self, requirements: &[&Requirement], topics: &mut Topics) {
+    pub fn plan(
+        &mut self, requirements: &[&Requirement], entry_points: &EntryPoints, topics: &mut Topics,
+    ) {
         let mut namespaces = Namespaces::default();
         let held_paths = if self.module.held
             && let Ok(parsed) = syntax::parse(self.module.text())
@@ -132,10 +135,10 @@ impl Stem {
         let mut consumed: Vec<(&str, Vec<&Requirement>)> = Vec::new();
         for requirement in requirements {
             let suffix = format!("_{}", number(&requirement.id));
-            let act = if let Some(route) = trigger::route(requirement) {
+            let act = if let Some(route) = entry_points.route(requirement) {
                 group(&mut routed, route, requirement);
                 Act::Route(route.clone())
-            } else if let Some(topic) = trigger::message(requirement) {
+            } else if let Some(topic) = entry_points.message(requirement) {
                 group(&mut consumed, topic, requirement);
                 Act::Topic(topic.to_owned())
             } else {
@@ -192,7 +195,7 @@ impl Stem {
             });
             constant
         };
-        let input = (trigger::carries_body(&route.method) && states_body(group))
+        let input = (entry_point::carries_body(&route.method) && states_body(group))
             .then(|| namespaces.types.reserve(&format!("{title}Input"), &suffix));
         let stated = Stated::from_group(group);
         self.handlers.push(Handler {
@@ -255,10 +258,10 @@ impl Stem {
     // Whether the request a test sends at `route` carries a body: what the
     // handler laid for the route takes, else what its method carries.
     pub fn sends_body(&self, route: &Route) -> bool {
-        self.handlers
-            .iter()
-            .find(|handler| handler.route == *route)
-            .map_or_else(|| trigger::carries_body(&route.method), |handler| handler.input.is_some())
+        self.handlers.iter().find(|handler| handler.route == *route).map_or_else(
+            || entry_point::carries_body(&route.method),
+            |handler| handler.input.is_some(),
+        )
     }
 
     fn consumer(
@@ -620,11 +623,7 @@ fn handler_base(group: &[&Requirement], fallback: &str) -> String {
 fn requirement_texts(requirement: &Requirement) -> impl Iterator<Item = &str> {
     std::iter::once(requirement.statement.as_str()).chain(requirement.scenarios.iter().flat_map(
         |scenario| {
-            scenario
-                .given
-                .iter()
-                .map(String::as_str)
-                .chain([scenario.when.as_str(), scenario.then.as_str()])
+            scenario.given.iter().chain([&scenario.when]).chain(&scenario.then).map(String::as_str)
         },
     ))
 }
@@ -636,7 +635,8 @@ fn states_status(group: &[&Requirement]) -> bool {
     group
         .iter()
         .flat_map(|requirement| &requirement.scenarios)
-        .flat_map(|scenario| scenario.then.split(|ch: char| !ch.is_ascii_alphanumeric()))
+        .flat_map(|scenario| &scenario.then)
+        .flat_map(|then| then.split(|ch: char| !ch.is_ascii_alphanumeric()))
         .any(|word| {
             word.len() == 3
                 && word != "200"

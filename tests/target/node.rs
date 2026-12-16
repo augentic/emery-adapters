@@ -1,10 +1,11 @@
-use emery_sdk::target::{Assignment, Decision, Item, Operation, Requirement, Scenario};
+use emery_sdk::spec::{Decision, Requirement, Scenario, Specification};
+use emery_sdk::target::{Assignment, Item, Operation};
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Scratch, ScriptedModel};
 
 use super::{
-    BASE, Edit, File, NODE, correction, edit_files, files_under, passed, routed, scratch, symlink,
-    work, write_files,
+    BASE, Edit, File, NODE, correction, edit_files, files_under, numbered, passed, scratch,
+    symlink, work, write_files,
 };
 
 const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/package.json", "src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
@@ -90,17 +91,8 @@ async fn verify() {
     NODE.failed(&project, &work(), TYPESCRIPT_FAILED).await;
 }
 
-// The order-export handler as a tree holds it before CSV is retired: the
-// retired route on line 3, the JSON route beside it.
+// The order-export handler as a tree holds it once CSV is retired.
 const EXPORTS: &str = "\
-// The two export routes the handler answers.
-export const ROUTES = [
-  \"/orders/export/csv\",
-  \"/orders/export/json\",
-];
-";
-
-const EXPORTS_RETIRED: &str = "\
 // The two export routes the handler answers.
 export const ROUTES = [
   \"/orders/export/json\",
@@ -133,7 +125,7 @@ async fn first_build() {
         .calling(
             0,
             [write_files(&[
-                File::new("src/orders/index.ts", EXPORTS_RETIRED),
+                File::new("src/orders/index.ts", EXPORTS),
                 File::new("test/orders.test.ts", untitled),
             ])],
         )
@@ -147,36 +139,11 @@ async fn first_build() {
     assert!(correction.contains(untested), "the correction names the kept scenario: {correction}");
 }
 
-// A retire-only build that leaves the retired route in the handler gets one
-// correction naming its line; once the route is gone the report passes.
-#[tokio::test]
-async fn retire() {
-    let project = orders_tree(EXPORTS);
-    let assignment = Assignment {
-        operations: vec![retire_csv()],
-        ..order_export()
-    };
-    let first = r#"{"covered": ["REQ-001"], "written": []}"#;
-    let repaired = r#"{"covered": ["REQ-001"], "written": ["src/orders/index.ts"]}"#;
-    let model = ScriptedModel::answering([first, repaired])
-        .calling(1, [edit_files(&[Edit::new("src/orders/index.ts", EXPORTS, EXPORTS_RETIRED)])]);
-
-    let report =
-        NODE.build_assignment(&project, &model, assignment).await.expect("the repaired tree");
-    model.assert_exhausted();
-
-    assert_eq!(report.covered, ["REQ-001"]);
-    let correction = correction(&model);
-    let live = "src/orders/index.ts:3: `REQ-001` is retired, but this line still spells its route \
-                `GET /orders/export/csv`";
-    assert!(correction.contains(live), "the correction names the live route: {correction}");
-}
-
 // An ADR-only build answers for the decision alone: the requirements it
-// governs stand as they were, so their untitled tests draw no correction.
+// speaks to stand as they were, so their untitled tests draw no correction.
 #[tokio::test]
 async fn decision() {
-    let project = orders_tree(EXPORTS_RETIRED);
+    let project = orders_tree(EXPORTS);
     let old = Decision {
         decision: "Return a JSON object with an orders array.".to_owned(),
         ..count_decision()
@@ -212,65 +179,11 @@ async fn decision() {
     );
 }
 
-// A verification over a tree still serving the retired route is refused,
-// however green its checks: it may not repair the tree it judges.
-#[tokio::test]
-async fn verify_retired() {
-    let project = orders_tree(EXPORTS);
-    let assignment = Assignment {
-        operations: vec![retire_csv()],
-        ..order_export()
-    };
-
-    let error = verify_refused(&project, assignment).await;
-    let live = "src/orders/index.ts:3: `REQ-001` is retired, but this line still spells its route";
-    assert!(error.contains(live), "the refusal names the live route: {error}");
-}
-
-// Retiring a route a kept route sits beneath leaves the mount that serves
-// the kept one: the line spelling the shared prefix is no retired handler.
-#[tokio::test]
-async fn retire_mounted() {
-    let project = scratch();
-    project.write(
-        "src/orders/index.ts",
-        "export function register(app) {\n  app.use(\"/orders\", router);\n}\n",
-    );
-    let assignment = Assignment {
-        proposal: "mounted".to_owned(),
-        base: BASE.to_owned(),
-        operations: vec![Operation::Retire {
-            old: Item::Requirement(Requirement {
-                id: "REQ-001".to_owned(),
-                subject: "orders.list".to_owned(),
-                statement: "An operator lists their orders.".to_owned(),
-                trigger: Some(routed("GET", "/orders")),
-                scenarios: Vec::new(),
-            }),
-        }],
-        keep: Vec::new(),
-        requirements: vec![Requirement {
-            id: "REQ-002".to_owned(),
-            subject: "orders.read".to_owned(),
-            statement: "An operator reads one order by its id.".to_owned(),
-            trigger: Some(routed("GET", "/orders/{id}")),
-            scenarios: Vec::new(),
-        }],
-        decisions: Vec::new(),
-    };
-    let model = ScriptedModel::answering([passed(&assignment).as_str()]);
-
-    NODE.verify_assignment(&project, &model, assignment)
-        .await
-        .expect("the mount of the kept route is accepted");
-    model.assert_exhausted();
-}
-
 // A verification over a tree lacking a scenario's test is refused, however
 // green its checks.
 #[tokio::test]
 async fn verify_untested() {
-    let project = orders_tree(EXPORTS_RETIRED);
+    let project = orders_tree(EXPORTS);
     project.write(
         "test/orders.test.ts",
         ORDERS_TEST.replace("REQ-002 scenario 2: the JSON export counts zero orders", "zero"),
@@ -291,7 +204,7 @@ async fn verify_untested() {
 // has no test: the verification is refused as over a tree lacking it.
 #[tokio::test]
 async fn verify_unrun() {
-    let project = orders_tree(EXPORTS_RETIRED);
+    let project = orders_tree(EXPORTS);
     project.write(
         "test/orders.test.ts",
         ORDERS_TEST.replace(
@@ -340,7 +253,7 @@ fn orders_tree(exports: &str) -> Scratch {
     project
 }
 
-// The order-export proposal's whole pair: JSON with its count, the
+// The order-export proposal's whole specification: JSON with its count, the
 // permission rule, and the decision naming the count. Each test sets the
 // operations and kept records it builds.
 fn order_export() -> Assignment {
@@ -349,62 +262,54 @@ fn order_export() -> Assignment {
         base: BASE.to_owned(),
         operations: Vec::new(),
         keep: Vec::new(),
-        requirements: vec![
-            json_export(vec![
-                scenario("they receive their visible orders and their integer count"),
-                scenario("they receive no orders and a count of zero"),
-            ]),
-            Requirement {
-                id: "REQ-003".to_owned(),
-                subject: "orders.export-permission".to_owned(),
-                statement: "Only an operator with export permission may download an order \
-                            export."
-                    .to_owned(),
-                trigger: None,
-                scenarios: vec![scenario("the request is denied without disclosing any orders")],
-            },
-        ],
-        decisions: vec![count_decision()],
+        specification: Specification {
+            requirements: vec![
+                json_export(vec![
+                    scenario("they receive their visible orders and their integer count"),
+                    scenario("they receive no orders and a count of zero"),
+                ]),
+                Requirement {
+                    id: "REQ-003".to_owned(),
+                    subject: "orders.export-permission".to_owned(),
+                    statement: "Only an operator with export permission may download an order \
+                                export."
+                        .to_owned(),
+                    scenarios: vec![scenario(
+                        "the request is denied without disclosing any orders",
+                    )],
+                },
+            ],
+            decisions: vec![count_decision()],
+            contracts: Vec::new(),
+        },
     }
 }
 
 fn json_export(scenarios: Vec<Scenario>) -> Requirement {
-    Requirement {
+    numbered(Requirement {
         id: "REQ-002".to_owned(),
         subject: "orders.export-json".to_owned(),
         statement: "An authorized operator can download their visible orders as JSON.".to_owned(),
-        trigger: Some(routed("GET", "/orders/export/json")),
         scenarios,
-    }
+    })
 }
 
 fn count_decision() -> Decision {
     Decision {
         id: "ADR-001".to_owned(),
         title: "JSON order export response".to_owned(),
-        requirements: vec!["REQ-002".to_owned()],
         context: "Clients consume the orders included in a single export.".to_owned(),
         decision: "Return a JSON object with an orders array and an integer orderCount.".to_owned(),
-    }
-}
-
-fn retire_csv() -> Operation {
-    Operation::Retire {
-        old: Item::Requirement(Requirement {
-            id: "REQ-001".to_owned(),
-            subject: "orders.export-csv".to_owned(),
-            statement: "An authorized operator can download their visible orders as CSV."
-                .to_owned(),
-            trigger: Some(routed("GET", "/orders/export/csv")),
-            scenarios: vec![scenario("they receive their visible orders as CSV")],
-        }),
+        consequences: Vec::new(),
     }
 }
 
 fn scenario(then: &str) -> Scenario {
     Scenario {
+        id: "SCN-001".to_owned(),
+        name: "Download the export".to_owned(),
         given: vec!["an operator has export permission".to_owned()],
         when: "the operator downloads the export".to_owned(),
-        then: then.to_owned(),
+        then: vec![then.to_owned()],
     }
 }

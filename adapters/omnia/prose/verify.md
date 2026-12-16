@@ -8,7 +8,7 @@ Run the checks. Answer one result per check, as one JSON object, the verdict.
 - `$WORKSPACE` — a clean copy of the commit the engine made of the build, lent with the shell. Read it through the workspace tools. Run the checks in it.
   You cannot change it: this call has no tool that writes it, and the engine refuses the verdict when a tracked file differs after the turn.
   A repair is not yours. A check that would need one is failed.
-- **The assignment** — the operations, the kept records, and the proposed pair, as the build had them. The brief lists each obligation a check must judge.
+- **The assignment** — the operations, the kept records, and the proposed specification, design, and contracts, as the build had them. The brief lists each obligation a check must judge.
 
 The shell runs the checks and nothing else. Nothing outside `$WORKSPACE` is reachable.
 
@@ -47,14 +47,15 @@ Then answer one check per obligation the brief lists, each read from what those 
   Where the lint, the guest build, or the formatter failed, a scenario check of a stem that step names is failed too, with that step's output.
 - **A retired requirement:** its code is gone. `grep -rn 'REQ-NNN' crates src` names nothing, and the route or message it served is registered by no `handlers()`.
   Quote what `grep` printed; anything standing for it is failed.
-- **A decision:** the code of each requirement it governs follows it. Read the module and quote the import or call that shows it, or the line that contradicts it.
+- **A decision:** the code of each requirement its words reach follows it. Read the module and quote the import or call that shows it, or the line that contradicts it.
+- **A contract:** the code of each requirement it applies to honours its definition exactly. Read the module and quote the route, field, or format that shows it, or the line that contradicts it.
 
 ## Verdict
 
 Answer with one JSON object holding `checks`, one entry per check, and nothing else. No prose before it or after it.
 
 - `name` — the check, for a person to read.
-- `obligation` — the id it judges, `REQ-NNN` or `ADR-NNN`.
+- `obligation` — the id it judges, `REQ-NNN`, `ADR-NNN`, or `CON-NNN`.
 - `scenario` — the 1-based scenario it exercises, for a scenario check; omitted otherwise.
 - `command` — the command you ran.
 - `status` — `passed` or `failed` as the command's own outcome showed, `skipped` when you did not run it.

@@ -11,13 +11,13 @@ use self::item::{
     Source, Struct, Uses, Variant, Vis, block, width,
 };
 pub use self::item::{MAX_WIDTH, TAB, pad};
+use super::entry_point;
 use super::gate::Gating;
 use super::lists::{Place, insert};
 use super::names::{escape, flat, snake};
 use super::reference::Gate;
 use super::settings::Settings;
 use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test};
-use super::trigger;
 use crate::layout::STEM_DEPENDENCIES;
 use crate::syntax;
 
@@ -276,7 +276,7 @@ impl Stem {
             let methods: Vec<&str> = self
                 .handlers
                 .iter()
-                .map(|handler| trigger::method_fn(&handler.route.method))
+                .map(|handler| entry_point::method_fn(&handler.route.method))
                 .collect();
             uses.add("axum::routing", &methods);
         }
@@ -586,7 +586,7 @@ fn append_source(text: &mut String, appended: &Source) {
 
 impl Handler {
     fn registration(&self) -> Call {
-        let service = Call::new(trigger::method_fn(&self.route.method), [self.name.as_str()]);
+        let service = Call::new(entry_point::method_fn(&self.route.method), [self.name.as_str()]);
         Call::new(".route", [Expr::from(self.constant.as_str()), service.into()])
     }
 
@@ -802,7 +802,10 @@ impl Test {
         let mut lines = vec![format!("{} {}: scenario {}", self.id, self.subject, self.number)];
         lines.extend(self.scenario.given.iter().map(|given| format!("  Given {}", flat(given))));
         lines.push(format!("  When {}", flat(&self.scenario.when)));
-        lines.push(format!("  Then {}", flat(&self.scenario.then)));
+        for (index, then) in self.scenario.then.iter().enumerate() {
+            let keyword = if index == 0 { "Then" } else { "And" };
+            lines.push(format!("  {keyword} {}", flat(then)));
+        }
         lines
     }
 
@@ -854,7 +857,8 @@ fn route_act(route: &Route, stem: &Stem) -> Vec<String> {
         calls.push(Call::new(".body", ["Bytes::new()"]));
     }
     calls.push(Call::new(".expect", ["\"request\""]));
-    let receiver = Call::new(format!("Request::{}", trigger::method_fn(&route.method)), [target]);
+    let receiver =
+        Call::new(format!("Request::{}", entry_point::method_fn(&route.method)), [target]);
     lines.extend(Chain::new(receiver, calls).bound(0, "request"));
     lines.push("let (status, body) = call(&runtime, request).await;".to_owned());
     lines.push("runtime.shutdown();".to_owned());

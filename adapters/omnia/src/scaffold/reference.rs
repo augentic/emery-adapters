@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::Requirement;
+use emery_sdk::spec::Requirement;
 use emery_sdk::words;
 
 use super::Work;
@@ -96,8 +96,9 @@ fn texts_of<'r>(
                 scenario
                     .given
                     .iter()
+                    .chain([&scenario.when])
+                    .chain(&scenario.then)
                     .map(String::as_str)
-                    .chain([scenario.when.as_str(), scenario.then.as_str()])
             }),
         )
     })

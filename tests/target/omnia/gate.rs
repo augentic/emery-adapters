@@ -2,7 +2,7 @@ use super::{
     OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, assert_parses,
     line_of, omnia_tree, omnia_work, scaffold_work, scenario,
 };
-use crate::{Edit, OMNIA, ScriptedModel, Work, correction, edit_files, routed, text, work_for};
+use crate::{Edit, OMNIA, ScriptedModel, Work, correction, edit_files, text, work_for};
 
 // Spells `/api` in its gate sentences more often than `/health`, beside a store paragraph naming
 // no gate.
@@ -65,18 +65,18 @@ pub async fn authenticate(headers: &HeaderMap) -> std::result::Result<(), GateEr
 fn gated_slice() -> Work {
     let mut work = work_for(&["orders.read", "orders.create", "health.live"]);
     work.requirements[0].statement = "Answers the order by its id.".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    work.route(0, "GET", "/api/orders/{id}");
     work.requirements[0].scenarios =
         vec![scenario(&["an order 42"], "GET /api/orders/42 is called", "the order is answered")];
     work.requirements[1].statement = "Creates the order the body states.".to_owned();
-    work.requirements[1].trigger = Some(routed("POST", "/api/orders"));
+    work.route(1, "POST", "/api/orders");
     work.requirements[1].scenarios = vec![scenario(
         &["no order"],
         "POST /api/orders is called with the order in the body",
         "the status is 201",
     )];
     work.requirements[2].statement = "Answers that the process is live.".to_owned();
-    work.requirements[2].trigger = Some(routed("GET", "/health/live"));
+    work.route(2, "GET", "/health/live");
     work.requirements[2].scenarios =
         vec![scenario(&[], "GET /health/live is called", "the status is 200")];
     GATED_DESIGN.clone_into(&mut work.design);
@@ -241,7 +241,7 @@ HTTP middleware stack: health at /health without auth; bearer auth on /api; orde
 fn customers_slice() -> Work {
     let mut work = work_for(&["customers.read"]);
     work.requirements[0].id = "REQ-002".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/api/customers/{id}"));
+    work.route(0, "GET", "/api/customers/{id}");
     work.requirements[0].scenarios = vec![scenario(
         &["a customer 7"],
         "GET /api/customers/7 is called",
@@ -257,7 +257,7 @@ fn customers_slice() -> Work {
 async fn gate_existing() {
     let project = omnia_tree().await;
     let mut first = work_for(&["orders.read"]);
-    first.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    first.route(0, "GET", "/api/orders/{id}");
     first.design = GATED_DESIGN.to_owned();
     scaffold_work(&project, &first).await;
 
@@ -358,7 +358,7 @@ async fn gate_named() {
 async fn gate_held() {
     let project = omnia_tree().await;
     let mut first = work_for(&["orders.read"]);
-    first.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    first.route(0, "GET", "/api/orders/{id}");
     first.design = GATED_DESIGN.to_owned();
     scaffold_work(&project, &first).await;
     let held = text(&project, "crates/orders/src/orders.rs");
@@ -366,7 +366,7 @@ async fn gate_held() {
     let mut second = work_for(&["orders.create"]);
     second.requirements[0].id = "REQ-002".to_owned();
     second.requirements[0].statement = "Creates the order the body states.".to_owned();
-    second.requirements[0].trigger = Some(routed("POST", "/api/orders"));
+    second.route(0, "POST", "/api/orders");
     second.design = GATED_DESIGN.to_owned();
     let brief = scaffold_work(&project, &second).await;
 
@@ -409,7 +409,7 @@ async fn gate_unfilled() {
     let project = omnia_tree().await;
     let mut work = work_for(&["orders.read"]);
     work.requirements[0].statement = "Answers the order by its id.".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/api/orders/{id}"));
+    work.route(0, "GET", "/api/orders/{id}");
     work.design = GATED_DESIGN.to_owned();
     let handler_filled = "    let _ = &id;\n    Ok(Json(ReadOutput {}))\n";
     let gate_marker = "    let _ = headers;\n    todo!(\"authenticate: the gate under /api\")\n";

@@ -1,4 +1,4 @@
-use emery_sdk::{Backing, Claim, ClaimKind, Error, Evidence};
+use emery_sdk::{Claim, ClaimKind, Error, Evidence};
 use omnia_sdk::command::{Failure, Format, Response};
 use serde_json::{Value, json};
 
@@ -56,13 +56,11 @@ pub fn maximal() -> Evidence {
                 .with_id("orders.create")
                 .at("docs/orders.md#L3")
                 .with_synopsis("Orders are created over HTTP")
-                .with_backing(Backing::Path("docs/orders.md".to_owned()))
                 .with_extra(Claim::STATEMENT, "POST /orders creates an order.")
                 .with_extra("confidence", 0.9),
             Claim::new(ClaimKind::Criterion)
                 .with_id("orders.create.status")
                 .at("docs/orders.md#L3-L5")
-                .with_backing(Backing::Payload("201 Created".to_owned()))
                 .with_extra(Claim::CRITERION, "A created order answers 201."),
             Claim::new(ClaimKind::Retire)
                 .with_id("orders.cancel")

@@ -304,7 +304,8 @@ impl Run {
             .iter()
             .filter_map(|requirement| requirement["scenarios"].as_array())
             .flatten()
-            .filter(|scenario| scenario["then"] == "[unknown]")
+            .flat_map(|scenario| strings(&scenario["then"]))
+            .filter(|outcome| outcome == "[unknown]")
             .count()
     }
 
@@ -601,11 +602,15 @@ pub fn run(
     Ok(run)
 }
 
-// The proposed specification of a `show amendment` document, each
-// requirement carrying the claims that explain it as `sources` — the shape
-// a requirement's citations are graded in — and its statement as `body`.
+// The proposed specification of a `show amendment` document with its
+// contracts beside the requirements, each requirement carrying the claims
+// that explain it as `sources` — the shape a requirement's citations are
+// graded in — and its statement as `body`.
 pub fn cited(document: &Value) -> Value {
     let mut spec = document["spec"].clone();
+    if let Some(record) = spec.as_object_mut() {
+        record.insert("contracts".to_owned(), document["contracts"]["contracts"].clone());
+    }
     let citations = &document["citations"];
     if let Some(requirements) = spec["requirements"].as_array_mut() {
         for requirement in requirements {

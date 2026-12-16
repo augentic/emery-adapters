@@ -8,15 +8,15 @@ mod node;
 mod omnia;
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
+use emery_sdk::Error;
+use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::{
-    Assignment, Decision, Metadata, Operation, Report, Requirement, Scenario, TargetAdapter,
-    Verdict, capability,
+    Assignment, Metadata, Operation, Report, TargetAdapter, Verdict, capability,
 };
-use emery_sdk::{Error, Route, Trigger};
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Lent, Scratch, ScriptedModel, scratch};
 use omnia_test::{Seen, SeenWorker};
@@ -234,9 +234,9 @@ const OMNIA: Shipped = Shipped {
     metadata: emery_omnia::Adapter::metadata,
 };
 
-// What a test builds: the requirements a proposal adds over `BASE`, and the
+// What a test builds: the requirements a proposal adds over `BASE`, the
 // design as the test spells it, each paragraph outside a heading or a fence
-// one decision citing the requirement ids it names.
+// one decision, and the contracts fixing a requirement's route or message.
 #[derive(Clone)]
 struct Work {
     // The target's first build, which keeps what the base holds rather than
@@ -249,11 +249,49 @@ struct Work {
     // The requirements the base holds that the proposal withdraws.
     retired: Vec<Requirement>,
     design: String,
+    // The definition of the one contract applying to each requirement that
+    // has one, by the requirement's index in `requirements`. A contract
+    // names the id its requirement holds when the assignment is built, so a
+    // test may rename a requirement after contracting it.
+    contracted: BTreeMap<usize, String>,
 }
 
 impl Work {
+    // Fixes the route `requirements[index]` is served at through a contract.
+    fn route(&mut self, index: usize, method: &str, path: &str) {
+        self.contract(index, format!("Route: {method} {path}"));
+    }
+
+    // Fixes the message `requirements[index]` consumes through a contract.
+    fn message(&mut self, index: usize, name: &str) {
+        self.contract(index, format!("Message: {name}"));
+    }
+
+    // Gives `requirements[index]` a contract of its own whose definition is
+    // `content`, in place of any it had.
+    fn contract(&mut self, index: usize, content: impl Into<String>) {
+        self.contracted.insert(index, content.into());
+    }
+
+    fn contracts(&self) -> Vec<Contract> {
+        (1..)
+            .zip(&self.contracted)
+            .map(|(number, (&index, content))| {
+                let requirement = self.requirements[index].id.clone();
+                Contract {
+                    id: format!("CON-{number:03}"),
+                    name: format!("The entry point of {requirement}"),
+                    description: "What reaches the requirement.".to_owned(),
+                    requirements: vec![requirement],
+                    content: content.clone(),
+                }
+            })
+            .collect()
+    }
+
     fn assignment(&self) -> Assignment {
         let decisions = decisions(&self.design);
+        let contracts = self.contracts();
         let first = self.first;
         let mut operations = Vec::new();
         let mut keep = Vec::new();
@@ -272,22 +310,38 @@ impl Work {
         operations.extend(self.retired.iter().map(|requirement| Operation::Retire {
             old: emery_sdk::target::Item::Requirement(requirement.clone()),
         }));
-        operations.extend(decisions.iter().map(|decision| Operation::Add {
-            id: decision.id.clone(),
-        }));
+        operations.extend(
+            decisions
+                .iter()
+                .map(|decision| &decision.id)
+                .chain(contracts.iter().map(|contract| &contract.id))
+                .map(|id| Operation::Add { id: id.clone() }),
+        );
         Assignment {
             proposal: "proposal-1".to_owned(),
             base: BASE.to_owned(),
             operations,
             keep,
-            requirements: self.requirements.clone(),
-            decisions,
+            specification: Specification {
+                requirements: self.requirements.iter().cloned().map(numbered).collect(),
+                decisions,
+                contracts,
+            },
         }
     }
 
     fn passed(&self) -> String {
         passed(&self.assignment())
     }
+}
+
+// `requirement` with its scenarios numbered `SCN-001` on, in order, as a
+// specification keeps a scenario id unique within its requirement.
+fn numbered(mut requirement: Requirement) -> Requirement {
+    for (number, scenario) in (1..).zip(&mut requirement.scenarios) {
+        scenario.id = format!("SCN-{number:03}");
+    }
+    requirement
 }
 
 // The verdict meeting `assignment`: one passing check per obligation it
@@ -311,7 +365,7 @@ fn passed(assignment: &Assignment) -> String {
 }
 
 // The decisions a test's design spells: each block outside a heading or a
-// fence, citing the requirement ids it names.
+// fence, its `Consequence: ` lines its consequences.
 fn decisions(design: &str) -> Vec<Decision> {
     let mut decisions = Vec::new();
     let mut fenced = false;
@@ -320,25 +374,21 @@ fn decisions(design: &str) -> Vec<Decision> {
         if block.is_empty() {
             return;
         }
-        let text = block.join("\n");
-        block.clear();
-        let mut cited: Vec<String> = Vec::new();
-        for word in text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-')) {
-            if let Some(digits) = word.strip_prefix("REQ-")
-                && !digits.is_empty()
-                && digits.bytes().all(|byte| byte.is_ascii_digit())
-                && !cited.iter().any(|id| id == word)
-            {
-                cited.push(word.to_owned());
-            }
-        }
+        let (consequences, said): (Vec<&str>, Vec<&str>) =
+            block.drain(..).partition(|line| line.starts_with("Consequence: "));
+        let text = said.join("\n");
+        let consequences = consequences
+            .iter()
+            .filter_map(|line| line.strip_prefix("Consequence: "))
+            .map(str::to_owned)
+            .collect();
         let number = decisions.len() + 1;
         decisions.push(Decision {
             id: format!("ADR-{number:03}"),
             title: format!("Decision {number}"),
-            requirements: cited,
             context: String::new(),
             decision: text,
+            consequences,
         });
     };
     for line in design.lines() {
@@ -374,8 +424,8 @@ fn no_work() -> Work {
     work_for(&[])
 }
 
-// One requirement per subject, `REQ-001` on, each stating the behaviour and
-// no route, with no scenario, added over a base and no design.
+// One requirement per subject, `REQ-001` on, each stating the behaviour,
+// with no scenario, added over a base with no design and no contract.
 fn work_for(subjects: &[&str]) -> Work {
     let requirements: Vec<Requirement> = subjects
         .iter()
@@ -385,7 +435,6 @@ fn work_for(subjects: &[&str]) -> Work {
             subject: (*subject).to_owned(),
             statement: format!("The behaviour `{subject}` states."),
             scenarios: Vec::new(),
-            trigger: None,
         })
         .collect();
     Work {
@@ -394,14 +443,8 @@ fn work_for(subjects: &[&str]) -> Work {
         held: Vec::new(),
         retired: Vec::new(),
         design: String::new(),
+        contracted: BTreeMap::new(),
     }
-}
-
-fn routed(method: &str, path: &str) -> Trigger {
-    Trigger::Http(Route {
-        method: method.to_owned(),
-        path: path.to_owned(),
-    })
 }
 
 // The correction the adapter's check put to the model: the one `check`

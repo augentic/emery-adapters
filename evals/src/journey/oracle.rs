@@ -22,8 +22,11 @@ pub struct Reading {
     pub misses: Vec<String>,
 }
 
-const DOCUMENTS: [(&str, &str, &str); 2] =
-    [("spec/design.json", "decisions", "ADR-"), ("spec/spec.json", "requirements", "REQ-")];
+const DOCUMENTS: [(&str, &str, &str); 3] = [
+    ("spec/contracts.json", "contracts", "CON-"),
+    ("spec/design.json", "decisions", "ADR-"),
+    ("spec/spec.json", "requirements", "REQ-"),
+];
 
 impl Oracle<'_> {
     pub fn documents(&self) -> Vec<&'static str> {
@@ -129,7 +132,12 @@ impl Oracle<'_> {
 
 // Live proposals paraphrase the count. Its exact values are checked over HTTP.
 fn counted(record: &Value) -> bool {
-    let outcomes = record["scenarios"].as_array().into_iter().flatten().map(|s| &s["then"]);
+    let outcomes = record["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|scenario| scenario["then"].as_array())
+        .flatten();
     std::iter::once(&record["statement"]).chain(outcomes).filter_map(Value::as_str).any(|text| {
         let lower = text.to_lowercase();
         lower.contains("how many")

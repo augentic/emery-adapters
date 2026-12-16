@@ -7,9 +7,11 @@ Implement one proposal's assignment in the lent project tree as strict TypeScrip
 - `$WORKSPACE` — the project tree, lent writable, sitting on the commit the brief names. Read it through the workspace tools; write it through this call's two tools alone: `write_files` writes a file whole, one or more per call, each created or replaced at a `/`-separated path relative to `$WORKSPACE`, and removes a file through the same call's `delete`; `edit_files` changes within a file the tree holds, each edit the one place its `find` matches and the text to put there. Write a new module, its lines, its test, and any manifest in one `write_files` call; a change within a file, and a fix the loop below asks for, is an `edit_files` call. The shell runs the checks below in `$WORKSPACE` and nothing else: a file the shell writes, through a redirect, a heredoc, `cp`, or a script, is outside the tools and is not yours. Nothing outside `$WORKSPACE` is reachable.
 - **The operations** — each requirement and decision the proposal adds, changes, or retires, by id, with the record as the base held it beside a change or a retirement.
 - **The kept records** — on the target's first build, the records the proposal leaves as they were, which must stand in the tree too.
-- **The proposed specification and design** — the whole pair the proposal makes current, for reference. The operations and the kept records are the work.
+- **The proposed specification, design, and contracts** — the whole specification the proposal makes current, for reference. The operations and the kept records are the work.
 
-The specification states behaviour by the role each thing the system reaches plays — a message stream, a store, a cache, a secret store, an upstream service — and names no product, protocol, or host. The technology behind each role is the design's: its decisions name what the system runs against, each citing the requirements it governs, and a decision citing none speaks to every requirement. Read the decisions that govern a requirement before choosing a package or a client for it; where no decision names the technology behind a role, implement the behaviour against an interface the stem declares and fake it in the test, and never invent the product.
+The specification states behaviour by the role each thing the system reaches plays — a message stream, a store, a cache, a secret store, an upstream service — and names no product, protocol, or host. The technology behind each role is the design's: its decisions name what the system runs against and stand alone, so read each one against every requirement its words reach. Read the decisions before choosing a package or a client for a requirement; where no decision names the technology behind a role, implement the behaviour against an interface the stem declares and fake it in the test, and never invent the product.
+
+No requirement names the route, path, or message that reaches it. A contract applying to the requirement fixes that interface where it spells one; implement it exactly. Otherwise choose the entry point from the statement and the scenarios, one the stem's resource names, and keep a route the tree already serves for it.
 
 Implement the whole assignment in one pass, keeping to the [layout](references/layout.md).
 
@@ -17,8 +19,9 @@ Implement the whole assignment in one pass, keeping to the [layout](references/l
 
 - **Add a requirement**, or **keep** one the tree lacks: implement it in its stem's directory with a test per scenario.
 - **Change a requirement**: find its code by its id and subject, change the behaviour and the tests to what the proposed record states, and drop what the old record stated and the new one does not.
-- **Retire a requirement**: remove its behaviour, its tests, and any route, handler, or export only it needed. Keep what another requirement still uses. A stem left empty loses its directory, its manifest, its test file, and its line in `src/index.ts`. A report covering a retired requirement is refused while a file under `src/` still spells its route, unless a requirement of the proposal serves that path or one beneath it.
-- **A decision** added or changed: build the requirements it governs over the technology it names. Retired: move them off it.
+- **Retire a requirement**: remove its behaviour, its tests, and any route, handler, or export only it needed. Keep what another requirement still uses. A stem left empty loses its directory, its manifest, its test file, and its line in `src/index.ts`.
+- **A decision** added or changed: build the requirements its words reach over the technology it names. Retired: move them off it.
+- **A contract** added or changed: make the requirements it applies to honour its definition exactly. Retired: drop what only it fixed.
 
 Read `src/` and `test/` before writing: the tree may hold a stem's module already, and a record you change or retire lives there.
 

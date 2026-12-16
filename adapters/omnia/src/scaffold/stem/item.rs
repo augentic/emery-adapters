@@ -1,7 +1,7 @@
 //! The typed items a stem's part module and test file declare.
 
 use emery_sdk::Route;
-use emery_sdk::target::{Requirement, Scenario};
+use emery_sdk::spec::{Requirement, Scenario};
 
 use crate::scaffold::names::flat;
 use crate::scaffold::render;
@@ -119,8 +119,8 @@ pub struct Test {
     pub act: Act,
 }
 
-// What a scenario's test acts through: the route or the topic its
-// requirement carries, or the backends alone for a function.
+// What a scenario's test acts through: the route or the topic a contract
+// fixes for its requirement, or the backends alone for a function.
 #[derive(Clone)]
 pub enum Act {
     Route(Route),

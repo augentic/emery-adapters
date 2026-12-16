@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::Requirement;
+use emery_sdk::spec::Requirement;
 
 use super::own_words;
 use crate::scaffold::Work;

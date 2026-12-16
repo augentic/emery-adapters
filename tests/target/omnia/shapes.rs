@@ -4,8 +4,7 @@ use super::{
     scaffold_work, scenario,
 };
 use crate::{
-    Edit, File, OMNIA, ScriptedModel, correction, edit_files, routed, text, work, work_for,
-    write_files,
+    Edit, File, OMNIA, ScriptedModel, correction, edit_files, text, work, work_for, write_files,
 };
 
 // A scenario stating a status other than `200` gives its handler a `(StatusCode, Json<Output>)`
@@ -61,13 +60,13 @@ async fn status() {
     // a `200` scenario keeps `Json<Output>` beside a sibling stating `201`
     let project = omnia_tree().await;
     let mut work = work_for(&["orders.create", "orders.read"]);
-    work.requirements[0].trigger = Some(routed("POST", "/orders"));
+    work.route(0, "POST", "/orders");
     work.requirements[0].scenarios = vec![scenario(
         &["no order"],
         "POST /orders is called with the order in the body",
         "the order is created and the status is 201",
     )];
-    work.requirements[1].trigger = Some(routed("GET", "/orders/{id}"));
+    work.route(1, "GET", "/orders/{id}");
     work.requirements[1].scenarios = vec![scenario(
         &["an order 42 of 640 lines"],
         "GET /orders/42 is called",
@@ -114,7 +113,7 @@ async fn settings_laid() {
             .to_owned();
     work.requirements[0].scenarios[0]
         .then
-        .push_str(concat!(" and ", "the status is `OK` and the rate came from `ORDERS_RATE_URL`"));
+        .push("the status is `OK` and the rate came from `ORDERS_RATE_URL`".to_owned());
     let seeds = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"<value>\"), \
                  (\"ORDERS_TYPE\", \"<value>\")])\n";
     let seeded = "    Backends::defaults().await.config([(\"ORDERS_RATE_URL\", \"http://rates\"), \
@@ -201,9 +200,9 @@ async fn probe() {
     work.requirements[0].subject = "health.ready".to_owned();
     work.requirements[0].statement =
         "Answers whether the store answers a probe within its deadline.".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/health/ready"));
+    work.route(0, "GET", "/health/ready");
     work.requirements[0].scenarios[0].when = "GET /health/ready is called".to_owned();
-    work.requirements[0].scenarios[0].then = "the store's readiness is answered".to_owned();
+    work.requirements[0].scenarios[0].then = vec!["the store's readiness is answered".to_owned()];
     let model = ScriptedModel::answering([EMPTY_REPORT]).calling(
         0,
         [write_files([File::new("crates/health/src/health.rs", "//! Written over.\n")])],
@@ -445,13 +444,17 @@ async fn shared_route() {
         "orders.get-id.refuse-unknown",
         "orders.delete-id",
     ]);
-    for (requirement, (method, statement)) in work.requirements.iter_mut().zip([
+    for (index, (method, statement)) in [
         ("GET", "GET /orders/{id} answers the order by its id."),
         ("GET", "GET /orders/{id} answers `not_found` for an id no order holds."),
         ("DELETE", "DELETE /orders/{id} removes the order."),
-    ]) {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        work.route(index, method, "/orders/{id}");
+        let requirement = &mut work.requirements[index];
         requirement.statement = statement.to_owned();
-        requirement.trigger = Some(routed(method, "/orders/{id}"));
         requirement.scenarios = vec![scenario(&[], "the route is called", "it answers")];
     }
 
@@ -526,9 +529,10 @@ async fn plain_fn() {
         "- `crates/orders/src/lib.rs`: scaffolded, `pub mod orders;` in its list.",
         "- No scenario states a test, so no test file was scaffolded.",
         "1. The function `get_id_return_order` in `crates/orders/src/orders.rs`, key `REQ-001 \
-         orders.get-id.return-order: the behaviour`, since the requirement states no route and \
-         no message: replace this block with the function whole, the signature the behaviour \
-         needs over its body.\n\n```rust\npub fn get_id_return_order() -> Result<()> {\n    \
+         orders.get-id.return-order: the behaviour`, since no contract fixes a route or a \
+         message for the requirement: replace this block with the function whole, the \
+         signature the behaviour needs over its body, or with the handler or consumer its \
+         scenarios call for.\n\n```rust\npub fn get_id_return_order() -> Result<()> {\n    \
          todo!(\"REQ-001 orders.get-id.return-order: the behaviour\")\n}\n```\n",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
@@ -569,8 +573,8 @@ async fn conflict() {
     assert!(
         brief.contains(
             "1. The function `get_id_return_order` in `crates/orders/src/orders.rs`, key `REQ-001 \
-             orders.get-id.return-order: the behaviour`, since the requirement states no route \
-             and no message:"
+             orders.get-id.return-order: the behaviour`, since no contract fixes a route or a \
+             message for the requirement:"
         ),
         "the brief lists the marker: {brief}"
     );

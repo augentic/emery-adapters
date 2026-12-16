@@ -2,7 +2,7 @@ use super::{
     OMNIA_ENTRY, OMNIA_MANIFEST, assert_parses, omnia_function_entry, omnia_seed, omnia_tree,
     omnia_work, scaffold_work, scenario,
 };
-use crate::{ErrorKind, OMNIA, ScriptedModel, files_under, routed, symlink, text, work_for};
+use crate::{ErrorKind, OMNIA, ScriptedModel, files_under, symlink, text, work_for};
 
 // A repair that removed the last part leaves a held entry with no `pub mod` line; the next work
 // inserts its `pub mod` before the first `use`.
@@ -58,7 +58,7 @@ async fn symlink_path() {
     assert!(model.seen().is_empty(), "no turn is spent");
 }
 
-// Routes come from the requirement's typed trigger alone, never from routes spelled in prose, and
+// Routes come from a contract applying to the requirement alone, never from routes spelled in prose, and
 // methods axum has no router fn for (`HEAD`) fall back to functions.
 #[tokio::test]
 async fn route_typed() {
@@ -66,13 +66,13 @@ async fn route_typed() {
     let mut work = work_for(&["orders.items", "orders.lines", "orders.sum"]);
     work.requirements[0].statement =
         "Adding an item from the body appends it to the order.".to_owned();
-    work.requirements[0].trigger = Some(routed("POST", "/orders/{id}/items"));
+    work.route(0, "POST", "/orders/{id}/items");
     work.requirements[0].scenarios =
         vec![scenario(&["an order 42"], "an item is added with a sku", "the item is appended")];
     work.requirements[1].statement =
         "PATCH /orders/:orderId/lines/:lineId changes a line's quantity.".to_owned();
     work.requirements[2].statement = "Sums the order.".to_owned();
-    work.requirements[2].trigger = Some(routed("HEAD", "/orders/{id}/sum"));
+    work.route(2, "HEAD", "/orders/{id}/sum");
 
     scaffold_work(&project, &work).await;
 
@@ -94,6 +94,69 @@ async fn route_typed() {
     }
 }
 
+// A requirement no contract fixes a route for is laid as a function and a test acting through the
+// backends alone, whatever route its scenarios spell, so the turn chooses the entry point.
+#[tokio::test]
+async fn routes_unspecified() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.read"]);
+    work.requirements[0].statement = "Answers the order by its id.".to_owned();
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "GET /orders/42 is called", "the order is answered")];
+
+    let brief = scaffold_work(&project, &work).await;
+
+    let module = text(&project, "crates/orders/src/orders.rs");
+    let function =
+        "pub fn read() -> Result<()> {\n    todo!(\"REQ-001 orders.read: the behaviour\")\n}\n";
+    assert!(module.contains(function), "the part carries `{function}`: {module}");
+    for absent in ["pub(crate) const", ".route(", "async fn", "Json<"] {
+        assert!(!module.contains(absent), "no handler is laid, so no `{absent}`: {module}");
+    }
+    let tests = text(&project, "crates/orders/tests/orders.rs");
+    for carried in
+        ["#[ignore = \"REQ-001 scenario 1: unfilled\"]\n", "    let backends = backends().await;\n"]
+    {
+        assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
+    }
+    assert!(!tests.contains("Request::"), "no request is laid: {tests}");
+    let cited = "key `REQ-001 orders.read: the behaviour`, since no contract fixes a route or a \
+                 message for the requirement:";
+    assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
+}
+
+// The `Route:` line of a contract's definition fixes the route of each requirement it applies to,
+// whatever prose surrounds it and however a code span quotes it.
+#[tokio::test]
+async fn routes_contracted() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.read"]);
+    work.requirements[0].statement = "Answers the order by its id.".to_owned();
+    work.requirements[0].scenarios =
+        vec![scenario(&["an order 42"], "the order is read", "the order is answered")];
+    work.contract(
+        0,
+        "The read is a single resource.\n\n- Route: `GET /orders/{id}`\n- Answers JSON.",
+    );
+
+    let brief = scaffold_work(&project, &work).await;
+
+    let module = text(&project, "crates/orders/src/orders.rs");
+    for carried in [
+        "pub(crate) const ORDERS_ID: &str = \"/orders/{id}\";\n",
+        "    Handlers::new().route(ORDERS_ID, get(read))\n",
+        "pub(crate) async fn read(Path(id): Path<String>) -> Result<Json<ReadOutput>> {\n",
+        "todo!(\"REQ-001 orders.read: the handler\")",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    let tests = text(&project, "crates/orders/tests/orders.rs");
+    let request = "Request::get(format!(\"/orders/{id}\"))";
+    assert!(tests.contains(request), "the test requests the route: {tests}");
+    let cited = "key `REQ-001 orders.read: the handler`";
+    assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
+}
+
 // A `POST` whose requirements and scenarios state no body omits `Json` so axum does not reject
 // empty requests with `415`, while a sibling stating a payload keeps its input struct.
 #[tokio::test]
@@ -101,11 +164,11 @@ async fn bodiless_post() {
     let project = omnia_tree().await;
     let mut work = work_for(&["orders.pay", "orders.amend"]);
     work.requirements[0].statement = "Settles the order by its id.".to_owned();
-    work.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
+    work.route(0, "POST", "/orders/{id}/pay");
     work.requirements[0].scenarios =
         vec![scenario(&["an order 42"], "POST /orders/42/pay is called", "the order is paid")];
     work.requirements[1].statement = "Amends the order's lines.".to_owned();
-    work.requirements[1].trigger = Some(routed("POST", "/orders/{id}/amend"));
+    work.route(1, "POST", "/orders/{id}/amend");
     work.requirements[1].scenarios = vec![scenario(
         &["an order 42"],
         "POST /orders/42/amend is called with the lines as its payload",
@@ -163,7 +226,7 @@ async fn bodiless_post() {
 async fn path_params() {
     let project = omnia_tree().await;
     let mut work = work_for(&["orders.lines.read"]);
-    work.requirements[0].trigger = Some(routed("GET", "/orders/{id}/lines/{line_id}"));
+    work.route(0, "GET", "/orders/{id}/lines/{line_id}");
     work.requirements[0].scenarios = vec![scenario(
         &["an order 42 with a line 7"],
         "GET /orders/42/lines/7 is called",
@@ -212,9 +275,9 @@ async fn routed_start() {
     let mut work =
         work_for(&["start.health-live", "start.common-info", "start.refuse-without-secret"]);
     work.requirements[0].statement = "Answers that the process is live.".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/health/live"));
+    work.route(0, "GET", "/health/live");
     work.requirements[1].statement = "Answers the build's common metadata.".to_owned();
-    work.requirements[1].trigger = Some(routed("GET", "/common/info"));
+    work.route(1, "GET", "/common/info");
 
     let brief = scaffold_work(&project, &work).await;
 

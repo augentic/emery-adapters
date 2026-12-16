@@ -1,6 +1,7 @@
 //! Scaffolds a build's skeleton before its turn: each stem's crate, its part, its tests, and its lines in every list.
 
 mod brief;
+mod entry_point;
 mod gate;
 mod lists;
 mod names;
@@ -8,13 +9,13 @@ mod reference;
 mod render;
 mod settings;
 mod stem;
-mod trigger;
 mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use emery_sdk::target::{Guarded, Marker, Requirement};
+use emery_sdk::spec::Requirement;
+use emery_sdk::target::{Guarded, Marker};
 use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole};
 
 use self::lists::{Lists, Placement, Topics};
@@ -168,7 +169,7 @@ impl Scaffold {
         for plan in plans {
             let mut stem = plan.stem;
             stem.read(root, &plan.requirements)?;
-            stem.plan(&plan.requirements, &mut topics);
+            stem.plan(&plan.requirements, &work.entry_points, &mut topics);
             stems.push(stem);
         }
         let gate = route_rules.gate();
@@ -326,8 +327,8 @@ struct Sorted<'s> {
 }
 
 impl<'s> Sorted<'s> {
-    // Each requirement to its stem, `start` set aside unless a typed route
-    // names the resource whose crate serves it.
+    // Each requirement to its stem, `start` set aside unless the route a
+    // contract fixes for it names the resource whose crate serves it.
     fn of(work: &'s Work) -> Self {
         let mut plans: Vec<StemPlan> = Vec::new();
         let mut start = Vec::new();
@@ -336,8 +337,10 @@ impl<'s> Sorted<'s> {
         for requirement in work.laid() {
             let own = stem_of(requirement);
             let name = if layout::is_start_stem(own) {
-                let resource = trigger::route(requirement)
-                    .and_then(|route| Some((route, trigger::resource(route)?)))
+                let resource = work
+                    .entry_points
+                    .route(requirement)
+                    .and_then(|route| Some((route, entry_point::resource(route)?)))
                     .filter(|(_, stem)| !layout::is_start_stem(stem));
                 let Some((route, stem)) = resource else {
                     start.push(requirement.id.clone());

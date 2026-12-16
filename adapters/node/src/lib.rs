@@ -4,8 +4,7 @@
 //! that tree with one directory and manifest per stem under the root
 //! `workspaces`. The build runs `npm install`, `tsc --noEmit`, and
 //! `npm test`; the verification reruns them, one check per obligation. Both
-//! refuse a tree whose sources still spell a retired requirement's route, or
-//! that lacks a test for a scenario they answer for.
+//! refuse a tree that lacks a test for a scenario they answer for.
 
 mod check;
 
