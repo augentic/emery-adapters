@@ -681,6 +681,8 @@ fn private_helper() {{}}
 ## Authentication
 
 Every route authenticates the request by its bearer before it reads the body.
+Title: Bearer authentication
+Consequence: Probes at /health stay open.
 
 ## Errors
 
@@ -715,7 +717,8 @@ The bearer is read from the `Authorization` header.
          status the host's `Error` lacks (`401`) is the part's own error type",
         "since axum's own rejection answers `422`, or a plain `400`, for a field that is missing \
          or malformed.\n\nThe design says of them:\n\n> Every route authenticates the request by \
-         its bearer before it reads the body. (ADR-001, Decision 1)\n\n> An error \
+         its bearer before it reads the body. (ADR-001, Bearer authentication) \
+         Consequences: Probes at /health stay open.\n\n> An error \
          answers `invalid-request` as 400, `not-found` as 404, and `conflict` as 409. (ADR-002, \
          Decision 2) Consequences: Clients branch on the code alone.\n\nExported by the stems already in the \
          tree, to call rather than write again:\n\n- `orders::orders::authenticate` \

@@ -15,9 +15,8 @@ use crate::layout;
 // roles, streams, and wires read.
 const SECTION: &str = "APIs and integrations";
 
-// The label leading a decision's consequences in its paragraph. A
-// consequence is no part of the choice, so a reader of the choice stops
-// at it.
+// The label leading a decision's consequences in its paragraph, which the
+// readers of the design stop at.
 pub const CONSEQUENCES: &str = "Consequences:";
 
 pub struct Work {

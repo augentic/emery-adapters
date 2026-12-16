@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{cited, own_words, section, spell};
+use super::{choice, cited, own_words, section, spell};
 use crate::scaffold::Work;
 
 // What the build's requirements and the design's `## APIs and integrations` name
@@ -170,7 +170,7 @@ pub fn roles(work: &Work) -> BTreeSet<Role> {
         for paragraph in section.split("\n\n") {
             let cited = cited(paragraph);
             if cited.is_empty() || cited.iter().any(|id| ids.contains(&id.as_str())) {
-                spell(paragraph, &mut spelled);
+                spell(choice(paragraph), &mut spelled);
             }
         }
     }

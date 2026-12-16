@@ -6,7 +6,6 @@ use std::fmt;
 use super::{cited, section, sentences, spells, texts_of};
 use crate::layout;
 use crate::scaffold::Work;
-use crate::scaffold::work::CONSEQUENCES;
 
 // The stem each requirement of the build is laid or held under, by id: its
 // own, or for a relaid `start` requirement the stem its route's resource
@@ -248,14 +247,12 @@ pub fn inbound(work: &Work, homes: &Homes) -> Option<Inbound> {
     })
 }
 
-// The wire a paragraph's choice names, its consequences aside: a sentence
-// spelling a format beside an inbound
+// The wire a paragraph names: a sentence spelling a format beside an inbound
 // word, or, where the paragraph's lead spells one (the inbound stream's own
 // bullet), a sentence spelling the format alone, with no word of a message
 // leaving.
 fn wire_in(paragraph: &str) -> Option<Wire> {
-    let choice = paragraph.split(CONSEQUENCES).next().unwrap_or(paragraph);
-    let mut sentences = sentences(choice).peekable();
+    let mut sentences = sentences(paragraph).peekable();
     let inbound = sentences.peek().is_some_and(|lead| spells(lead, INBOUND_WORDS));
     sentences.find_map(|sentence| {
         let wire = wire_of(sentence)?;
