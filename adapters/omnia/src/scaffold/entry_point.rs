@@ -36,18 +36,20 @@ pub struct EntryPoints {
 }
 
 impl EntryPoints {
-    // The first route line and the first message line of each contract, the
-    // first contract fixing a requirement winning. A route fixes one only
+    // The one route line and the one message line of each contract, the
+    // first contract fixing a requirement winning. A contract spelling two
+    // routes or two messages fixes neither, since a line names no
+    // requirement of the several it may apply to. A route fixes one only
     // where the SDK has a route function for its method, so a `HEAD` or
     // `OPTIONS` route is none; a message only where it is a topic token. A
     // system-wide contract names no requirement, so it fixes nothing.
     pub fn of(contracts: &[Contract]) -> Self {
         let mut points = Self::default();
         for contract in contracts {
-            let route = line(&contract.content, ROUTE_LINE)
+            let route = sole_line(&contract.content, ROUTE_LINE)
                 .and_then(|text| Route::parse(text).ok())
                 .filter(|route| METHODS.iter().any(|(name, _)| *name == route.method));
-            let message = line(&contract.content, MESSAGE_LINE).filter(|name| is_topic(name));
+            let message = sole_line(&contract.content, MESSAGE_LINE).filter(|name| is_topic(name));
             for id in &contract.requirements {
                 if let Some(route) = &route {
                     points.routes.entry(id.clone()).or_insert_with(|| route.clone());
@@ -69,15 +71,18 @@ impl EntryPoints {
     }
 }
 
-// The text after `label` on the first line of `content` it leads, a list
-// marker before it and a code span's backticks around the text aside.
-fn line<'c>(content: &'c str, label: &str) -> Option<&'c str> {
-    content.lines().find_map(|line| {
+// The text after `label` on the one line of `content` it leads, a list
+// marker before it and a code span's backticks around the text aside; none
+// where no line or several lines lead with it.
+fn sole_line<'c>(content: &'c str, label: &str) -> Option<&'c str> {
+    let mut texts = content.lines().filter_map(|line| {
         let line = line.trim();
         let line = line.strip_prefix(['-', '*']).map_or(line, str::trim_start);
         let text = line.strip_prefix(label)?.trim().trim_matches('`').trim();
         (!text.is_empty()).then_some(text)
-    })
+    });
+    let text = texts.next()?;
+    texts.next().is_none().then_some(text)
 }
 
 fn is_topic(name: &str) -> bool {

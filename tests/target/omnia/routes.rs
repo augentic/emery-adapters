@@ -157,6 +157,27 @@ async fn routes_contracted() {
     assert!(brief.contains(cited), "the brief carries `{cited}`: {brief}");
 }
 
+// A contract spelling two routes for two requirements fixes neither, so each is laid as a function
+// for the turn rather than both under the first route.
+#[tokio::test]
+async fn routes_ambiguous() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.create", "orders.read"]);
+    work.contract(0, "- Route: POST /orders\n- Route: GET /orders/{id}");
+    work.contract(1, "- Route: POST /orders\n- Route: GET /orders/{id}");
+
+    scaffold_work(&project, &work).await;
+
+    let module = text(&project, "crates/orders/src/orders.rs");
+    for carried in [
+        "pub fn create() -> Result<()> {\n    todo!(\"REQ-001 orders.create: the behaviour\")\n}\n",
+        "pub fn read() -> Result<()> {\n    todo!(\"REQ-002 orders.read: the behaviour\")\n}\n",
+    ] {
+        assert!(module.contains(carried), "the part carries `{carried}`: {module}");
+    }
+    assert!(!module.contains(".route("), "no route is fixed: {module}");
+}
+
 // A `POST` whose requirements and scenarios state no body omits `Json` so axum does not reject
 // empty requests with `415`, while a sibling stating a payload keeps its input struct.
 #[tokio::test]

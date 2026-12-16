@@ -229,12 +229,16 @@ async fn held_topic() {
 }
 
 // Consumers scaffold over `.topic(..)`; the brief switches from the conditional
-// `topic_with` note to the `quick_xml` recipe when a scenario names XML.
+// `topic_with` note to the `quick_xml` recipe when a scenario names XML. A
+// decision's consequence naming a format sets no wire.
 #[tokio::test]
 async fn xml_consumer() {
     let project = omnia_tree().await;
     let mut work = work_for(&["shipments.dispatch"]);
     work.message(0, "shipments.dispatched");
+    work.design = "Dispatch notices are consumed from the shipments topic as JSON.\n\
+                   Consequence: The legacy XML feed is retired.\n"
+        .to_owned();
     let brief = scaffold_work(&project, &work).await;
 
     let module = text(&project, "crates/shipments/src/shipments.rs");
@@ -265,6 +269,7 @@ async fn xml_consumer() {
 
     // scenario names XML delivery format
     let project = omnia_tree().await;
+    work.design.clear();
     work.requirements[0].scenarios = vec![scenario(
         &["a shipment 42"],
         "an XML dispatch notice for it is delivered",

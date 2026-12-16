@@ -11,7 +11,7 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 - **The kept records** — on the target's first build, the records the proposal leaves as they were, which must stand in the tree too.
 - **The proposed specification, design, and contracts** — the whole specification the proposal makes current, for reference.
   The design is its decisions: each names the technology the system runs against and stands alone, so read each one against every requirement its words reach.
-  A contract is an exact definition the requirements it applies to honour. Where its definition holds a `Route: <METHOD> <path>` or a `Message: <name>` line, it fixes the entry point of each of them, and the adapter scaffolded it.
+  A contract is an exact definition the requirements it applies to honour. Where its definition holds one `Route: <METHOD> <path>` or one `Message: <name>` line, it fixes the entry point of each of them, and the adapter scaffolded it.
 - **What the adapter scaffolded for this build before this turn** — per stem it laid a requirement under:
   - the files it wrote or found held, with their text;
   - the lines it added to the lists;

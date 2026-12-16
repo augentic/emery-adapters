@@ -1031,13 +1031,14 @@ pub fn routes(
         .collect()
 }
 
-// Whether a contract's definition fixes a route: a line, a list marker
-// aside, led by `Route:`, as the `omnia` adapter reads it.
+// Whether a contract's definition fixes a route: exactly one line, a list
+// marker aside, led by `Route:`, as the `omnia` adapter reads it.
 fn fixes_route(content: &str) -> bool {
-    content.lines().any(|line| {
+    let routes = content.lines().filter(|line| {
         let line = line.trim();
         line.strip_prefix(['-', '*']).map_or(line, str::trim_start).starts_with("Route:")
-    })
+    });
+    routes.count() == 1
 }
 
 // The stem whose module `module` is: the crate of `crates/<stem>/src/..` or

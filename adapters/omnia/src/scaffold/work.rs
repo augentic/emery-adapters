@@ -15,6 +15,11 @@ use crate::layout;
 // roles, streams, and wires read.
 const SECTION: &str = "APIs and integrations";
 
+// The label leading a decision's consequences in its paragraph. A
+// consequence is no part of the choice, so a reader of the choice stops
+// at it.
+pub const CONSEQUENCES: &str = "Consequences:";
+
 pub struct Work {
     // Every requirement an addition, a change, or the keep list names, as
     // the proposal holds it, in the proposal's order.
@@ -99,7 +104,7 @@ fn design(decisions: &[Decision]) -> String {
             .filter(|text| !text.is_empty())
             .collect();
         if !consequences.is_empty() {
-            said.push(format!("Consequences: {}.", consequences.join("; ")));
+            said.push(format!("{CONSEQUENCES} {}.", consequences.join("; ")));
         }
         let _ =
             write!(text, "\n{} ({}, {})\n", said.join(" "), decision.id, one_line(&decision.title));
