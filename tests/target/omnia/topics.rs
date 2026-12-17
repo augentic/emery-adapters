@@ -390,7 +390,7 @@ The orders arrive over a stream (REQ-001).
         (shipments, own, None),
         (shipments, "REQ-001, REQ-007, REQ-008, REQ-009", Some("XML")),
         (shipments, "REQ-001, REQ-010", None),
-        // a decision citing no requirement speaks to the one consuming stem
+        // a decision citing no requirement speaks to the build's one stem
         ("## Overview\n\nThe program consumes XML train updates.\n", own, Some("XML")),
     ];
     for (design, listed, wire) in cases {
@@ -402,7 +402,6 @@ The orders arrive over a stream (REQ-001).
             id.clone_into(&mut requirement.id);
             work.requirements.push(requirement);
         }
-        work.message(0, "orders");
         work.design = format!("# Design\n\n{design}");
         let brief = brief_of(&project, &work).await;
 
@@ -848,24 +847,26 @@ async fn wire_per_stem() {
     );
 }
 
-// A decision citing no requirement sets the wire of the one stem that
-// consumes a message, and of no stem where two do.
+// A decision citing no requirement sets the wire of the build's one stem,
+// with no contract naming its message, and of no stem where there are two.
 #[tokio::test]
 async fn wire_uncited() {
-    let told = "The design says the payload is XML";
     let design = "Notices are consumed from the broker as XML.\n";
 
     let project = omnia_tree().await;
-    let mut work = work_for(&["orders.on-placed", "invoices.read"]);
-    work.message(0, "order-placed");
+    let mut work = work_for(&["orders.on-placed"]);
     work.design = design.to_owned();
     let brief = brief_of(&project, &work).await;
-    assert!(brief.contains(told), "the one consumer reads XML: {brief}");
+    let told = "The design says the inbound stream's payload is XML";
+    assert!(brief.contains(told), "the one stem reads XML: {brief}");
 
     let project = omnia_tree().await;
+    let mut work = work_for(&["orders.on-placed", "invoices.on-issued"]);
+    work.message(0, "order-placed");
     work.message(1, "invoice-issued");
+    work.design = design.to_owned();
     let brief = brief_of(&project, &work).await;
-    assert!(!brief.contains("The design says the"), "two consumers read no wire: {brief}");
+    assert!(!brief.contains("The design says the"), "two stems read no wire: {brief}");
 }
 
 // A stream citing a changed requirement binds the stem that holds it, never

@@ -181,9 +181,9 @@ const OUTBOUND_WORDS: &[&str] = &[
 
 // Each stem's wire, where it is no JSON. A stem's is read from the design
 // paragraphs citing its requirements, then from its requirements' own text.
-// A paragraph citing none speaks to the one stem that consumes a message,
-// and to no stem where several do, so one stem's stream sets no other stem's
-// decoder.
+// A paragraph citing none speaks to the build's one stem, `start` aside, and
+// to no stem where there are several, so one stem's stream sets no other
+// stem's decoder.
 pub fn wires(work: &Work, homes: &Homes) -> BTreeMap<String, Wire> {
     let paragraphs: Vec<&str> = ["APIs and integrations", "Technical logic"]
         .into_iter()
@@ -192,16 +192,7 @@ pub fn wires(work: &Work, homes: &Homes) -> BTreeMap<String, Wire> {
         .collect();
     let stems: BTreeSet<&str> =
         homes.values().map(String::as_str).filter(|stem| !layout::is_start_stem(stem)).collect();
-    let consuming: BTreeSet<&str> = work
-        .touched
-        .iter()
-        .filter(|requirement| work.entry_points.message(requirement).is_some())
-        .filter_map(|requirement| homes.get(requirement.id.as_str()).map(String::as_str))
-        .collect();
-    let sole_consumer = match consuming.into_iter().collect::<Vec<_>>().as_slice() {
-        [stem] => Some(*stem),
-        _ => None,
-    };
+    let sole = stems.len() == 1;
     stems
         .into_iter()
         .filter_map(|stem| {
@@ -213,7 +204,7 @@ pub fn wires(work: &Work, homes: &Homes) -> BTreeMap<String, Wire> {
             let design = paragraphs.iter().copied().filter(|paragraph| {
                 let cited = cited(paragraph);
                 if cited.is_empty() {
-                    sole_consumer == Some(stem)
+                    sole
                 } else {
                     cited.iter().any(|id| ids.contains(id.as_str()))
                 }
