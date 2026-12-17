@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use emery_sdk::target::Requirement;
+use emery_sdk::spec::Requirement;
 use emery_sdk::words;
 
 use super::Work;
+use super::work::CONSEQUENCES;
 
 mod idioms;
 mod passages;
@@ -52,11 +53,18 @@ fn spells(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| spelled.contains(*word))
 }
 
-// The sentences of `text`: each line cut after a full stop, a semicolon, a
+// What a decision's paragraph chooses: its text before its consequences,
+// which are no part of the choice and so set no role, wire, gate, or
+// citation.
+fn choice(paragraph: &str) -> &str {
+    paragraph.split(CONSEQUENCES).next().unwrap_or(paragraph)
+}
+
+// The sentences of `text`'s choice: each line cut after a full stop, a semicolon, a
 // question mark, or an exclamation mark that a space or the line's end
 // follows, so a dot within a path or a version continues its sentence.
 fn sentences(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().flat_map(|line| {
+    choice(text).lines().flat_map(|line| {
         let mut sentences = Vec::new();
         let mut start = 0;
         let bytes = line.as_bytes();
@@ -96,8 +104,9 @@ fn texts_of<'r>(
                 scenario
                     .given
                     .iter()
+                    .chain([&scenario.when])
+                    .chain(&scenario.then)
                     .map(String::as_str)
-                    .chain([scenario.when.as_str(), scenario.then.as_str()])
             }),
         )
     })
@@ -122,7 +131,7 @@ fn cited(paragraph: &str) -> Vec<String> {
     const ID: &str = "REQ-";
     const THROUGH: &str = " through REQ-";
     let mut ids = Vec::new();
-    let mut rest = paragraph;
+    let mut rest = choice(paragraph);
     while let Some(at) = rest.find(ID) {
         let (first, after) = digits(&rest[at + ID.len()..]);
         rest = after;

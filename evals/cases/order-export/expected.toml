@@ -1,6 +1,6 @@
 # Both order-export amendments of augentic/emery's journey, through the
 # `node` target: the seed of `design/order-export/current/` translated into
-# the adapter's layout, `spec/` byte-identical at emery `710a0bc4`, with a
+# the adapter's layout, `spec/` byte-identical at emery `f19a182e`, with a
 # committed `package-lock.json` so `npm install` leaves the manifest alone.
 # The first amendment, from emery's `tests/journey/changes/first.toml`,
 # retires CSV export (`REQ-001`), counts the JSON orders (`REQ-002`,

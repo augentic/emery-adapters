@@ -7,10 +7,11 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 ## Inputs
 
 - `$WORKSPACE` — the project tree, lent writable. It sits on the commit the brief names.
-- **The operations** — each requirement and decision the proposal adds, changes, or retires, by id, with the record as the base held it beside a change or a retirement.
+- **The operations** — each requirement, decision, and contract the proposal adds, changes, or retires, by id, with the record as the base held it beside a change or a retirement.
 - **The kept records** — on the target's first build, the records the proposal leaves as they were, which must stand in the tree too.
-- **The proposed specification and design** — the whole pair the proposal makes current, for reference.
-  The design is its decisions: each names the technology the system runs against and cites the requirements it governs, and one citing none speaks to every requirement.
+- **The proposed specification, design, and contracts** — the whole specification the proposal makes current, for reference.
+  The design is its decisions: each names the technology the system runs against and stands alone, so read each one against every requirement its words reach.
+  A contract is an exact definition the requirements it applies to honour. Where its definition holds one `Route: <METHOD> <path>` or one `Message: <name>` line, it fixes the entry point of each of them, and the adapter scaffolded it.
 - **What the adapter scaffolded for this build before this turn** — per stem it laid a requirement under:
   - the files it wrote or found held, with their text;
   - the lines it added to the lists;
@@ -23,7 +24,8 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 - **An added or kept requirement** the tree's code does not name yet: the adapter laid its skeleton. Fill its markers.
 - **A changed requirement**: where the scaffold laid it, fill its markers. Where the tree's code already names its id, the scaffold left it to you: find the handler, consumer, or function under its `// REQ-NNN` line, change it and its tests to what the proposed record states, and drop what the old record stated and the new one does not.
 - **A retired requirement**: remove its handler, consumer, or function, its registration in `handlers()`, its tests, and the constants and types only it used. Keep what another requirement still uses. A part left with nothing loses its file, its `pub mod` line, and its `<part>::handlers()` entry; a stem left with nothing loses its crate and its two root lines.
-- **A decision** added or changed: build the requirements it governs over the technology it names. Retired: move them off it.
+- **A decision** added or changed: build the requirements its words reach over the technology it names. Retired: move them off it.
+- **A contract** added or changed: make the requirements it applies to honour its definition exactly. Retired: drop what only it fixed.
 
 ## How to work
 
@@ -106,8 +108,7 @@ Fill the handler as the [handlers](references/handlers.md) reference spells it.
 - Every failure is a classified `omnia_sdk::Error`, propagated with `?`: a fetch that errors, a status that is not success, a body that does not parse.
   Never catch one and answer `Ok(())` or an empty collection.
 - One handler serves every requirement its marker names. Two requirements at one method and path are one route.
-- A requirement's route is its `Route:` line. The adapter scaffolded the constant, the `.route(..)`, and the handler from it.
-  A method and a path a statement or a scenario spells in prose is no route. Add none for it.
+- A requirement's route is the `Route:` line of a contract applying to it. The adapter scaffolded the constant, the `.route(..)`, and the handler from it.
 
 ```json
 {
@@ -123,7 +124,7 @@ Fill the handler as the [handlers](references/handlers.md) reference spells it.
 
 ### A consumer
 
-A requirement carrying a message, its `Message:` line, is a consumer the adapter scaffolded.
+A requirement a contract's `Message:` line fixes a message for is a consumer the adapter scaffolded.
 It is `<Name>Input` over the delivery and a `pub(crate) async fn(input) -> Result<()>`.
 It is registered in your part's `handlers()` under the table's constant for the topic, `.topic(topic::<NAME>, <handler>)`.
 The adapter declared the constant at the end of `crates/common/src/topic.rs` where the table lacked one, and added `common.workspace = true` to the stem's manifest.
@@ -147,13 +148,18 @@ The adapter declared the constant at the end of `crates/common/src/topic.rs` whe
 
 ### A function
 
-A requirement carrying neither a route nor a message is a `pub fn` with a marker: a stage of a pipeline, a rule every route obeys, a behaviour another part calls.
+A requirement no contract fixes a route or a message for is a `pub fn` with a marker: a stage of a pipeline, a rule every route obeys, a behaviour another part calls.
 
 - Give it the signature the behaviour needs. Change its parameters and its return type as the behaviour demands.
   The block the brief quotes is the function from its signature to its closing brace; its comment and doc lines above stand.
 - Return `omnia_sdk::Result<T>`. Build an error with `bad_request!`, `not_found!`, `conflict!`, `bad_gateway!`, or `server_error!`.
 - Never a custom error enum. Never an `Option<T>` that swallows the reason.
-- Add no route to give it a surface.
+- Add no route to give a rule or a stage a surface.
+
+Where its scenarios are requests a caller sends, the requirement is a handler instead, at a route you choose: the method its action calls for and a path under the resource its stem names, `GET /orders/{id}` for reading an order, and the route the tree already serves for it where one stands.
+
+- Replace the block with the handler, written as above, and register it in your part's `handlers()` chain with its path constant: `.route(<PATH>, <method>(<handler>))`.
+- Act through `call(&runtime, request)` in its tests, as a scaffolded handler's do.
 
 ```json
 {
@@ -167,7 +173,7 @@ A requirement carrying neither a route nor a message is a `pub fn` with a marker
 }
 ```
 
-Where such a requirement consumes a topic that no `Message:` line carries, the function is that stream's handler instead.
+Where such a requirement consumes a topic that no contract fixes, the function is that stream's handler instead.
 A decision names an inbound stream and cites it or another requirement of its stem.
 Or the stream's deliveries are what its scenario's `when` describes.
 
@@ -184,7 +190,7 @@ A part that publishes in a stem no route or topic reaches, and no other stem cal
 ### A test
 
 Each scenario is a `#[tokio::test]` named from its `when`, under `#[ignore = "<id> scenario <n>: unfilled"]`, `<n>` its 1-based place in the requirement.
-The adapter laid its act from the requirement's route or message:
+The adapter laid its act from the route or message a contract fixes for the requirement:
 a request through `call(&runtime, request)` over `boot(backends().await).await`, a delivery through `deliver(&runtime, topic::<NAME>, payload)`, or `backends().await` alone.
 Replace the block the brief quotes with the filled test, as [testing](references/testing.md) spells it.
 
@@ -215,7 +221,7 @@ The brief says `added` or `already held` for each.
 What the adapter does not derive is yours to add, at the end of its list, where the layout's table says:
 
 - The constant of a topic you publish to, and the `common.workspace = true` line of your stem's manifest where it lacks one.
-- A `.topic(..)` registration for a consumer no `Message:` line carried.
+- A `.route(..)` or `.topic(..)` registration for a handler or a consumer no contract fixed.
 - One `<crate>.workspace = true` line at the end of your stem's `[dependencies]` for each crate your code uses beyond the four the manifest holds.
   A crate the root manifest does not pin carries its version instead.
 - A line the brief says was not added, because the file lacked its anchor.

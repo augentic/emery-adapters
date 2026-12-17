@@ -4,8 +4,9 @@
 
 use std::path::Path;
 
+use emery_sdk::spec::{Requirement, Scenario, Specification};
 use emery_sdk::survey::Inventory;
-use emery_sdk::target::{Assignment, Operation, Report, Requirement, Scenario, Verdict};
+use emery_sdk::target::{Assignment, Operation, Report, Verdict};
 use emery_sdk::{ClaimKind, Doc, Evidence, Lexicon, RUNTIME, body, check};
 
 // Every shipped adapter component must have a matching test here.
@@ -71,15 +72,14 @@ fn judged_by(verdict: &Verdict) -> Assignment {
         match requirements.iter_mut().find(|requirement| requirement.id == check.obligation) {
             Some(requirement) => {
                 while requirement.scenarios.len() < scenarios {
-                    requirement.scenarios.push(worked_scenario());
+                    requirement.scenarios.push(worked_scenario(requirement.scenarios.len() + 1));
                 }
             }
             None => requirements.push(Requirement {
                 id: check.obligation.clone(),
                 subject: "orders.worked".to_owned(),
                 statement: "The worked example's requirement.".to_owned(),
-                trigger: None,
-                scenarios: vec![worked_scenario(); scenarios],
+                scenarios: (1..=scenarios).map(worked_scenario).collect(),
             }),
         }
     }
@@ -93,16 +93,20 @@ fn judged_by(verdict: &Verdict) -> Assignment {
             })
             .collect(),
         keep: Vec::new(),
-        requirements,
-        decisions: Vec::new(),
+        specification: Specification {
+            requirements,
+            ..Specification::default()
+        },
     }
 }
 
-fn worked_scenario() -> Scenario {
+fn worked_scenario(number: usize) -> Scenario {
     Scenario {
+        id: format!("SCN-{number:03}"),
+        name: "Run the worked example".to_owned(),
         given: Vec::new(),
         when: "the worked example runs".to_owned(),
-        then: "its check answers".to_owned(),
+        then: vec!["its check answers".to_owned()],
     }
 }
 

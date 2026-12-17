@@ -51,10 +51,11 @@ const OMNIA_TEST_FILLED: &str = r"async fn an_order_is_placed_with_it() {
 }
 ";
 // The verdict meeting the driver's first assignment: the one scenario of
-// `REQ-001` and the decision that governs it.
+// `REQ-001`, the decision, and the contract fixing its route.
 const PASSED: &str = r#"{"checks": [
     {"name": "REQ-001 scenario 1", "obligation": "REQ-001", "scenario": 1, "command": "true", "status": "passed", "output": ""},
-    {"name": "ADR-001 is followed", "obligation": "ADR-001", "command": "true", "status": "passed", "output": ""}
+    {"name": "ADR-001 is followed", "obligation": "ADR-001", "command": "true", "status": "passed", "output": ""},
+    {"name": "CON-001 is honoured", "obligation": "CON-001", "command": "true", "status": "passed", "output": ""}
 ]}"#;
 
 // The survey answer a surveying adapter's first turn is scripted with: one
@@ -438,7 +439,7 @@ async fn emery_omnia_amended() {
         ),
     ]);
     let second_report = r#"{"covered": ["REQ-002"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
-    let second_passed = r#"{"checks": [{"name": "REQ-002 scenario 1", "obligation": "REQ-002", "scenario": 1, "command": "true", "status": "passed", "output": ""}]}"#;
+    let second_passed = r#"{"checks": [{"name": "REQ-002 scenario 1", "obligation": "REQ-002", "scenario": 1, "command": "true", "status": "passed", "output": ""}, {"name": "CON-002 is honoured", "obligation": "CON-002", "command": "true", "status": "passed", "output": ""}]}"#;
     let model = ScriptedModel::answering([OMNIA_REPORT, PASSED, second_report, second_passed])
         .calling(0, [first_edits])
         .calling(2, [second_edits]);

@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use serde_json::Value;
 
-use crate::build::{Build, Candidate};
+use crate::build::{Build, Candidate, strings};
 use crate::grade::stem;
 use crate::reference::{self, Reference};
 use crate::stage::export;
@@ -672,7 +672,9 @@ impl Fidelity {
         // the modules the lists do not reach, the routes they mount, the
         // files outside the layout, and what the checks wrote
         let unreached = target.unreached(&export)?;
-        let routes = routes(target.routes(&export), requirements);
+        let contracts =
+            spec.and_then(|spec| spec["contracts"].as_array()).map_or_default(Vec::as_slice);
+        let routes = routes(target.routes(&export), requirements, contracts);
         let stems: BTreeSet<&str> = requirements
             .iter()
             .filter_map(|requirement| requirement["subject"].as_str().and_then(stem))
@@ -781,7 +783,7 @@ impl Fidelity {
         writeln!(
             f,
             "\n## Routes\n\n- {} routes under {} modules; {} probes, a route whose module's \
-             requirements state no method and path.",
+             requirements no contract fixes a route for.",
             self.routes.len(),
             modules.len(),
             self.probes()
@@ -977,7 +979,7 @@ pub fn scenarios_of(requirements: &[Value], covered: &[String], names: &[String]
         for scenario in listed {
             scenarios.push(Scenario {
                 stem: stem.clone(),
-                unknown: scenario["then"].as_str() == Some("[unknown]"),
+                unknown: strings(&scenario["then"]).iter().any(|outcome| outcome == "[unknown]"),
                 named: named_by(scenario["when"].as_str().unwrap_or(""), names),
             });
         }
@@ -991,9 +993,16 @@ pub enum Named {
     Fuzzy,
 }
 
-// The routes a tree mounts, each marked a probe where the requirements of
-// its module's stem state no method and path.
-pub fn routes(mounted: Vec<MountedRoute>, requirements: &[Value]) -> Vec<Route> {
+// The routes a tree mounts, each marked a probe where no contract fixes a
+// route for a requirement of its module's stem.
+pub fn routes(
+    mounted: Vec<MountedRoute>, requirements: &[Value], contracts: &[Value],
+) -> Vec<Route> {
+    let routed: BTreeSet<String> = contracts
+        .iter()
+        .filter(|contract| fixes_route(contract["content"].as_str().unwrap_or_default()))
+        .flat_map(|contract| strings(&contract["requirements"]))
+        .collect();
     mounted
         .into_iter()
         .map(|route| {
@@ -1009,9 +1018,9 @@ pub fn routes(mounted: Vec<MountedRoute>, requirements: &[Value]) -> Vec<Route> 
                     .collect()
             });
             let probe = !owned.is_empty()
-                && !owned
-                    .iter()
-                    .any(|requirement| requirement["trigger"]["http"]["method"].is_string());
+                && !owned.iter().any(|requirement| {
+                    requirement["id"].as_str().is_some_and(|id| routed.contains(id))
+                });
             Route {
                 module: route.module,
                 method: route.method,
@@ -1020,6 +1029,16 @@ pub fn routes(mounted: Vec<MountedRoute>, requirements: &[Value]) -> Vec<Route> 
             }
         })
         .collect()
+}
+
+// Whether a contract's definition fixes a route: exactly one line, a list
+// marker aside, led by `Route:`, as the `omnia` adapter reads it.
+fn fixes_route(content: &str) -> bool {
+    let routes = content.lines().filter(|line| {
+        let line = line.trim();
+        line.strip_prefix(['-', '*']).map_or(line, str::trim_start).starts_with("Route:")
+    });
+    routes.count() == 1
 }
 
 // The stem whose module `module` is: the crate of `crates/<stem>/src/..` or

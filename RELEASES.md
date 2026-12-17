@@ -2,6 +2,20 @@
 
 Unreleased
 
+### Breaking
+
+- The target adapters build the single specification format of augentic/emery#609 and need the Emery release that carries it (augentic/emery-adapters#273). Nothing converts the old shape.
+  - `emery-sdk` is pinned at emery `f19a182e` (augentic/emery#613). An assignment carries `specification: { requirements, decisions, contracts }`. A requirement carries no trigger. A scenario has an `id`, a `name` and a list of `then` outcomes. A decision names no requirement and carries `consequences`. A source claim carries no `backing`.
+  - `omnia` scaffolds a route or a consumer only where a contract fixes it, through the one `Route: <METHOD> <path>` or `Message: <name>` line in the contract's definition; a contract spelling several fixes none. One contract's entry point is laid once per build: in the stem the route's resource names, otherwise the stem of the contract's first requirement outside `start`, its requirements in other stems getting a function. A decision's consequences set no wire format. Otherwise it scaffolds a function, and the build turn chooses the route or topic from the statement and the scenarios. The line spelling is a placeholder until augentic/emery#570 and augentic/emery#577 settle how contracts spell an interface. `tests/target/omnia/routes.rs` adds `routes_unspecified` and `routes_contracted`.
+  - `omnia`'s design brief spells each decision with its consequences and no governed requirements. Its readers of roles, the wire and the inbound stream count only the requirement ids a decision's own words cite. The inbound stream therefore binds no stem until a decision's text names a requirement or contracts carry messages. A decision citing no requirement sets a non-JSON wire format only where the build has one stem, `start` aside, and for none where it has several.
+  - `node` no longer refuses a retired requirement's route still spelled under `src/`, since a retired requirement carries no route and the engine refuses to retire one a contract names. `tests/target/node.rs` drops `retire`, `retire_mounted` and `verify_retired`.
+  - Both `build.md` and `verify.md` prompts read contracts as obligations and judge a `CON-NNN` check.
+  - The order-export fixture holds `spec.json`, `design.json` and `contracts.json` in the new format. The eval reads a proposal's contracts, marks a route a probe where no contract fixes a route for its stem, and reads `then` as a list.
+
+### Requires
+
+- Emery 0.39.0, the release whose `RELEASES.md` carries augentic/emery#609. Earlier engines' assignments and specifications are refused.
+
 ### Changed
 
 - The target adapters build against emery `710a0bc4`, where a verdict that does not pass is repaired once in the same `emery build` (augentic/emery#480). The engine's `Task::Build` carries the failures of the attempt it repairs, which the SDK lists in the build brief, so every component is rebuilt. `node` and `omnia` need no change, since the SDK's own `Task` is unchanged. `crates/test-programs`' `builder_build` and `tests/target.rs` hand a first build no failures.

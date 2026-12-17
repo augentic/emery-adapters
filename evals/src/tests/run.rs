@@ -299,7 +299,7 @@ fn technology_leaks() {
             "scenarios": [{
                 "given": ["the Azure credentials are held"],
                 "when": "an order is published to Confluent",
-                "then": "the event is on the outbound stream"
+                "then": ["the event is on the outbound stream"]
             }]
         }]
     });

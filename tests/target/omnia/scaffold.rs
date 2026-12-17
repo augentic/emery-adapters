@@ -9,8 +9,8 @@ use super::{
     omnia_tree, omnia_work, scaffold_work,
 };
 use crate::{
-    BTreeSet, Edit, File, OMNIA, Path, ScriptedModel, edit_files, files_under, routed, scratch,
-    text, work_for, write_files,
+    BTreeSet, Edit, File, OMNIA, Path, ScriptedModel, edit_files, files_under, scratch, text,
+    work_for, write_files,
 };
 
 const REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs", "crates/common/src/topic.rs"]}"#;
@@ -522,7 +522,7 @@ async fn held_stem() {
     work.requirements[0].id = "REQ-002".to_owned();
     work.requirements[0].subject = "orders.pay".to_owned();
     work.requirements[0].statement = "Settles the order from the payment in the body.".to_owned();
-    work.requirements[0].trigger = Some(routed("POST", "/orders/{id}/pay"));
+    work.route(0, "POST", "/orders/{id}/pay");
     let brief = scaffold_work(&project, &work).await;
 
     assert_eq!(files_under(project.path()), before, "no file is added beside the held ones");
@@ -605,7 +605,7 @@ async fn second_stem() {
 
     let mut work = work_for(&["billing.charge"]);
     work.requirements[0].id = "REQ-002".to_owned();
-    work.requirements[0].trigger = Some(routed("POST", "/charges"));
+    work.route(0, "POST", "/charges");
     let brief = scaffold_work(&project, &work).await;
 
     let added = |held: &str, now: &str| -> Vec<String> {
@@ -675,16 +675,19 @@ fn private_helper() {{}}
 
     let mut work = work_for(&["payments.charge"]);
     work.requirements[0].id = "REQ-002".to_owned();
-    work.requirements[0].trigger = Some(routed("POST", "/charges"));
+    work.route(0, "POST", "/charges");
     work.design = r"# Design
 
 ## Authentication
 
 Every route authenticates the request by its bearer before it reads the body.
+Title: Bearer authentication
+Consequence: Probes at /health stay open.
 
 ## Errors
 
 An error answers `invalid-request` as 400, `not-found` as 404, and `conflict` as 409.
+Consequence: Clients branch on the code alone.
 
 ## Data types
 
@@ -714,9 +717,10 @@ The bearer is read from the `Authorization` header.
          status the host's `Error` lacks (`401`) is the part's own error type",
         "since axum's own rejection answers `422`, or a plain `400`, for a field that is missing \
          or malformed.\n\nThe design says of them:\n\n> Every route authenticates the request by \
-         its bearer before it reads the body. (ADR-001, Decision 1; cross-cutting)\n\n> An error \
+         its bearer before it reads the body. (ADR-001, Bearer authentication) \
+         Consequences: Probes at /health stay open.\n\n> An error \
          answers `invalid-request` as 400, `not-found` as 404, and `conflict` as 409. (ADR-002, \
-         Decision 2; cross-cutting)\n\nExported by the stems already in the \
+         Decision 2) Consequences: Clients branch on the code alone.\n\nExported by the stems already in the \
          tree, to call rather than write again:\n\n- `orders::orders::authenticate` \
          (`crates/orders/src/orders.rs:",
         "): `pub fn authenticate(bearer: Option<&str>) -> Result<()>` — Checks the bearer against \

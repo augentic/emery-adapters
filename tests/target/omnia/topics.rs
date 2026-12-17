@@ -3,8 +3,7 @@ use super::{
     fill_function, line_of, omnia_seed, omnia_tree, omnia_work, scaffold_work, scenario,
 };
 use crate::{
-    Edit, OMNIA, Scratch, ScriptedModel, Trigger, Work, correction, edit_files, text, work,
-    work_for,
+    Edit, OMNIA, Scratch, ScriptedModel, Work, correction, edit_files, text, work, work_for,
 };
 
 const TOPIC_DEPENDENCY: &str = "common.workspace = true\n";
@@ -96,7 +95,7 @@ fn register_xml_consumer(replacing: &str) -> (String, String) {
     ])
 }
 
-// Requirements sharing a valid topic trigger share one `.topic(..)` consumer
+// Requirements a contract fixes one valid topic for share one `.topic(..)` consumer
 // and add its constant to `topic.rs`, while a message name outside the topic
 // charset scaffolds a plain function.
 #[tokio::test]
@@ -104,11 +103,9 @@ async fn topic() {
     let project = omnia_tree().await;
     let table = omnia_seed("crates/common/src/topic.rs");
     let mut work = work_for(&["orders.cancel", "orders.cancel.refuse-paid", "orders.count"]);
-    for requirement in &mut work.requirements[..2] {
-        requirement.trigger = Some(Trigger::Message("orders.cancel-requested".to_owned()));
-    }
-    work.requirements[2].trigger =
-        Some(Trigger::Message("orders\";#[test]fn/**/injected(){}//".to_owned()));
+    work.message(0, "orders.cancel-requested");
+    work.message(1, "orders.cancel-requested");
+    work.message(2, "orders\";#[test]fn/**/injected(){}//");
     let brief = scaffold_work(&project, &work).await;
 
     let module = text(&project, "crates/orders/src/orders.rs");
@@ -204,7 +201,7 @@ async fn held_topic() {
     project.write("crates/common/src/topic.rs", &table);
     let mut work = work_for(&["orders.on-placed"]);
     work.requirements[0].id = "REQ-002".to_owned();
-    work.requirements[0].trigger = Some(Trigger::Message("order-placed".to_owned()));
+    work.message(0, "order-placed");
     let brief = scaffold_work(&project, &work).await;
 
     assert_eq!(text(&project, "crates/common/src/topic.rs"), table, "the table stands");
@@ -232,12 +229,16 @@ async fn held_topic() {
 }
 
 // Consumers scaffold over `.topic(..)`; the brief switches from the conditional
-// `topic_with` note to the `quick_xml` recipe when a scenario names XML.
+// `topic_with` note to the `quick_xml` recipe when a scenario names XML. A
+// decision's consequence naming a format sets no wire.
 #[tokio::test]
 async fn xml_consumer() {
     let project = omnia_tree().await;
     let mut work = work_for(&["shipments.dispatch"]);
-    work.requirements[0].trigger = Some(Trigger::Message("shipments.dispatched".to_owned()));
+    work.message(0, "shipments.dispatched");
+    work.design = "Dispatch notices are consumed from the shipments topic as JSON.\n\
+                   Consequence: The legacy XML feed is retired.\n"
+        .to_owned();
     let brief = scaffold_work(&project, &work).await;
 
     let module = text(&project, "crates/shipments/src/shipments.rs");
@@ -266,8 +267,19 @@ async fn xml_consumer() {
         "a build naming no format is told nothing of one: {brief}"
     );
 
+    // a decision naming the format in its title alone sets it, consequences beside
+    let project = omnia_tree().await;
+    work.design = "Dispatch notices are consumed from the shipments topic.\n\
+                   Title: Dispatch notices arrive as XML\n\
+                   Consequence: Each notice is decoded once.\n"
+        .to_owned();
+    let brief = scaffold_work(&project, &work).await;
+    let told = "The design says the inbound stream's payload is XML";
+    assert!(brief.contains(told), "the title's format sets the wire: {brief}");
+
     // scenario names XML delivery format
     let project = omnia_tree().await;
+    work.design.clear();
     work.requirements[0].scenarios = vec![scenario(
         &["a shipment 42"],
         "an XML dispatch notice for it is delivered",
@@ -378,7 +390,7 @@ The orders arrive over a stream (REQ-001).
         (shipments, own, None),
         (shipments, "REQ-001, REQ-007, REQ-008, REQ-009", Some("XML")),
         (shipments, "REQ-001, REQ-010", None),
-        // a decision citing no requirement speaks to every build
+        // a decision citing no requirement speaks to the build's one stem
         ("## Overview\n\nThe program consumes XML train updates.\n", own, Some("XML")),
     ];
     for (design, listed, wire) in cases {
@@ -673,10 +685,10 @@ async fn refused_skip() {
     let mut consuming = work_for(&["orders.skip-station", "orders.skip-after-validation-failure"]);
     consuming.requirements[0].statement =
         "A position for a station the service does not track is skipped.".to_owned();
-    consuming.requirements[0].trigger = Some(Trigger::Message("positions".to_owned()));
+    consuming.message(0, "positions");
     consuming.requirements[1].statement =
         "A position whose payload is invalid is skipped once the failure is counted.".to_owned();
-    consuming.requirements[1].trigger = Some(Trigger::Message("validation-failures".to_owned()));
+    consuming.message(1, "validation-failures");
     let refusing = "        return Err(bad_request!(\"station `{}` is not tracked\", \
                     input.station));\n";
     let skipping = "        tracing::info!(station = %input.station, \"position skipped: no stop \
@@ -781,8 +793,8 @@ async fn assert_function_skip_unchecked() {
 async fn wire_per_stem() {
     let project = omnia_tree().await;
     let mut work = work_for(&["orders.on-placed", "invoices.on-issued"]);
-    work.requirements[0].trigger = Some(Trigger::Message("order-placed".to_owned()));
-    work.requirements[1].trigger = Some(Trigger::Message("invoice-issued".to_owned()));
+    work.message(0, "order-placed");
+    work.message(1, "invoice-issued");
     work.design = XML_STREAM_DESIGN.to_owned();
     let report = r#"{"covered": ["REQ-001", "REQ-002"], "written": ["crates/orders/src/orders.rs", "crates/invoices/src/invoices.rs"]}"#;
     let model = ScriptedModel::answering([report]).calling(
@@ -833,6 +845,28 @@ async fn wire_per_stem() {
         }),
         "the invoices consumer is not: {correction}"
     );
+}
+
+// A decision citing no requirement sets the wire of the build's one stem,
+// with no contract naming its message, and of no stem where there are two.
+#[tokio::test]
+async fn wire_uncited() {
+    let design = "Notices are consumed from the broker as XML.\n";
+
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.on-placed"]);
+    work.design = design.to_owned();
+    let brief = brief_of(&project, &work).await;
+    let told = "The design says the inbound stream's payload is XML";
+    assert!(brief.contains(told), "the one stem reads XML: {brief}");
+
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.on-placed", "invoices.on-issued"]);
+    work.message(0, "order-placed");
+    work.message(1, "invoice-issued");
+    work.design = design.to_owned();
+    let brief = brief_of(&project, &work).await;
+    assert!(!brief.contains("The design says the"), "two stems read no wire: {brief}");
 }
 
 // A stream citing a changed requirement binds the stem that holds it, never

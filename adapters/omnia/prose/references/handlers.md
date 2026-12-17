@@ -4,7 +4,7 @@ A requirement lands as a handler in its stem's part and the lines that wire it: 
 
 ## A route
 
-A requirement carrying a route, its `Route:` line, is one route, in its stem's part and one entry of its stem's array:
+A requirement reached at a route, the `Route:` line of a contract applying to it or the route its scenarios call for, is one route, in its stem's part and one entry of its stem's array:
 
 ```rust
 // crates/orders/src/placing.rs

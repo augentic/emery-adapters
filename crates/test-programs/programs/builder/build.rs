@@ -4,11 +4,10 @@
 
 use std::path::Path;
 
+use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::capability::{self, Task};
-use emery_sdk::target::{
-    Assignment, Decision, Operation, Outcome, Report, Requirement, Scenario, Verdict,
-};
-use emery_sdk::{Standing, Trigger, standing};
+use emery_sdk::target::{Assignment, Operation, Outcome, Report, Verdict};
+use emery_sdk::{Standing, standing};
 use omnia_sdk::command::Response;
 use test_programs::{ADAPTER, Arguments, WORKSPACE, check_version, failure};
 
@@ -98,57 +97,53 @@ fn check_verdict(verdict: &Verdict, assignment: &Assignment) {
     assert!(unmet.is_empty(), "the scripted verdict meets the assignment:\n{}", unmet.join("\n"));
 }
 
-// One requirement under the `orders` stem, served at a typed route its
-// statement does not spell, and the decision that governs it, both added to a
-// new target.
+// One requirement under the `orders` stem, served at the route a contract
+// fixes and its statement does not spell, a decision, and the contract, all
+// added to a new target.
 fn first() -> Assignment {
     Assignment {
         proposal: "proposal-1".to_owned(),
         base: "89abcdef0123456789abcdef0123456789abcdef".to_owned(),
-        operations: vec![
-            Operation::Add {
-                id: "REQ-001".to_owned(),
-            },
-            Operation::Add {
-                id: "ADR-001".to_owned(),
-            },
-        ],
+        operations: ["REQ-001", "ADR-001", "CON-001"]
+            .map(|id| Operation::Add { id: id.to_owned() })
+            .into(),
         keep: Vec::new(),
-        requirements: vec![create()],
-        decisions: vec![Decision {
-            id: "ADR-001".to_owned(),
-            title: "Order storage".to_owned(),
-            requirements: vec!["REQ-001".to_owned()],
-            context: "Orders outlive a request.".to_owned(),
-            decision: "Orders are kept in the key-value store.".to_owned(),
-        }],
+        specification: Specification {
+            requirements: vec![create()],
+            decisions: vec![Decision {
+                id: "ADR-001".to_owned(),
+                title: "Order storage".to_owned(),
+                context: "Orders outlive a request.".to_owned(),
+                decision: "Orders are kept in the key-value store.".to_owned(),
+                consequences: Vec::new(),
+            }],
+            contracts: vec![route_contract("CON-001", "REQ-001", "POST /orders")],
+        },
     }
 }
 
 // A later proposal over the first build's commit, adding a read beside the
 // create the tree already holds.
 fn amended() -> Assignment {
+    let first = first();
+    let mut specification = first.specification.clone();
+    specification.requirements.push(Requirement {
+        id: "REQ-002".to_owned(),
+        subject: "orders.read".to_owned(),
+        statement: "Reads an order by its id.".to_owned(),
+        scenarios: vec![order_scenario(
+            "Read an order",
+            "an order 42",
+            "an order is read by its id",
+        )],
+    });
+    specification.contracts.push(route_contract("CON-002", "REQ-002", "GET /orders/{id}"));
     Assignment {
         proposal: "proposal-2".to_owned(),
         base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-        operations: vec![Operation::Add {
-            id: "REQ-002".to_owned(),
-        }],
-        requirements: vec![
-            create(),
-            Requirement {
-                id: "REQ-002".to_owned(),
-                subject: "orders.read".to_owned(),
-                statement: "Reads an order by its id.".to_owned(),
-                trigger: Some(Trigger::http("GET /orders/{id}").expect("valid route")),
-                scenarios: vec![Scenario {
-                    given: vec!["an order 42".to_owned()],
-                    when: "an order is read by its id".to_owned(),
-                    then: "the order is answered".to_owned(),
-                }],
-            },
-        ],
-        ..first()
+        operations: ["REQ-002", "CON-002"].map(|id| Operation::Add { id: id.to_owned() }).into(),
+        specification,
+        ..first
     }
 }
 
@@ -157,11 +152,28 @@ fn create() -> Requirement {
         id: "REQ-001".to_owned(),
         subject: "orders.create".to_owned(),
         statement: "Creates an order from at least one item in the body.".to_owned(),
-        trigger: Some(Trigger::http("POST /orders").expect("valid route")),
-        scenarios: vec![Scenario {
-            given: vec!["an item".to_owned()],
-            when: "an order is placed with it".to_owned(),
-            then: "the order is answered".to_owned(),
-        }],
+        scenarios: vec![order_scenario("Place an order", "an item", "an order is placed with it")],
+    }
+}
+
+fn order_scenario(name: &str, given: &str, when: &str) -> Scenario {
+    Scenario {
+        id: "SCN-001".to_owned(),
+        name: name.to_owned(),
+        given: vec![given.to_owned()],
+        when: when.to_owned(),
+        then: vec!["the order is answered".to_owned()],
+    }
+}
+
+// The contract fixing `route` for `requirement`, spelled as the `omnia`
+// adapter reads it.
+fn route_contract(id: &str, requirement: &str, route: &str) -> Contract {
+    Contract {
+        id: id.to_owned(),
+        name: format!("The route of {requirement}"),
+        description: "The HTTP route the requirement is served at.".to_owned(),
+        requirements: vec![requirement.to_owned()],
+        content: format!("Route: {route}"),
     }
 }

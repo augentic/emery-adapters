@@ -13,7 +13,7 @@ mod shapes;
 #[path = "omnia/topics.rs"]
 mod topics;
 
-use super::{Edit, OMNIA, Scenario, Scratch, ScriptedModel, Work, routed, scratch, text, work_for};
+use super::{Edit, OMNIA, Scenario, Scratch, ScriptedModel, Work, scratch, text, work_for};
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
 const OMNIA_FUNCTION_MARKER: &str =
@@ -292,11 +292,11 @@ pub fn get_id_return_order() -> Result<()> {
 }
 "#;
 
-// Typed route unmentioned in the statement, proving routes come from the typed trigger alone.
+// A contracted route unmentioned in the statement, proving routes come from contracts alone.
 fn omnia_work() -> Work {
     let mut work = work_for(&["orders.read"]);
     work.requirements[0].statement = "Answers the order by its id.".to_owned();
-    work.requirements[0].trigger = Some(routed("GET", "/orders/{id}"));
+    work.route(0, "GET", "/orders/{id}");
     work.requirements[0].scenarios =
         vec![scenario(&["an order 42"], "GET /orders/42 is called", "the order is answered")];
     work
@@ -304,9 +304,11 @@ fn omnia_work() -> Work {
 
 fn scenario(given: &[&str], when: &str, then: &str) -> Scenario {
     Scenario {
+        id: "SCN-001".to_owned(),
+        name: when.to_owned(),
         given: given.iter().map(|step| (*step).to_owned()).collect(),
         when: when.to_owned(),
-        then: then.to_owned(),
+        then: vec![then.to_owned()],
     }
 }
 

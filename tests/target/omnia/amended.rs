@@ -3,8 +3,7 @@ use super::{
     assert_parses, omnia_tree, omnia_work, scaffold_work, scenario,
 };
 use crate::{
-    Edit, File, OMNIA, Scratch, ScriptedModel, edit_files, files_under, routed, text, work_for,
-    write_files,
+    Edit, File, OMNIA, Scratch, ScriptedModel, edit_files, files_under, text, work_for, write_files,
 };
 
 // A later build over a stem the tree holds extends the held module and test
@@ -30,7 +29,7 @@ async fn amended_extend() {
     let mut second = work_for(&["orders.list", "orders.count"]);
     second.requirements[0].id = "REQ-002".to_owned();
     second.requirements[0].statement = "Lists every order.".to_owned();
-    second.requirements[0].trigger = Some(routed("GET", "/orders"));
+    second.route(0, "GET", "/orders");
     second.requirements[0].scenarios =
         vec![scenario(&["an order 42"], "GET /orders is called", "the orders are answered")];
     second.requirements[1].id = "REQ-003".to_owned();
@@ -162,7 +161,7 @@ async fn amended_routes() {
     let mut third = omnia_work();
     third.requirements[0].id = "REQ-003".to_owned();
     third.requirements[0].subject = "orders.remove".to_owned();
-    third.requirements[0].trigger = Some(routed("DELETE", "/orders/{id}"));
+    third.route(0, "DELETE", "/orders/{id}");
     third.requirements[0].scenarios.clear();
     let third_model = ScriptedModel::answering([
         r#"{"covered": [], "written": ["crates/orders/src/orders.rs"]}"#,

@@ -214,6 +214,7 @@ impl Tree {
         )
         .unwrap();
         fs::write(spec.join("design.json"), format!(r#"{{"decisions":[{decision}]}}"#)).unwrap();
+        fs::write(spec.join("contracts.json"), r#"{"contracts":[]}"#).unwrap();
         git(path, &["add", "-A"]).unwrap();
     }
 

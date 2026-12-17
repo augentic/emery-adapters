@@ -12,7 +12,7 @@ use super::names::escape;
 use super::reference::{self, Gate, Laid, Needs, Wire};
 use super::settings::Settings;
 use super::stem::{Consumer, Handler, Kind, Stem};
-use super::{Scaffold, registration, render, trigger};
+use super::{Scaffold, entry_point, registration, render};
 use crate::layout::{CHECK, ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
 
 impl Scaffold {
@@ -657,9 +657,10 @@ impl Stem {
             count += 1;
             let _ = writeln!(
                 text,
-                "{count}. The function `{}` in `{}`, key `{}`, since the requirement states no \
-                 route and no message: replace this block with the function whole, the \
-                 signature the behaviour needs over its body.\n\n{}",
+                "{count}. The function `{}` in `{}`, key `{}`, since no contract fixes a route \
+                 or a message for the requirement: replace this block with the function \
+                 whole, the signature the behaviour needs over its body, or with the handler \
+                 or consumer its scenarios call for.\n\n{}",
                 function.name,
                 self.module.path,
                 function.marker,
@@ -729,7 +730,7 @@ impl Handler {
     // Where the method carries a body the requirements state none of, that
     // no input was laid and where one goes if a scenario's wire needs it.
     fn body_hint(&self) -> String {
-        if self.input.is_some() || !trigger::carries_body(&self.route.method) {
+        if self.input.is_some() || !entry_point::carries_body(&self.route.method) {
             return String::new();
         }
         format!(
