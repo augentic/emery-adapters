@@ -206,6 +206,16 @@ async fn routes_shared() {
     assert!(inventory.contains(".topic(topic::ORDER_PLACED,"), "inventory consumes: {inventory}");
     let orders = text(&project, "crates/orders/src/orders.rs");
     assert!(!orders.contains(".topic("), "orders lays no consumer: {orders}");
+
+    // a `start` requirement first owns nothing, since no crate serves it
+    let project = omnia_tree().await;
+    let mut work = work_for(&["start.listen", "orders.on-placed"]);
+    work.contract_for(&[0, 1], "Message: order-placed");
+
+    scaffold_work(&project, &work).await;
+
+    let orders = text(&project, "crates/orders/src/orders.rs");
+    assert!(orders.contains(".topic(topic::ORDER_PLACED,"), "orders consumes: {orders}");
 }
 
 // A `POST` whose requirements and scenarios state no body omits `Json` so axum does not reject

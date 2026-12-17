@@ -50,7 +50,9 @@ impl EntryPoints {
     // One entry point is laid once per build, so it is fixed only for the
     // requirements of one stem: the stem the route's resource names where one
     // of the contract's requirements is laid there, else the stem of its first
-    // requirement. Its requirements in other stems get a function.
+    // requirement outside `start`. Its requirements in other stems get a
+    // function, and a contract whose requirements are all `start`'s fixes
+    // nothing.
     pub fn of(contracts: &[Contract], requirements: &[Requirement]) -> Self {
         let mut points = Self::default();
         for contract in contracts {
@@ -65,8 +67,10 @@ impl EntryPoints {
             if let Some(route) = route {
                 let homes: Vec<String> =
                     applies.iter().map(|requirement| home(requirement, Some(&route))).collect();
-                let named = resource(&route).filter(|stem| homes.contains(stem));
-                if let Some(owner) = named.or_else(|| homes.first().cloned()) {
+                let named = resource(&route).filter(|stem| homes.contains(stem) && is_laid(stem));
+                if let Some(owner) =
+                    named.or_else(|| homes.iter().find(|stem| is_laid(stem)).cloned())
+                {
                     for (requirement, home) in applies.iter().zip(&homes) {
                         if *home == owner {
                             points
@@ -81,7 +85,7 @@ impl EntryPoints {
             if let Some(message) = message {
                 let homes: Vec<String> =
                     applies.iter().map(|requirement| home(requirement, None)).collect();
-                if let Some(owner) = homes.first() {
+                if let Some(owner) = homes.iter().find(|stem| is_laid(stem)) {
                     for (requirement, home) in applies.iter().zip(&homes) {
                         if home == owner {
                             points
@@ -103,6 +107,12 @@ impl EntryPoints {
     pub fn message(&self, requirement: &Requirement) -> Option<&str> {
         self.messages.get(&requirement.id).map(String::as_str)
     }
+}
+
+// Whether the scaffold lays a stem's crate: every stem but `start`, whose
+// requirements no crate serves.
+fn is_laid(stem: &str) -> bool {
+    !layout::is_start_stem(stem)
 }
 
 // The stem a requirement is laid under: its own, or for a `start`
