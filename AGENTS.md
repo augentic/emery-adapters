@@ -8,6 +8,8 @@ During implementation, leave changes uncommitted. A maintainer's invocation of `
 
 This authorization does not include pushing directly to `main` or a release branch, force-pushing, merging or closing the pull request, enabling auto-merge, or deleting a branch. Outside `/merge`, never commit, push, open or close a pull request, or delete a branch, in this repository or a sibling checkout, unless the maintainer explicitly authorizes the named work for this session. Do not put these actions in a plan or to-do list. Approval to complete a plan is not Git authorization.
 
+Leave `RELEASES.md` to the release workflows. Describe user-visible changes, breaking changes and migration steps in the PR summary. Review generated notes on the release branch before publication.
+
 ## Map
 
 | Path | Role |

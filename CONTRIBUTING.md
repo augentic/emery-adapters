@@ -143,7 +143,7 @@ Why `make lint` runs two passes:
 
 ## Publishing
 
-First-party adapters release from `release-X.Y.Z` branches using the GitHub Actions release workflows:
+First-party adapters release from `release-X.Y.Z` branches using the GitHub Actions release workflows. Leave the `Unreleased` section of `RELEASES.md` empty on `main`. **Create Release** and **Create Patch** generate notes from merged pull requests, so include breaking changes and migration steps in the PR summary.
 
 1. **Create Release:** Run on `main` to cut `release-X.Y.Z` and open a version-bump PR back to `main`.
 2. **Publish Release:** Run on `release-X.Y.Z` to verify CI, create the Git tag and GitHub Release, build all Wasm components in release mode, and push each component as an OCI artifact to `ghcr.io/augentic/emery/<name>:<version>`.
@@ -152,7 +152,7 @@ First-party adapters release from `release-X.Y.Z` branches using the GitHub Acti
 Pre-publish checklist:
 
 1. `Cargo.toml` builds against a released `augentic/emery` tag with no local `path` patches active.
-2. `RELEASES.md` includes the release notes and engine compatibility row (`engine X.Y.x ↔ adapters A.B.x`).
+2. Review `RELEASES.md` on the release branch. Check late backports, resolve and remove `### Needs Review`, and confirm the tested engine compatibility row (`engine X.Y.x ↔ adapters A.B.x`).
 3. Every adapter's `emery-version` metadata floor matches the minimum compatible `emery` binary version.
 4. The target `<version>` tag does not already exist on GHCR.
 
