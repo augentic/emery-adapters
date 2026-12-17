@@ -178,6 +178,36 @@ async fn routes_ambiguous() {
     assert!(!module.contains(".route("), "no route is fixed: {module}");
 }
 
+// One contract applying to requirements in two stems lays its route once, in the stem its resource
+// names; the other stem's requirement gets a function. A message, with no resource, goes to the
+// stem of the contract's first requirement.
+#[tokio::test]
+async fn routes_shared() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["inventory.reserve", "orders.create"]);
+    work.contract_for(&[0, 1], "Route: POST /orders");
+
+    scaffold_work(&project, &work).await;
+
+    let orders = text(&project, "crates/orders/src/orders.rs");
+    assert!(orders.contains(".route(ORDERS, post(create))"), "orders serves the route: {orders}");
+    let inventory = text(&project, "crates/inventory/src/inventory.rs");
+    let function = "pub fn reserve() -> Result<()> {\n    todo!(\"REQ-001 inventory.reserve: the behaviour\")\n}\n";
+    assert!(inventory.contains(function), "inventory gets a function: {inventory}");
+    assert!(!inventory.contains(".route("), "inventory lays no route: {inventory}");
+
+    let project = omnia_tree().await;
+    let mut work = work_for(&["inventory.on-placed", "orders.on-placed"]);
+    work.contract_for(&[0, 1], "Message: order-placed");
+
+    scaffold_work(&project, &work).await;
+
+    let inventory = text(&project, "crates/inventory/src/inventory.rs");
+    assert!(inventory.contains(".topic(topic::ORDER_PLACED,"), "inventory consumes: {inventory}");
+    let orders = text(&project, "crates/orders/src/orders.rs");
+    assert!(!orders.contains(".topic("), "orders lays no consumer: {orders}");
+}
+
 // A `POST` whose requirements and scenarios state no body omits `Json` so axum does not reject
 // empty requests with `415`, while a sibling stating a payload keeps its input struct.
 #[tokio::test]

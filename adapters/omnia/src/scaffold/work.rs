@@ -68,7 +68,7 @@ impl Work {
         Ok(Self {
             touched,
             laid,
-            entry_points: EntryPoints::of(&specification.contracts),
+            entry_points: EntryPoints::of(&specification.contracts, &specification.requirements),
             design: design(&specification.decisions),
             retired,
         })

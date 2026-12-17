@@ -8,6 +8,9 @@ use emery_sdk::Route;
 use emery_sdk::spec::{Contract, Requirement};
 use emery_sdk::survey::route::Spelling;
 
+use super::stem_of;
+use crate::layout;
+
 // The methods `axum::routing` has a method router for, each with that
 // function.
 const METHODS: [(&str, &str); 5] =
@@ -26,8 +29,8 @@ const TYPED: Spelling = Spelling {
 const ROUTE_LINE: &str = "Route:";
 const MESSAGE_LINE: &str = "Message:";
 
-// The entry point each contract fixes, by the id of each requirement it
-// applies to. A requirement no contract fixes one for is the turn's to
+// The entry point each contract fixes, by the id of each requirement of its
+// owning stem. A requirement no contract fixes one for is the turn's to
 // reach, so it scaffolds a function.
 #[derive(Default)]
 pub struct EntryPoints {
@@ -43,19 +46,50 @@ impl EntryPoints {
     // where the SDK has a route function for its method, so a `HEAD` or
     // `OPTIONS` route is none; a message only where it is a topic token. A
     // system-wide contract names no requirement, so it fixes nothing.
-    pub fn of(contracts: &[Contract]) -> Self {
+    //
+    // One entry point is laid once per build, so it is fixed only for the
+    // requirements of one stem: the stem the route's resource names where one
+    // of the contract's requirements is laid there, else the stem of its first
+    // requirement. Its requirements in other stems get a function.
+    pub fn of(contracts: &[Contract], requirements: &[Requirement]) -> Self {
         let mut points = Self::default();
         for contract in contracts {
+            let applies: Vec<&Requirement> = contract
+                .requirements
+                .iter()
+                .filter_map(|id| requirements.iter().find(|requirement| requirement.id == *id))
+                .collect();
             let route = sole_line(&contract.content, ROUTE_LINE)
                 .and_then(|text| Route::parse(text).ok())
                 .filter(|route| METHODS.iter().any(|(name, _)| *name == route.method));
-            let message = sole_line(&contract.content, MESSAGE_LINE).filter(|name| is_topic(name));
-            for id in &contract.requirements {
-                if let Some(route) = &route {
-                    points.routes.entry(id.clone()).or_insert_with(|| route.clone());
+            if let Some(route) = route {
+                let homes: Vec<String> =
+                    applies.iter().map(|requirement| home(requirement, Some(&route))).collect();
+                let named = resource(&route).filter(|stem| homes.contains(stem));
+                if let Some(owner) = named.or_else(|| homes.first().cloned()) {
+                    for (requirement, home) in applies.iter().zip(&homes) {
+                        if *home == owner {
+                            points
+                                .routes
+                                .entry(requirement.id.clone())
+                                .or_insert_with(|| route.clone());
+                        }
+                    }
                 }
-                if let Some(message) = message {
-                    points.messages.entry(id.clone()).or_insert_with(|| message.to_owned());
+            }
+            let message = sole_line(&contract.content, MESSAGE_LINE).filter(|name| is_topic(name));
+            if let Some(message) = message {
+                let homes: Vec<String> =
+                    applies.iter().map(|requirement| home(requirement, None)).collect();
+                if let Some(owner) = homes.first() {
+                    for (requirement, home) in applies.iter().zip(&homes) {
+                        if home == owner {
+                            points
+                                .messages
+                                .entry(requirement.id.clone())
+                                .or_insert_with(|| message.to_owned());
+                        }
+                    }
                 }
             }
         }
@@ -69,6 +103,18 @@ impl EntryPoints {
     pub fn message(&self, requirement: &Requirement) -> Option<&str> {
         self.messages.get(&requirement.id).map(String::as_str)
     }
+}
+
+// The stem a requirement is laid under: its own, or for a `start`
+// requirement the stem its route's resource names.
+fn home(requirement: &Requirement, route: Option<&Route>) -> String {
+    let own = stem_of(requirement);
+    if layout::is_start_stem(own)
+        && let Some(stem) = route.and_then(resource).filter(|stem| !layout::is_start_stem(stem))
+    {
+        return stem;
+    }
+    own.to_owned()
 }
 
 // The text after `label` on the one line of `content` it leads, a list

@@ -254,6 +254,8 @@ struct Work {
     // names the id its requirement holds when the assignment is built, so a
     // test may rename a requirement after contracting it.
     contracted: BTreeMap<usize, String>,
+    // Contracts applying to several requirements at once, by their indexes.
+    shared: Vec<(Vec<usize>, String)>,
 }
 
 impl Work {
@@ -273,16 +275,25 @@ impl Work {
         self.contracted.insert(index, content.into());
     }
 
+    // Gives `requirements` at `indexes` one contract whose definition is
+    // `content`.
+    fn contract_for(&mut self, indexes: &[usize], content: impl Into<String>) {
+        self.shared.push((indexes.to_vec(), content.into()));
+    }
+
     fn contracts(&self) -> Vec<Contract> {
+        let single = self.contracted.iter().map(|(&index, content)| (vec![index], content));
+        let shared = self.shared.iter().map(|(indexes, content)| (indexes.clone(), content));
         (1..)
-            .zip(&self.contracted)
-            .map(|(number, (&index, content))| {
-                let requirement = self.requirements[index].id.clone();
+            .zip(single.chain(shared))
+            .map(|(number, (indexes, content))| {
+                let requirements: Vec<String> =
+                    indexes.iter().map(|&index| self.requirements[index].id.clone()).collect();
                 Contract {
                     id: format!("CON-{number:03}"),
-                    name: format!("The entry point of {requirement}"),
-                    description: "What reaches the requirement.".to_owned(),
-                    requirements: vec![requirement],
+                    name: format!("The entry point of {}", requirements.join(", ")),
+                    description: "What reaches the requirements.".to_owned(),
+                    requirements,
                     content: content.clone(),
                 }
             })
@@ -452,6 +463,7 @@ fn work_for(subjects: &[&str]) -> Work {
         retired: Vec::new(),
         design: String::new(),
         contracted: BTreeMap::new(),
+        shared: Vec::new(),
     }
 }
 
