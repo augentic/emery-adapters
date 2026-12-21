@@ -78,9 +78,14 @@ pub fn maximal() -> Evidence {
                 .at("docs/orders.md#L20-L40")
                 .with_extra("format", "mermaid"),
             Claim::new(ClaimKind::Contract)
-                .at("openapi.yaml")
-                .with_extra(Claim::ROUTE, "POST /orders")
-                .with_extra("operation", "createOrder"),
+                .with_id("orders.create-response")
+                .at("openapi.yaml#L12-L14")
+                .with_extra(Claim::CONTENT, "201:\n  orderId: string\n")
+                .with_extra(Claim::REQUIREMENTS, json!(["orders.create"])),
+            Claim::new(ClaimKind::Endpoint)
+                .with_id("orders.create")
+                .at("src/orders.ts#L10")
+                .with_extra(Claim::ROUTE, "POST /orders"),
             Claim::new(ClaimKind::Example)
                 .with_id("orders.create.example")
                 .at("captures/orders.json")

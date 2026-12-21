@@ -32,22 +32,22 @@ Every adapter is a Rust crate under `adapters/<kind>` that compiles to a standal
 
 ### Source adapters
 
-A source adapter implements the `source-adapter` world (`metadata` and `extract`). During `emery specify`, the engine invokes `extract` for each configured source and reconciles the returned `Evidence` claims into a proposal of the target's next specification (`spec.json`) and design (`design.json`).
+A source adapter implements the `source-adapter` world (`metadata` and `extract`). During `emery change`, the engine invokes `extract` for each configured source and reconciles the returned `Evidence` claims into a numbered change to the target's specification (`spec.json`), design (`design.json`), and contracts (`contracts.json`).
 
 | Crate | Source kind | Default rank | What it extracts |
 | --- | --- | --- | --- |
-| `adapters/intent` | `intent` | `1` (highest) | Operator briefs and change directives as `requirement`, `criterion`, `decision`, and `retire` claims. |
-| `adapters/documentation` | `documentation` | `2` | Written specifications, guides, and Architecture Decision Records (ADRs) as `requirement`, `criterion`, `decision`, and `retire` claims. |
-| `adapters/typescript` | `behaviour` | `3` | TypeScript and JavaScript codebases as `requirement` and `criterion` claims, plus `type`, `contract`, `call`, and `excerpt` claims. |
-| `adapters/python` | `behaviour` | `3` | Python codebases (FastAPI, Flask, Django, Click, Celery, and libraries) as `requirement` and `criterion` claims, plus `type`, `contract`, `call`, and `excerpt` claims. |
+| `adapters/intent` | `intent` | `1` (highest) | Operator briefs and change directives as `requirement`, `criterion`, `decision`, and `retire` claims, and a `contract` where the brief requires a definition it spells out. |
+| `adapters/documentation` | `documentation` | `2` | Written specifications, guides, and Architecture Decision Records (ADRs) as `requirement`, `criterion`, `decision`, and `retire` claims, and a `contract` where a document requires a definition it spells out. |
+| `adapters/typescript` | `behaviour` | `3` | TypeScript and JavaScript codebases as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
+| `adapters/python` | `behaviour` | `3` | Python codebases (FastAPI, Flask, Django, Click, Celery, and libraries) as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
 
 ### Target adapters
 
-A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build`, the engine hands the adapter one assignment: the requirements, decisions, and contracts the proposal adds, changes, or retires, with the proposed specification as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it, answering one check per obligation. A passing verdict publishes the candidate to the target's result branch.
+A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build --change <number> --proposal <id>`, the engine hands the adapter one assignment: the requirements, decisions, and contracts the reviewed proposal adds, changes, or retires, the records it keeps, and the proposed specification as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it, answering one check per obligation, each naming the scenario by its `SCN-NNN` ID and the contracts it proves. A passing verdict publishes the candidate to the target's result branch.
 
 | Crate | Target output | Layout and verification |
 | --- | --- | --- |
-| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per stem under `src/<stem>/` with `node:test` suites under `test/`. Verifies with `npm install`, `npx tsc --noEmit`, and `npm test`. At both turns, refuses a tree whose sources still spell a retired requirement's route, or that lacks a test titled `<id> scenario <n>:` in a `*.test.ts` file for a scenario the turn answers for. |
+| `adapters/node` | Strict TypeScript on Node.js (`>= 22.18`) | Initializes root `package.json`, `tsconfig.json`, and `.gitignore`. Builds one workspace package per stem under `src/<stem>/` with `node:test` suites under `test/`. Verifies with `npm install`, `npx tsc --noEmit`, and `npm test`. At both turns, refuses a tree that lacks a test titled `<REQ-NNN> <SCN-NNN>:` in a `*.test.ts` file for a scenario the turn answers for. |
 | `adapters/omnia` | [Omnia](https://github.com/augentic/omnia) WASI HTTP & messaging guest in Rust | Initializes the [`omnia-template`](https://github.com/augentic/omnia-exemplar) workspace. Scaffolds one member crate per stem under `crates/<stem>/` with `axum` routes, messaging consumers, and `#[tokio::test]` suites. Verifies with `cargo clippy`, `cargo test`, and `cargo build --target wasm32-wasip3`. |
 
 ## Rust test loop
@@ -79,20 +79,20 @@ cargo build --workspace --target wasm32-wasip3 --release
 mkdir -p ~/.emery/adapters
 cp target/wasm32-wasip3/release/emery_documentation.wasm ~/.emery/adapters/emery_documentation@0.12.0.wasm
 
-# 3. Extract claims, stage a proposal, then review it
-emery specify --config examples/documentation/emery.toml
-emery show amendment --config examples/documentation/emery.toml
+# 3. Extract claims into a numbered change, then review it
+emery change --config examples/documentation/emery.toml
+emery show change 1 --config examples/documentation/emery.toml
 ```
 
 ## Graded live eval
 
-The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It runs `emery specify` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery build` of each proposal (`--build`) to grade the generated code. A journey case (`order-export`) amends a seeded target twice through `emery:node`, with real Git and HTTP. It covers wrong builds the verification must refuse, a broken build that must outlast the engine's repair, a retry that publishes, and a rerun that finds the proposal published. See [evals/README.md](evals/README.md) for details.
+The `evals/` crate is an operator-run benchmark harness that spawns the `emery` binary against real-world and synthetic fixtures in `evals/cases/`. It opens and reviews a change with `emery change` and `emery show change` multiple times per case, grades recall, surface discovery, authority status, and technology leaks against `expected.toml`, and optionally runs `emery build` of each reviewed proposal (`--build`) to grade the generated code. A journey case (`order-export`) amends a seeded target twice through `emery:node`, with real Git and HTTP. It covers wrong builds the verification must refuse, a broken build that must outlast the engine's repair, a retry that publishes, and a rerun that finds the change already published. See [evals/README.md](evals/README.md) for details.
 
 ```bash
 cargo run -p evals -- orders express-orders                  # grade specific cases
 cargo run -p evals -- python                                 # grade all cases for one source adapter
-cargo run -p evals -- --build express-orders                 # specify and build through emery:node
-cargo run -p evals -- --build --target omnia express-orders  # specify and build through emery:omnia
+cargo run -p evals -- --build express-orders                 # change, review and build through emery:node
+cargo run -p evals -- --build --target omnia express-orders  # change, review and build through emery:omnia
 cargo run -p evals -- --build order-export                   # both order-export amendments, repair and retry
 ```
 
@@ -105,7 +105,7 @@ cargo run -p evals -- --build order-export                   # both order-export
 ```bash
 cargo build -p emery-<kind> --target wasm32-wasip3 --release
 cp target/wasm32-wasip3/release/emery_<kind>.wasm ~/.emery/adapters/emery_<kind>@0.12.0.wasm
-emery specify --config examples/<kind>/emery.toml
+emery change --config examples/<kind>/emery.toml
 ```
 
 ## Troubleshooting
@@ -122,7 +122,7 @@ Report bugs or questions in [GitHub Issues](https://github.com/augentic/emery-ad
 ## Further reading
 
 - Contributor setup, prompt rules, engine pinning, and release publishing: [CONTRIBUTING.md](CONTRIBUTING.md)
-- Live walkthrough (`specify`, `show amendment`, `build`): [examples/README.md](examples/README.md)
+- Live walkthrough (`change`, `show change`, `build`): [examples/README.md](examples/README.md)
 - Live evaluation harness and scorecard metrics: [evals/README.md](evals/README.md)
 - Workspace architecture and coding invariants: [AGENTS.md](AGENTS.md)
 

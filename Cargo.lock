@@ -231,6 +231,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "borrow-or-share"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1005,8 +1011,9 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "emery-adapter"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#f19a182e8382c9529f66e5a93598e8606b24d54f"
+source = "git+https://github.com/augentic/emery#be6e73f4e65acc9f4afb6af150c2bf87efbfe8ef"
 dependencies = [
+ "fluent-uri",
  "omnia-sdk",
  "schemars",
  "serde",
@@ -1057,7 +1064,7 @@ dependencies = [
 [[package]]
 name = "emery-lexicon"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#f19a182e8382c9529f66e5a93598e8606b24d54f"
+source = "git+https://github.com/augentic/emery#be6e73f4e65acc9f4afb6af150c2bf87efbfe8ef"
 
 [[package]]
 name = "emery-node"
@@ -1079,7 +1086,7 @@ dependencies = [
 [[package]]
 name = "emery-prose"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#f19a182e8382c9529f66e5a93598e8606b24d54f"
+source = "git+https://github.com/augentic/emery#be6e73f4e65acc9f4afb6af150c2bf87efbfe8ef"
 
 [[package]]
 name = "emery-python"
@@ -1094,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "emery-sdk"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#f19a182e8382c9529f66e5a93598e8606b24d54f"
+source = "git+https://github.com/augentic/emery#be6e73f4e65acc9f4afb6af150c2bf87efbfe8ef"
 dependencies = [
  "anyhow",
  "emery-adapter",
@@ -1210,6 +1217,16 @@ dependencies = [
  "crc32fast",
  "miniz_oxide",
  "zlib-rs",
+]
+
+[[package]]
+name = "fluent-uri"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc74ac4d8359ae70623506d512209619e5cf8f347124910440dbc221714b328e"
+dependencies = [
+ "borrow-or-share",
+ "ref-cast",
 ]
 
 [[package]]

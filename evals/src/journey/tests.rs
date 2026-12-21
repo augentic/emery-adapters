@@ -7,6 +7,7 @@ use serde_json::json;
 use super::probe::probed;
 use super::{Attempts, Expect, Observation, Oracle, Repository, Round, Staged, Walk};
 use crate::case::Case;
+use crate::change::Approved;
 use crate::fidelity::Target;
 use crate::run::completions;
 use crate::stage::{git, source_table};
@@ -285,22 +286,46 @@ fn oracle_reading() {
     );
 }
 
+// The review `show change` printed for change 3: the proposal a build names
+// is its `revision`, and the changes and base are the document's.
 #[test]
 fn proposal_misses() {
     let journey = case(CASE).unwrap().journey.unwrap();
-    let mut proposal = json!({"proposal":"one","base":"seed","changes":[
-        {"operation":"change","id":"ADR-001"},{"operation":"retire","id":"REQ-001"},{"operation":"change","id":"REQ-002"}
-    ]});
-    let read = |v: &serde_json::Value| {
-        Staged::decode(v.to_string().as_bytes(), "seed").unwrap().misses(&journey.first)
-    };
-    assert_eq!(read(&proposal), Vec::<String>::new());
-    let duplicate = proposal["changes"][0].clone();
-    proposal["changes"].as_array_mut().unwrap().push(duplicate);
-    assert_eq!(read(&proposal), ["duplicate staged id `ADR-001`"]);
-    proposal["changes"][3] = json!({"operation":"add","id":"REQ-004"});
-    assert_eq!(read(&proposal), ["unexpected `add REQ-004`"]);
-    assert!(Staged::decode(proposal.to_string().as_bytes(), "other").is_err());
+    let mut review = json!({"revision":"one","document":{"change":3,"base":"seed","changes":[
+        {"operation":"change","id":"ADR-001","old":{},"new":{}},
+        {"operation":"retire","id":"REQ-001","old":{}},
+        {"operation":"change","id":"REQ-002","old":{},"new":{},"scenarios":{"added":["SCN-002"]}}
+    ]}});
+    let decode = |v: &serde_json::Value, base| Staged::decode(3, v.to_string().as_bytes(), base);
+    let staged = decode(&review, "seed").unwrap();
+    assert_eq!(
+        staged.approved,
+        Approved {
+            change: 3,
+            proposal: "one".into()
+        }
+    );
+    assert_eq!(staged.approved.build(), ["build", "--change", "3", "--proposal", "one"]);
+    let read = |v: &serde_json::Value| decode(v, "seed").unwrap().misses(&journey.first);
+    assert_eq!(read(&review), Vec::<String>::new());
+    let duplicate = review["document"]["changes"][0].clone();
+    review["document"]["changes"].as_array_mut().unwrap().push(duplicate);
+    assert_eq!(read(&review), ["duplicate staged id `ADR-001`"]);
+    review["document"]["changes"][3] = json!({"operation":"add","id":"REQ-004","new":{}});
+    assert_eq!(read(&review), ["unexpected `add REQ-004`"]);
+    assert!(decode(&review, "other").err().unwrap_or_default().contains("resolves against `seed`"));
+    let mut bare = review.clone();
+    bare.as_object_mut().unwrap().remove("document");
+    assert!(decode(&bare, "seed").err().unwrap_or_default().contains("holds no document"));
+    review["revision"] = json!("");
+    assert!(decode(&review, "seed").err().unwrap_or_default().contains("names no proposal"));
+}
+
+fn approved() -> Approved {
+    Approved {
+        change: 1,
+        proposal: "p".into(),
+    }
 }
 
 const PASSED: &str = "INFO emery_sdk::target: verified checks=2 unmet=0\n";
@@ -384,7 +409,7 @@ impl Tree {
         if let Some(out) = &stdout
             && out["outcome"] == "published"
         {
-            self.publish(out["candidate"].as_str().unwrap());
+            self.publish(out["result"].as_str().unwrap());
         }
         let exit = i32::from(stdout.is_none());
         let stdout = stdout.map_or_default(|v| v.to_string());
@@ -395,8 +420,8 @@ impl Tree {
 }
 
 fn published(base: &str, result: &str) -> serde_json::Value {
-    json!({"outcome":"published", "proposal":"p", "repository":".", "target":"orders",
-        "branch":"emery/orders", "base":base, "candidate":result, "result":result, "written":["src/orders/index.ts"]})
+    json!({"outcome":"published", "change":1, "proposal":"p", "repository":".", "target":"orders",
+        "branch":"emery/orders", "base":base, "result":result, "written":["src/orders/index.ts"]})
 }
 
 fn refusal(message: &str, code: &str) -> String {
@@ -415,7 +440,7 @@ fn control_misses() {
         dir: tree.path.clone(),
     };
     let staged = Staged {
-        proposal: "p".into(),
+        approved: approved(),
         base: tree.seed.clone(),
         changes: Vec::new(),
     };
@@ -448,6 +473,9 @@ fn control_misses() {
         assert!(!grade(&run).is_empty(), "{key}");
         run.build.envelope = Some(published(&tree.seed, &commit));
     }
+    run.build.envelope.as_mut().unwrap()["change"] = json!(2);
+    assert_eq!(grade(&run), ["build `change` was 2, not 1"]);
+    run.build.envelope = Some(published(&tree.seed, &commit));
     run.build.envelope.as_mut().unwrap()["written"] = json!(["spec/spec.json"]);
     assert_eq!(grade(&run), ["the build wrote spec/spec.json"]);
     run.build.envelope = Some(published(&tree.seed, &commit));
@@ -481,7 +509,7 @@ fn arm_misses() {
         dir: tree.path.clone(),
     };
     let staged = Staged {
-        proposal: "p".into(),
+        approved: approved(),
         base: tree.seed.clone(),
         changes: Vec::new(),
     };
@@ -525,7 +553,7 @@ fn repaired_publication() {
         dir: tree.path.clone(),
     };
     let staged = Staged {
-        proposal: "p".into(),
+        approved: approved(),
         base: tree.seed.clone(),
         changes: Vec::new(),
     };
@@ -587,9 +615,10 @@ fn rename_retry() {
     let first =
         tree.candidate(&tree.seed, &[COUNTED, PERMISSION], ORDER_COUNT, "Emery-Proposal: previous");
     tree.publish(&first);
-    let proposal =
-        json!({"proposal":"p","base":first,"changes":[{"operation":"change","id":"ADR-001"}]});
-    let staged = Staged::decode(proposal.to_string().as_bytes(), &first).unwrap();
+    let review = json!({"revision":"p","document":{"base":first,"changes":[
+        {"operation":"change","id":"ADR-001","old":{},"new":{}}
+    ]}});
+    let staged = Staged::decode(1, review.to_string().as_bytes(), &first).unwrap();
     let amendment = &journey.second.as_ref().unwrap().amendment;
     assert_eq!(staged.misses(amendment), Vec::<String>::new());
     let round = Round {
@@ -648,7 +677,6 @@ fn rename_retry() {
 
     let mut envelope = published(&first, &result);
     envelope["outcome"] = json!("already-published");
-    envelope.as_object_mut().unwrap().remove("candidate");
     let mut rerun = tree.observe(&round, "", Some(envelope), PASS);
     let expected = Expect::AlreadyPublished { result };
     assert_eq!(rerun.misses(&round, &expected), Vec::<String>::new());

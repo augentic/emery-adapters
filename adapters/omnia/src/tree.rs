@@ -309,7 +309,7 @@ impl<'a> Tree<'a> {
             let Some(found) = test else {
                 lines.push(format!(
                     "{}: {} is covered and its scenario {} has no test `{}`",
-                    expected.path, expected.id, expected.number, expected.test
+                    expected.path, expected.id, expected.scenario, expected.test
                 ));
                 continue;
             };
@@ -317,20 +317,20 @@ impl<'a> Tree<'a> {
                 lines.push(format!(
                     "{}:{}: {} is covered and the test `{}` of its scenario {} carries no \
                      `#[tokio::test]`",
-                    expected.path, found.line, expected.id, expected.test, expected.number
+                    expected.path, found.line, expected.id, expected.test, expected.scenario
                 ));
             }
             if found.ignored {
                 lines.push(format!(
                     "{}:{}: {} is covered and the test `{}` of its scenario {} is ignored",
-                    expected.path, found.line, expected.id, expected.test, expected.number
+                    expected.path, found.line, expected.id, expected.test, expected.scenario
                 ));
             }
             if let Some(line) = found.marker {
                 lines.push(format!(
                     "{}:{line}: {} is covered and the test `{}` of its scenario {} holds its \
                      marker",
-                    expected.path, expected.id, expected.test, expected.number
+                    expected.path, expected.id, expected.test, expected.scenario
                 ));
             }
             if !found.ignored {
@@ -342,7 +342,7 @@ impl<'a> Tree<'a> {
                         placeholder.line,
                         expected.id,
                         expected.test,
-                        expected.number,
+                        expected.scenario,
                         placeholder.value
                     ));
                 }

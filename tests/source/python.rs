@@ -1656,7 +1656,7 @@ async fn types() {
 // dropped and a typed parameter spelled `{name}`; the bootstrap serves none,
 // and a value is never surveyed, so it carries none.
 #[tokio::test]
-async fn contracts() {
+async fn endpoints() {
     let project = scratch();
     modules(&project, &FLASK);
     let survey = inventory(
@@ -1670,7 +1670,7 @@ async fn contracts() {
     let answer = claim("orders.create");
 
     let model = PYTHON
-        .contracts(
+        .endpoints(
             &project,
             "POOL = \"o-1\"\n",
             &[
@@ -1735,7 +1735,7 @@ async fn route_calls() {
     let answer = claim("orders.create");
 
     let model = PYTHON
-        .contracts(
+        .endpoints(
             &project,
             "POOL = \"o-1\"\n",
             &[
@@ -1755,7 +1755,7 @@ async fn route_calls() {
 // is no message, so its surface carries none, and a task's name is the
 // function's, so a task carries none either.
 #[tokio::test]
-async fn message_contracts() {
+async fn message_endpoints() {
     let project = scratch();
     modules(
         &project,
@@ -1787,7 +1787,7 @@ async fn message_contracts() {
     let answer = claim("orders.cancel");
 
     let model = PYTHON
-        .contracts(
+        .endpoints(
             &project,
             "POOL = \"o-1\"\n",
             &[

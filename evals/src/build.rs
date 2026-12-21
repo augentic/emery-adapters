@@ -1,4 +1,4 @@
-//! Builds a run's staged proposal and reads the build back.
+//! Builds the proposal a run's review approved and reads the build back.
 
 use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
@@ -9,26 +9,30 @@ use serde_json::Value;
 
 use crate::card::short;
 use crate::case::Case;
+use crate::change::Approved;
 use crate::fidelity::{Fidelity, Target};
 use crate::reference::Reference;
 use crate::run::{Completion, Tokens, completions, tail};
 use crate::stage::{RUN_1, export, git};
 use crate::{Settings, Turns, emery};
 
-const BUILD: &[&str] = &["build", "--config", "emery.toml"];
-
-// One `emery build` of the proposal run `n` staged, at the build rung, then
-// the host's own pass over the candidate it committed, where one stands;
+// One `emery build` of the proposal the run's review approved, at the build
+// rung, then the host's own pass over the candidate it committed, where one
+// stands;
 // the build's log and envelope are kept as `<tag>.build.stderr` /
 // `<tag>.build.stdout`, the pass as `<tag>.fidelity.md`.
 #[expect(clippy::disallowed_methods, reason = "the eval is a native operator tool, not a guest")]
 pub fn build(
-    project: &Path, settings: &Settings, case: &Case, tag: &str, spec: Option<&Value>,
+    project: &Path, settings: &Settings, case: &Case, tag: &str, approved: &Approved,
+    spec: Option<&Value>,
 ) -> io::Result<Build> {
     let rust_log = settings.rust_log(case);
     let reference = Reference::locate(&settings.root, case.expected.reference.as_deref());
     let started = Instant::now();
-    let output = emery(project, settings, &rust_log, settings.build_rung, BUILD, Turns::Live)?;
+    let command = approved.build();
+    let mut args: Vec<&str> = command.iter().map(String::as_str).collect();
+    args.extend(["--config", "emery.toml"]);
+    let output = emery(project, settings, &rust_log, settings.build_rung, &args, Turns::Live)?;
     let wall = started.elapsed();
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -171,6 +175,13 @@ impl Build {
         self.exit == Some(0)
     }
 
+    // The commit this build verified and published, its envelope's `result`.
+    // An `already-published` build built nothing, so it names none.
+    pub fn published(&self) -> Option<&str> {
+        let out = self.envelope.as_ref()?;
+        (out["outcome"] == "published").then(|| out["result"].as_str()).flatten()
+    }
+
     pub fn code(&self) -> Option<&str> {
         self.failure.as_ref().map(|failure| failure.code.as_str())
     }
@@ -294,7 +305,7 @@ impl Candidate {
             .and_then(|out| {
                 Some(Self {
                     repository: project.join(out["repository"].as_str()?),
-                    commit: out["candidate"].as_str()?.to_owned(),
+                    commit: build.published()?.to_owned(),
                 })
             })
             .or_else(|| Self::named(project, &build.failure.as_ref()?.message))

@@ -1496,14 +1496,14 @@ async fn assigned_types() {
 // spelled it, anchored at the registration under the surface's id; the
 // bootstrap serves none, and a value is never surveyed, so it carries none.
 #[tokio::test]
-async fn contracts() {
+async fn endpoints() {
     let project = scratch();
     modules(&project, &APP);
     let survey = app_inventory();
     let answer = claim("orders.create");
 
     let model = TYPESCRIPT
-        .contracts(
+        .endpoints(
             &project,
             "export const pool = \"o-1\";\n",
             &[
@@ -1523,7 +1523,7 @@ async fn contracts() {
 // subscription under the surface's id; a listener on a stream's payload
 // event (`message`) names no message, so its surface carries none.
 #[tokio::test]
-async fn message_contracts() {
+async fn message_endpoints() {
     let project = scratch();
     modules(
         &project,
@@ -1562,7 +1562,7 @@ async fn message_contracts() {
     let answer = claim("orders.cancel");
 
     let model = TYPESCRIPT
-        .contracts(
+        .endpoints(
             &project,
             "export const pool = \"o-1\";\n",
             &[
@@ -1595,7 +1595,7 @@ async fn route_decorators() {
     let answer = claim("orders.create");
 
     let model = TYPESCRIPT
-        .contracts(
+        .endpoints(
             &project,
             "export const pool = \"o-1\";\n",
             &[

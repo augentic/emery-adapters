@@ -311,7 +311,7 @@ impl Scaffold {
                 stem.scenarios.iter().map(move |test| ExpectedTest {
                     path: &file.path,
                     id: &test.id,
-                    number: test.number,
+                    scenario: &test.scenario.id,
                     test: &test.name,
                 })
             })
@@ -493,6 +493,6 @@ fn consumed(root: &Path, inbound: &Inbound) -> Result<BTreeSet<String>, Error> {
 pub struct ExpectedTest<'a> {
     pub path: &'a str,
     pub id: &'a str,
-    pub number: usize,
+    pub scenario: &'a str,
     pub test: &'a str,
 }

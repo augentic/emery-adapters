@@ -799,7 +799,7 @@ impl Test {
     }
 
     fn steps(&self) -> Vec<String> {
-        let mut lines = vec![format!("{} {}: scenario {}", self.id, self.subject, self.number)];
+        let mut lines = vec![format!("{} {}: {}", self.id, self.subject, self.scenario.id)];
         lines.extend(self.scenario.given.iter().map(|given| format!("  Given {}", flat(given))));
         lines.push(format!("  When {}", flat(&self.scenario.when)));
         for (index, then) in self.scenario.then.iter().enumerate() {

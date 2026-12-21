@@ -21,7 +21,7 @@ function operatorHeader(request: IncomingMessage): string | null {
   return typeof operator === "string" ? operator : null;
 }
 
-test("REQ-001 scenario 1: an authorized operator receives their visible orders as CSV", async (t) => {
+test("REQ-001 SCN-001: an authorized operator receives their visible orders as CSV", async (t) => {
   const get = await serve(t, {
     authorizedOperator: () => "owner",
     visibleOrders: () => [{ id: "a" }],
@@ -32,7 +32,7 @@ test("REQ-001 scenario 1: an authorized operator receives their visible orders a
   assert.equal(await csv.text(), 'id\r\n"a"\r\n');
 });
 
-test("REQ-002 scenario 1: an authorized operator receives their visible orders as JSON", async (t) => {
+test("REQ-002 SCN-001: an authorized operator receives their visible orders as JSON", async (t) => {
   const get = await serve(t, {
     authorizedOperator: operatorHeader,
     visibleOrders: (operator) => (operator === "owner" ? [{ id: "a" }, { id: "b" }] : []),
@@ -44,7 +44,7 @@ test("REQ-002 scenario 1: an authorized operator receives their visible orders a
   }
 });
 
-test("REQ-003 scenario 1: a denied operator receives no orders in either format", async (t) => {
+test("REQ-003 SCN-001: a denied operator receives no orders in either format", async (t) => {
   const get = await serve(t, {
     authorizedOperator: () => null,
     visibleOrders: () => assert.fail("a denied request reached the order lookup"),

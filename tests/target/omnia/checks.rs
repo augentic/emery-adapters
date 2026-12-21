@@ -99,7 +99,7 @@ async fn marker_left() {
 #[tokio::test]
 async fn scenario_check() {
     let project = omnia_tree().await;
-    let half_filled = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+    let half_filled = r#"#[ignore = "REQ-001 SCN-001: unfilled"]
 async fn get_orders_42_is_called() {
     assert_eq!(1 + 1, 2);
 }
@@ -143,9 +143,9 @@ async fn get_orders_42_is_called() {
         panic!("two candidates are refused: {refused:?}");
     };
     let ignored = "crates/orders/tests/orders.rs:41: REQ-001 is covered and the test \
-                   `get_orders_42_is_called` of its scenario 1 is ignored";
+                   `get_orders_42_is_called` of its scenario SCN-001 is ignored";
     let marker = "crates/orders/tests/orders.rs:48: REQ-001 is covered and the test \
-                  `get_orders_42_is_called` of its scenario 1 holds its marker";
+                  `get_orders_42_is_called` of its scenario SCN-001 holds its marker";
     for correction in [scaffolded, half] {
         assert!(
             correction.contains("a covered requirement's scenarios are tests that run and pass")
@@ -167,7 +167,7 @@ async fn get_orders_42_is_called() {
     let attributed_filled = format!("#[tokio::test]\n{OMNIA_TEST_FILLED}");
     let fix = repair_scenario_test(&attributed_marker, OMNIA_TEST_FILLED, &attributed_filled).await;
     let unattributed = "crates/orders/tests/orders.rs:39: REQ-001 is covered and the test \
-                        `get_orders_42_is_called` of its scenario 1 carries no `#[tokio::test]`";
+                        `get_orders_42_is_called` of its scenario SCN-001 carries no `#[tokio::test]`";
     assert!(fix.contains(unattributed), "the correction carries `{unattributed}`: {fix}");
     assert!(!fix.contains("is ignored"), "the filled test is not ignored: {fix}");
     assert!(!fix.contains("holds its marker"), "the filled test holds none: {fix}");
@@ -187,7 +187,7 @@ async fn get_orders_42_is_called() {
 "#;
     let fix = repair_scenario_test(OMNIA_TEST_MARKER, with_placeholder, OMNIA_TEST_FILLED).await;
     let placeholder = "crates/orders/tests/orders.rs:41: REQ-001 is covered and the test \
-                       `get_orders_42_is_called` of its scenario 1 leaves the placeholder `\"<id>\"` unfilled";
+                       `get_orders_42_is_called` of its scenario SCN-001 leaves the placeholder `\"<id>\"` unfilled";
     assert!(fix.contains(placeholder), "the correction carries `{placeholder}`: {fix}");
 }
 

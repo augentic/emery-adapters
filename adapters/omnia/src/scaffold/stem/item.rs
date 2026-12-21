@@ -110,9 +110,6 @@ pub struct Test {
     pub name: String,
     pub id: String,
     pub subject: String,
-    // The scenario's 1-based place in its requirement, the number a check
-    // names it by.
-    pub number: usize,
     pub scenario: Scenario,
     pub ignore: String,
     pub marker: String,

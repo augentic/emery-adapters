@@ -37,9 +37,9 @@ impl Tree {
     }
 
     // One line per scenario of an added, changed, or kept requirement with
-    // no test titled by its id and number in a file `npm test` runs, for the
-    // obligations `held` names: a build holds the ids its report covers, a
-    // verification every one.
+    // no test titled by its id and the scenario's in a file `npm test` runs,
+    // for the obligations `held` names: a build holds the ids its report
+    // covers, a verification every one.
     pub fn findings(&self, assignment: &Assignment, held: impl Fn(&str) -> bool) -> Vec<String> {
         let standing = assignment
             .operations
@@ -53,11 +53,13 @@ impl Tree {
             let Some(requirement) = assignment.requirement(id) else {
                 continue;
             };
-            for number in 1..=requirement.scenarios.len() {
-                let title = format!("{id} scenario {number}:");
+            for scenario in &requirement.scenarios {
+                let title = format!("{id} {}:", scenario.id);
                 if !self.tests.iter().any(|text| titles(text, &title)) {
                     findings.push(format!(
-                        "{TESTS}/: `{id}` scenario {number} has no test titled `{title} <what it shows>`"
+                        "{TESTS}/: `{id}` scenario `{}` has no test titled `{title} <what it \
+                         shows>`",
+                        scenario.id
                     ));
                 }
             }

@@ -8,7 +8,7 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 
 - `$WORKSPACE` — the project tree, lent writable. It sits on the commit the brief names.
 - **The operations** — each requirement, decision, and contract the proposal adds, changes, or retires, by id, with the record as the base held it beside a change or a retirement.
-- **The kept records** — on the target's first build, the records the proposal leaves as they were, which must stand in the tree too.
+- **The kept records** — the records the proposal leaves as they were, which must stand in the tree too: on the target's first build, every one; on a build that edits a contract, each requirement the contract applies to and every decision.
 - **The proposed specification, design, and contracts** — the whole specification the proposal makes current, for reference.
   The design is its decisions: each names the technology the system runs against and stands alone, so read each one against every requirement its words reach.
   A contract is an exact definition the requirements it applies to honour. Where its definition holds one `Route: <METHOD> <path>` or one `Message: <name>` line, it fixes the entry point of each of them, and the adapter scaffolded it.
@@ -25,7 +25,7 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 - **A changed requirement**: where the scaffold laid it, fill its markers. Where the tree's code already names its id, the scaffold left it to you: find the handler, consumer, or function under its `// REQ-NNN` line, change it and its tests to what the proposed record states, and drop what the old record stated and the new one does not.
 - **A retired requirement**: remove its handler, consumer, or function, its registration in `handlers()`, its tests, and the constants and types only it used. Keep what another requirement still uses. A part left with nothing loses its file, its `pub mod` line, and its `<part>::handlers()` entry; a stem left with nothing loses its crate and its two root lines.
 - **A decision** added or changed: build the requirements its words reach over the technology it names. Retired: move them off it.
-- **A contract** added or changed: make the requirements it applies to honour its definition exactly. Retired: drop what only it fixed.
+- **A contract** added or changed: make the requirements it applies to honour its definition exactly, kept ones among them, and bring each of their scenario tests to assert the definition the proposed contract holds. Retired: drop what only it fixed.
 
 ## How to work
 
@@ -189,7 +189,7 @@ A part that publishes in a stem no route or topic reaches, and no other stem cal
 
 ### A test
 
-Each scenario is a `#[tokio::test]` named from its `when`, under `#[ignore = "<id> scenario <n>: unfilled"]`, `<n>` its 1-based place in the requirement.
+Each scenario is a `#[tokio::test]` named from its `when`, under `#[ignore = "<REQ-NNN> <SCN-NNN>: unfilled"]`, `<SCN-NNN>` the scenario's id as the brief gives it.
 The adapter laid its act from the route or message a contract fixes for the requirement:
 a request through `call(&runtime, request)` over `boot(backends().await).await`, a delivery through `deliver(&runtime, topic::<NAME>, payload)`, or `backends().await` alone.
 Replace the block the brief quotes with the filled test, as [testing](references/testing.md) spells it.
@@ -207,7 +207,7 @@ Replace the block the brief quotes with the filled test, as [testing](references
   "edits": [
     {
       "path": "crates/orders/tests/orders.rs",
-      "find": "REQ-033 scenario 1: arrange, act, assert",
+      "find": "REQ-033 SCN-001: arrange, act, assert",
       "replace": "async fn eleven_items_are_checked_against_a_limit_of_ten() {\n    let err = within_limit(11, 10).expect_err(\"over limit\");\n    assert_eq!(err.code(), \"bad_request\");\n}"
     }
   ]

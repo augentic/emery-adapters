@@ -14,7 +14,7 @@ use crate::case::{Case, Source};
 // the case — and each adapter's component into the binary's store under the
 // `eval:` reference the project names. Each source's tree sits under its
 // name; each run, and the facts read, adds its `[target]` table before its
-// `specify`, which refuses a project naming no target.
+// `change`, which refuses a project naming no target.
 pub fn stage(dir: &Path, case: &Case, settings: &Settings) -> io::Result<PathBuf> {
     let project = dir.join(&case.name);
     if project.exists() {
@@ -106,7 +106,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 // Points the project's `emery.toml` at run `n`'s own target before the run's
-// `specify`, so the proposal is staged for that target. One target per run:
+// `change`, so the change is opened for that target. One target per run:
 // each is new, in a repository the engine keeps, so no run proposes over
 // another's. Both targets scaffold a whole tree, so no repository is named.
 pub fn retarget(project: &Path, settings: &Settings, n: usize) -> io::Result<()> {

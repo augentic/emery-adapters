@@ -7,6 +7,7 @@ use crate::build::{Build, Candidate, Missing};
 use crate::stage::git;
 
 const LANDED: &str = r#"{
+  "change": 1,
   "proposal": "5e1f9a0c",
   "target": "run-1",
   "repository": "./.emery/vcs/repos/run-1",
@@ -16,9 +17,10 @@ const LANDED: &str = r#"{
   "covered": ["REQ-001", "ADR-001"],
   "uncovered": ["REQ-002"],
   "written": ["src/orders/index.ts", "test/orders.test.ts"],
-  "candidate": "7c1d2e3f7c1d2e3f7c1d2e3f7c1d2e3f7c1d2e3f",
+  "outcome": "published",
+  "result": "7c1d2e3f7c1d2e3f7c1d2e3f7c1d2e3f7c1d2e3f",
   "checks": [
-    {"name": "an order is created", "obligation": "REQ-001", "scenario": 1,
+    {"name": "an order is created", "obligation": "REQ-001", "scenario": "SCN-001",
      "command": "npm test", "status": "passed", "output": "ok 1"},
     {"name": "the store is the key-value one", "obligation": "ADR-001",
      "command": "npm test", "status": "passed", "output": "ok 2"}
@@ -55,9 +57,9 @@ fn build_failures() {
     let stderr = timed("build", "ok", 1_000)
         + &timed("verify", "ok", 1_000)
         + "2026-10-09T03:53:16Z  INFO emery_engine::build: committed candidate=aaaa\n\
-           {\n  \"error\": \"verify-failed\",\n  \"message\": \"the verdict leaves the \
-           assignment unmet:\\n- REQ-001 scenario 1 failed: `npm test`\\n- ADR-001 has no \
-           check\\n\\ncandidate `aaaaaaaa` in repository `.emery/vcs/worktrees/run-1.1`\",\n  \
+           {\n  \"error\": \"verify-failed\",\n  \"message\": \"the verification of proposal \
+           `p` did not pass:\\n- `REQ-001` scenario `SCN-001`: `count` failed\\n- `ADR-001` has \
+           no check\\n\\ncandidate `aaaaaaaa` in repository `.emery/vcs/worktrees/run-1.1`\",\n  \
            \"exit-code\": 1\n}\n\
            2026-10-09T03:53:17Z  INFO omnia_core::runtime::command: wasi:cli/run exited code=1\n";
     let build = build_from(1, "", &stderr);
@@ -66,7 +68,7 @@ fn build_failures() {
     assert_eq!(build.code(), Some("verify-failed"));
     assert_eq!(
         build.verify_failures(),
-        ["REQ-001 scenario 1 failed: `npm test`", "ADR-001 has no check"]
+        ["`REQ-001` scenario `SCN-001`: `count` failed", "`ADR-001` has no check"]
     );
     assert_eq!(build.covered(), (0, 0), "a refused build reports no coverage");
     assert_eq!(build.summary(), "exit 1 `verify-failed` after 0s");
@@ -101,8 +103,8 @@ fn repair_failed() {
 }
 
 // A candidate is read where its repository still holds it: the one a landed
-// envelope names, or the one a failure names. An envelope naming none is a
-// build already published, which carries its `result` alone.
+// envelope names as published, or the one a failure names. An
+// `already-published` envelope names none, since that build built nothing.
 #[test]
 fn candidate_left() {
     let project = scratch("candidate", &[("repo/README.md", "# kept\n")]);
@@ -114,7 +116,7 @@ fn candidate_left() {
 
     let envelope = |commit: &str| {
         format!(
-            r#"{{"repository": "./repo", "candidate": "{commit}", "covered": [], "checks": []}}"#
+            r#"{{"repository": "./repo", "outcome": "published", "result": "{commit}", "covered": [], "checks": []}}"#
         )
     };
     let landed = build_from(0, &envelope(&commit), "");
@@ -128,8 +130,13 @@ fn candidate_left() {
         Err(Missing::Unheld { candidate, .. }) if candidate.repository == repo
     ));
 
-    let unnamed =
-        build_from(0, &format!(r#"{{"repository": "./repo", "result": "{commit}"}}"#), "");
+    let unnamed = build_from(
+        0,
+        &format!(
+            r#"{{"repository": "./repo", "outcome": "already-published", "result": "{commit}"}}"#
+        ),
+        "",
+    );
     assert!(matches!(Candidate::left(&project, &unnamed), Err(Missing::Unnamed)));
 
     let stderr = format!(

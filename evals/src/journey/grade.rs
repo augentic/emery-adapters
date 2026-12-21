@@ -29,12 +29,9 @@ impl Observation {
     // A publication can be the base of the next phase even when the pair
     // missed its oracle. Never advance from a refusal or a no-work rerun.
     pub fn publication(&self) -> Option<&str> {
-        let out = self.build.envelope.as_ref()?;
-        let candidate = out["candidate"].as_str()?;
+        let candidate = self.build.published()?;
         (self.build.landed()
             && self.build.failure.is_none()
-            && out["outcome"] == "published"
-            && out["result"] == candidate
             && self.after.as_ref().ok()?.tip() == Some(candidate))
         .then_some(candidate)
     }
@@ -63,7 +60,7 @@ impl Observation {
             }
             Expect::Refused { names, arm } | Expect::RepairFailed { names, arm } => {
                 self.attempt_misses(round, &mut misses);
-                self.refusal(names, expect, &round.staged.proposal, &mut misses);
+                self.refusal(names, expect, &round.staged.approved.proposal, &mut misses);
                 for candidate in &self.candidates {
                     if let Ok(report) = &candidate.probe
                         && (!report.faults.contains(arm)
@@ -99,7 +96,7 @@ impl Observation {
         };
         let target = &round.walk.journey.name;
         for (key, expected) in [
-            ("proposal", round.staged.proposal.as_str()),
+            ("proposal", round.staged.approved.proposal.as_str()),
             ("base", &round.staged.base),
             ("target", target),
             ("branch", &format!("emery/{target}")),
@@ -110,6 +107,10 @@ impl Observation {
             if out[key] != expected {
                 misses.push(format!("build `{key}` was {}, not `{expected}`", out[key]));
             }
+        }
+        let change = round.staged.approved.change;
+        if out["change"] != change {
+            misses.push(format!("build `change` was {}, not {change}", out["change"]));
         }
     }
 
@@ -154,10 +155,10 @@ impl Observation {
 
     fn attempt_misses(&self, round: &Round<'_>, misses: &mut Vec<String>) {
         let attempts = &self.attempts;
-        if attempts.proposal.as_ref() != Some(&round.staged.proposal)
+        if attempts.proposal.as_ref() != Some(&round.staged.approved.proposal)
             || attempts.base.as_ref() != Some(&round.staged.base)
         {
-            misses.push("build trace does not match the staged proposal and base".into());
+            misses.push("build trace does not match the reviewed proposal and base".into());
         }
         if attempts.count().is_none() || attempts.count() != Some(attempts.commits.len()) {
             misses.push("build dispatches and commits are missing or inconsistent".into());
@@ -229,7 +230,7 @@ impl Observation {
         let relevant = match failure.code.as_str() {
             "verify-failed" => {
                 if !failure.message.contains(&format!("verification of proposal `{proposal}`")) {
-                    misses.push("the refusal does not name the staged proposal".into());
+                    misses.push("the refusal does not name the reviewed proposal".into());
                 }
                 self.build.verify_failures().into_iter().any(names_any)
             }
@@ -262,9 +263,11 @@ impl CandidateReading {
                         details.parents, round.staged.base
                     ));
                 }
-                if !details.trailers.contains(&format!("Emery-Proposal: {}", round.staged.proposal))
+                if !details
+                    .trailers
+                    .contains(&format!("Emery-Proposal: {}", round.staged.approved.proposal))
                 {
-                    misses.push(format!("`{id}` does not name the staged proposal"));
+                    misses.push(format!("`{id}` does not name the reviewed proposal"));
                 }
                 if details.trailers.iter().any(|t| t == "Emery-Attempt: 2") != (index == 1) {
                     misses.push(format!("unexpected or missing `Emery-Attempt: 2` on `{id}`"));

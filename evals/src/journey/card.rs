@@ -15,7 +15,7 @@ impl Card {
     pub fn new(case: &Case, journey: &Journey, runs: usize, seed: &str) -> Self {
         let table = format!(
             "## {} — journey\n\nTarget `{}` seeded from `{}` at `{seed}`, built through `emery-node` {}. \
-             Each amendment is specified once, with {runs} run(s) per variant.\n\n\
+             Each amendment is opened and reviewed once, with {runs} run(s) per variant.\n\n\
              | Build | Expected | Outcome | Attempts | Candidate | Reading |\n\
              | --- | --- | --- | --- | --- | --- |\n",
             case.name,
@@ -30,33 +30,33 @@ impl Card {
     }
 
     pub fn from(&mut self, label: &str) {
-        let _ = writeln!(self.body, "The rename uses `specify -d` from `{label}`.\n");
+        let _ = writeln!(self.body, "The rename uses `change -d` from `{label}`.\n");
     }
 
     pub fn no_control(&mut self) {
-        self.body
-            .push_str("### The second amendment\n\nNot specified: no control run published.\n\n");
+        self.body.push_str("### The second amendment\n\nNot opened: no control run published.\n\n");
     }
 
     pub fn phase(&mut self, name: &str, proposal: &Proposal, expected: &Amendment, phase: &Phase) {
         let _ = writeln!(self.body, "### The {name} amendment\n\nBase: `{}`.", proposal.base);
         match &proposal.staged {
             Err(error) => {
-                let _ = writeln!(self.body, "\n**Not staged**: {error}. No builds ran.\n");
+                let _ = writeln!(self.body, "\n**Not reviewed**: {error}. No builds ran.\n");
             }
             Ok(staged) => {
                 let changes: Vec<_> = staged.changes.iter().map(ToString::to_string).collect();
                 let _ = writeln!(
                     self.body,
-                    "\nProposal `{}`: {}. {}\n",
-                    staged.proposal,
+                    "\nChange {}, proposal `{}`: {}. {}\n",
+                    staged.approved.change,
+                    staged.approved.proposal,
                     changes.join(", "),
                     verdict(&staged.misses(expected))
                 );
             }
         }
-        if let Some(amendment) = &proposal.amendment {
-            let _ = writeln!(self.body, "```json\n{amendment}\n```\n");
+        if let Some(review) = &proposal.review {
+            let _ = writeln!(self.body, "```json\n{review}\n```\n");
         }
         for outcome in &phase.outcomes {
             self.outcome(outcome);

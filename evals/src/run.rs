@@ -1,4 +1,4 @@
-//! Runs `emery specify` over a staged case and reads the run back from its log and envelope.
+//! Opens a change over a staged case, reviews it, and reads the run back from its log and review.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter};
@@ -12,12 +12,13 @@ use serde_json::Value;
 
 use crate::build::{Build, Failure, build, failure, strings};
 use crate::case::{Behaviour, Case, ExpectedClaim, Outcome};
+use crate::change::{self, Approved, Review};
 use crate::grade::{Holders, Stated, citations, cites, held, mechanism, stem, under};
 use crate::stage::retarget;
 use crate::{Rung, Settings, Turns, emery};
 
 const BOOTSTRAP: &str = "start";
-const SPECIFY: &[&str] = &["specify", "--config", "emery.toml"];
+const CHANGE: &[&str] = &["change", "--config", "emery.toml"];
 
 pub struct Run {
     pub n: usize,
@@ -27,8 +28,8 @@ pub struct Run {
     pub tail: String,
     // the failure envelope a refused run printed among its log lines
     pub failure: Option<Failure>,
-    // each record the staged proposal adds, changes, or retires, as the
-    // specify envelope reports it: `{ operation, id }`
+    // each record the change adds, changes, or retires, as the `change`
+    // envelope reports it: `{ operation, id }`, an addition by placeholder
     pub changes: Vec<Value>,
     // each seam's accepted evidence, under the source it was mined from
     pub evidence: Vec<(String, Evidence)>,
@@ -39,15 +40,17 @@ pub struct Run {
     // adapter's own count (`placed by model`), else as the model listed them
     // (the SDK's `surveyed by model` line)
     pub unreached: BTreeMap<String, usize>,
-    // the proposed specification, as `show amendment` reads it back, each
+    // the change and the proposal its review showed, which a build names
+    pub approved: Option<Approved>,
+    // the proposed specification, as `show change` reviews it, each
     // requirement carrying the claims that explain it as `sources` and its
     // statement as `body`
     pub spec: Option<Value>,
-    // the proposed design, its decisions as staged
+    // the proposed design, its decisions as reviewed
     pub design: Option<Value>,
     // the summary of a stillborn attempt this run was put again after
     pub dead: Option<String>,
-    // the build of the proposal, on `--build` after a specify that staged one
+    // the build of the proposal, on `--build` after a review that showed one
     pub build: Option<Build>,
 }
 
@@ -538,7 +541,7 @@ pub fn run(
     retarget(project, settings, n)?;
     let started = Instant::now();
     let rust_log = settings.rust_log(case);
-    let output = emery(project, settings, &rust_log, rung, SPECIFY, Turns::Live)?;
+    let output = emery(project, settings, &rust_log, rung, CHANGE, Turns::Live)?;
     let wall = started.elapsed();
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -549,9 +552,9 @@ pub fn run(
         fs::write(project.join(format!("{tag}.facts.md")), facts_text(&facts))?;
     }
 
-    // what the run staged, read back through `show amendment`
+    // what the run opened, read back through `show change`
     let envelope: Option<Value> = serde_json::from_str(&stdout).ok();
-    let staged = envelope.as_ref().is_some_and(|out| out["proposal"].is_string());
+    let opened = change::opened(&output.stdout);
     let mut run = Run {
         n,
         rung,
@@ -568,21 +571,33 @@ pub fn run(
         completions: completions(&stderr),
         surveyed: surveyed(&stderr),
         unreached: unreached(&stderr),
+        approved: None,
         spec: None,
         design: None,
         dead: None,
         build: None,
     };
-    if run.exit == Some(0) && staged {
-        let shown = emery(project, settings, &rust_log, rung, &["show", "amendment"], Turns::Live)?;
-        let envelope: Value = serde_json::from_slice(&shown.stdout)?;
-        let document = &envelope["document"];
-        fs::write(
-            project.join(format!("{tag}.amendment.json")),
-            serde_json::to_string_pretty(document)?,
-        )?;
-        run.spec = Some(cited(document));
-        run.design = Some(document["design"].clone());
+    if run.exit == Some(0)
+        && let Some(number) = opened
+    {
+        let shown = change::show(project, settings, &rust_log, rung, number)?;
+        let stderr = String::from_utf8_lossy(&shown.stderr);
+        fs::write(project.join(format!("{tag}.review.stderr")), stderr.as_bytes())?;
+        // the review read, or the change it cannot resolve graded as the refusal it is
+        if shown.status.success() {
+            let review = Review::decode(number, &shown.stdout).map_err(io::Error::other)?;
+            fs::write(
+                project.join(format!("{tag}.review.json")),
+                serde_json::to_string_pretty(&review.document)?,
+            )?;
+            run.spec = Some(cited(&review.document));
+            run.design = Some(review.document["design"].clone());
+            run.approved = Some(review.approved);
+        } else {
+            run.exit = shown.status.code();
+            run.failure = failure(&stderr);
+            run.tail = tail(&stderr);
+        }
     }
     // the claims are graded whether or not the engine's turns landed after them
     for (index, (source, evidence)) in run.evidence.iter().enumerate() {
@@ -592,30 +607,51 @@ pub fn run(
         )?;
     }
 
-    // the proposal is built once the specify staged it, as the ladder reads
-    // it: a starved run climbs a rung instead, and a failed one staged none
-    if settings.build && staged && run.passed() {
+    // the proposal is built once its review showed it, as the ladder reads
+    // it: a starved run climbs a rung instead, and a failed one opened none
+    if settings.build
+        && run.passed()
+        && let Some(approved) = &run.approved
+    {
         eprintln!("eval: `{}` run {n} building at {}", case.name, settings.build_rung);
-        run.build = Some(build(project, settings, case, tag, run.spec.as_ref())?);
+        run.build = Some(build(project, settings, case, tag, approved, run.spec.as_ref())?);
     }
 
     Ok(run)
 }
 
-// The proposed specification of a `show amendment` document with its
+// The proposed specification of a `show change` document with its
 // contracts beside the requirements, each requirement carrying the claims
 // that explain it as `sources` — the shape a requirement's citations are
-// graded in — and its statement as `body`.
+// graded in — and its statement as `body`. A citation names its record as
+// the saved request holds it, an addition by the placeholder `numbered`
+// maps to the permanent id the review shows.
 pub fn cited(document: &Value) -> Value {
     let mut spec = document["spec"].clone();
     if let Some(record) = spec.as_object_mut() {
         record.insert("contracts".to_owned(), document["contracts"]["contracts"].clone());
     }
-    let citations = &document["citations"];
+    let numbered = &document["numbered"];
+    let citations = document["citations"].as_array().map_or_default(Vec::as_slice);
+    let record_of = |cited: &Value| {
+        let id = cited["record-id"].as_str()?;
+        Some(numbered[id].as_str().unwrap_or(id).to_owned())
+    };
     if let Some(requirements) = spec["requirements"].as_array_mut() {
         for requirement in requirements {
             let id = requirement["id"].as_str().unwrap_or_default().to_owned();
-            let sources = citations.get(&id).cloned().unwrap_or_else(|| Value::Array(Vec::new()));
+            let sources = citations
+                .iter()
+                .filter(|cited| record_of(cited).as_deref() == Some(id.as_str()))
+                .map(|cited| {
+                    let mut source = cited.clone();
+                    if let Some(fields) = source.as_object_mut() {
+                        fields.remove("record-id");
+                    }
+                    source
+                })
+                .collect();
+            let sources = Value::Array(sources);
             let body = Value::Array(requirement.get("statement").cloned().into_iter().collect());
             if let Some(record) = requirement.as_object_mut() {
                 record.insert("sources".to_owned(), sources);
@@ -668,7 +704,7 @@ pub fn facts(project: &Path, settings: &Settings, case: &Case) -> io::Result<Str
     let rust_log = settings.rust_log(case);
     let rung =
         settings.ladder.first().copied().ok_or_else(|| io::Error::other("EVAL_LADDER: no rung"))?;
-    let output = emery(project, settings, &rust_log, rung, SPECIFY, Turns::None)?;
+    let output = emery(project, settings, &rust_log, rung, CHANGE, Turns::None)?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     fs::write(project.join("facts.stderr"), stderr.as_bytes())?;
     let facts = survey_facts(&stderr);

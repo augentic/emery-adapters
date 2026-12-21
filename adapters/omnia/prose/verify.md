@@ -9,6 +9,7 @@ Run the checks. Answer one result per check, as one JSON object, the verdict.
   You cannot change it: this call has no tool that writes it, and the engine refuses the verdict when a tracked file differs after the turn.
   A repair is not yours. A check that would need one is failed.
 - **The assignment** — the operations, the kept records, and the proposed specification, design, and contracts, as the build had them. The brief lists each obligation a check must judge.
+  The kept records are those the proposal leaves as they were that must still stand: on the target's first build, every one; on a build that edits a contract, each requirement the contract applies to and every decision.
 
 The shell runs the checks and nothing else. Nothing outside `$WORKSPACE` is reachable.
 
@@ -42,13 +43,16 @@ The checks are slow and the turn has one budget: run each once.
 Then answer one check per obligation the brief lists, each read from what those runs printed or from the tree:
 
 - **A scenario of an added, changed, or kept requirement:** its test under `crates/<stem>/tests/` passed on the `cargo test --workspace` run.
-  The test sits under the requirement's `// REQ-NNN` comment or an `#[ignore = "REQ-NNN scenario <n>: .."]` line, `<n>` the scenario's 1-based place.
+  The test sits under the `// REQ-NNN <subject>: SCN-NNN` comment naming the requirement and the scenario's id, or an `#[ignore = "REQ-NNN SCN-NNN: .."]` line.
   Quote its `test .. ok` line. A scenario whose test is missing, ignored, or failed is failed.
   Where the lint, the guest build, or the formatter failed, a scenario check of a stem that step names is failed too, with that step's output.
+- **A scenario the brief lists against a contract:** the same check, and the test's assertions also show the definition of that contract, as the proposed contract holds it. Read the test and quote the assertion. The check names the contract in `contracts`. A test that passed but asserts the old definition, or none of it, is failed.
 - **A retired requirement:** its code is gone. `grep -rn 'REQ-NNN' crates src` names nothing, and the route or message it served is registered by no `handlers()`.
   Quote what `grep` printed; anything standing for it is failed.
-- **A decision:** the code of each requirement its words reach follows it. Read the module and quote the import or call that shows it, or the line that contradicts it.
+- **A decision**, added, changed, or kept: the code of each requirement its words reach follows it. Read the module and quote the import or call that shows it, or the line that contradicts it.
 - **A contract:** the code of each requirement it applies to honours its definition exactly. Read the module and quote the route, field, or format that shows it, or the line that contradicts it.
+  Where the definition holds more than reading the code and running the tests can show, such as a table of every value or a format no test parses, the check is `unsupported`: say in `output` what you cannot check.
+  It stands only where each scenario the brief lists against the contract has a passing check naming it.
 
 ## Verdict
 
@@ -56,34 +60,55 @@ Answer with one JSON object holding `checks`, one entry per check, and nothing e
 
 - `name` — the check, for a person to read.
 - `obligation` — the id it judges, `REQ-NNN`, `ADR-NNN`, or `CON-NNN`.
-- `scenario` — the 1-based scenario it exercises, for a scenario check; omitted otherwise.
+- `scenario` — the id of the scenario it exercises, `SCN-NNN`, for a scenario check; omitted otherwise.
+- `contracts` — the ids of the contracts it shows the requirement honours: each contract the brief lists the scenario against. Omitted where it names none.
 - `command` — the command you ran.
-- `status` — `passed` or `failed` as the command's own outcome showed, `skipped` when you did not run it.
+- `status` — `passed` or `failed` as the command's own outcome showed, `skipped` when you did not run it, `unsupported` for a contract you could not judge.
 - `output` — the tail of what it printed: the test's line, the first error lines of `cargo`, or what `grep` found.
 
 ## Worked example
 
-An assignment adding `REQ-030` with two scenarios and retiring `REQ-012`.
-The first scenario's test passed; the second's failed; the retired requirement's code is gone:
+An assignment adding `REQ-030` with two scenarios, changing the contract `CON-004` that applies to it and to the kept `REQ-031`, and retiring `REQ-012`.
+The brief lists every scenario of both requirements against `CON-004`, and `CON-004` itself.
+The contract's definition is a table of every currency's rounding, which no test exercises whole.
+The first scenario's test passed; the second's failed; the kept requirement's test passed; the retired requirement's code is gone:
 
 ```json
 {
   "checks": [
     {
-      "name": "REQ-030 scenario 1: an order is read by its id",
+      "name": "REQ-030 SCN-001: an order is read by its id",
       "obligation": "REQ-030",
-      "scenario": 1,
+      "scenario": "SCN-001",
+      "contracts": ["CON-004"],
       "command": "cargo test --workspace",
       "status": "passed",
-      "output": "test an_order_is_read_by_its_id_030 ... ok"
+      "output": "test an_order_is_read_by_its_id_030 ... ok\ncrates/orders/tests/orders.rs:41: assert_eq!(body[\"total\"], \"12.50\");"
     },
     {
-      "name": "REQ-030 scenario 2: an unknown order is not found",
+      "name": "REQ-030 SCN-002: an unknown order is not found",
       "obligation": "REQ-030",
-      "scenario": 2,
+      "scenario": "SCN-002",
+      "contracts": ["CON-004"],
       "command": "cargo test --workspace",
       "status": "failed",
       "output": "test an_unknown_order_is_requested_030 ... FAILED: expected 404, got 200"
+    },
+    {
+      "name": "REQ-031 SCN-001: an order's total is rounded for its currency",
+      "obligation": "REQ-031",
+      "scenario": "SCN-001",
+      "contracts": ["CON-004"],
+      "command": "cargo test --workspace",
+      "status": "passed",
+      "output": "test a_yen_total_is_rounded_031 ... ok\ncrates/orders/tests/orders.rs:66: assert_eq!(body[\"total\"], \"1250\");"
+    },
+    {
+      "name": "CON-004 the rounding table",
+      "obligation": "CON-004",
+      "command": "grep -n 'Currency::' crates/orders/src/orders.rs",
+      "status": "unsupported",
+      "output": "The table names 31 currencies; the tests exercise USD and JPY, and the other 29 rows cannot be checked against the code by reading it."
     },
     {
       "name": "REQ-012 orders.export is gone",

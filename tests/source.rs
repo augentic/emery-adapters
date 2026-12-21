@@ -122,18 +122,23 @@ impl Shipped {
         model
     }
 
-    // The `contract` claims the adapter joins by its own reading: over the
+    // The `endpoint` claims the adapter joins by its own reading: over the
     // workspace, one per surface with a trigger — the surface's id, the
     // extra the trigger is carried as and the trigger as the SDK spells it,
     // the anchor of its registration — and no other; over `inline`, none,
-    // since a value is never surveyed.
-    async fn contracts(
+    // since a value is never surveyed. A trigger is evidence of what the
+    // source serves, so the survey joins no `contract` binding a build to it.
+    async fn endpoints(
         &self, project: &Scratch, inline: &str, triggered: &[(&str, &str, &str, &str)],
         model: ScriptedModel,
     ) -> ScriptedModel {
         let evidence = self.accepted(Input::Workspace(project), &model).await;
         check_evidence(&evidence);
         assert_eq!(triggers(&evidence), triggered, "the surfaces with a trigger, and no other");
+        assert!(
+            evidence.claims.iter().all(|claim| claim.kind != ClaimKind::Contract),
+            "a trigger states no contract"
+        );
 
         let evidence = self.accepted(Input::Value(inline), &model).await;
         check_evidence(&evidence);
@@ -231,20 +236,20 @@ fn declared(evidence: &Evidence) -> Vec<&str> {
     names
 }
 
-// The `contract` claims' ids, the extra each carries its trigger as with the
+// The `endpoint` claims' ids, the extra each carries its trigger as with the
 // trigger, and anchors, sorted by id.
 fn triggers(evidence: &Evidence) -> Vec<(&str, &str, &str, &str)> {
     let mut triggers: Vec<(&str, &str, &str, &str)> = evidence
         .claims
         .iter()
-        .filter(|claim| claim.kind == ClaimKind::Contract)
+        .filter(|claim| claim.kind == ClaimKind::Endpoint)
         .map(|claim| {
-            let id = claim.id.as_deref().expect("a contract carries its surface's id");
-            let (key, value) = ["route", "message"]
+            let id = claim.id.as_deref().expect("an endpoint carries its surface's id");
+            let (key, value) = [Claim::ROUTE, Claim::MESSAGE]
                 .into_iter()
                 .find_map(|key| Some((key, claim.extras.get(key)?.as_str()?)))
-                .expect("a contract carries its trigger");
-            let path = claim.path.as_deref().expect("a contract is anchored at its surface");
+                .expect("an endpoint carries its trigger");
+            let path = claim.path.as_deref().expect("an endpoint is anchored at its surface");
             (id, key, value, path)
         })
         .collect();

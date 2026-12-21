@@ -1,8 +1,8 @@
 //! Runs two amendments of a seeded target through publication, repair and retry.
 //!
-//! Each amendment is specified once. Builds of the first use independent
-//! copies of its proposal. A broken rename, retry and rerun share one copy
-//! of the second proposal per repetition.
+//! Each amendment is opened and reviewed once. Builds of the first use
+//! independent copies of its proposal. A broken rename, retry and rerun
+//! share one copy of the second proposal per repetition.
 
 mod arms;
 mod attempts;
@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{fs, io};
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use self::attempts::Attempts;
@@ -27,6 +26,7 @@ use self::oracle::Oracle;
 use self::repository::{CandidateReading, Repository};
 use crate::build::{Build, Candidate, failure};
 use crate::case::{Arm, CONTROL, Case, Change, Journey, PROPOSAL, SECOND, Second};
+use crate::change::{self, Approved, Review};
 use crate::run::tail;
 use crate::stage::{copy_tree, git, sources, toml_escaped};
 use crate::{Settings, Turns, emery};
@@ -58,9 +58,10 @@ struct Observation {
     candidates: Vec<CandidateReading>,
 }
 
-#[derive(Deserialize)]
+// The change a phase opened, the proposal its review approved, the base it
+// resolves against, and what it adds, changes, or retires.
 struct Staged {
-    proposal: String,
+    approved: Approved,
     base: String,
     changes: Vec<Change>,
 }
@@ -69,7 +70,8 @@ struct Proposal {
     project: PathBuf,
     base: String,
     staged: Result<Staged, String>,
-    amendment: Option<String>,
+    // the review `show change` printed, as pretty JSON
+    review: Option<String>,
 }
 
 #[derive(Default)]
@@ -157,7 +159,7 @@ impl Walk<'_> {
             if let Some((from, result)) = from {
                 let project = self.copy(&from.project, SECOND)?;
                 let intent = format!("{}={}", rename.source, rename.intent);
-                let next = self.specify(project, &["specify", "-d", &intent], result.to_owned())?;
+                let next = self.open(project, &["change", "-d", &intent], result.to_owned())?;
                 let builds = if let Ok(staged) = &next.staged {
                     let round = Round {
                         walk: self,
@@ -220,63 +222,81 @@ impl Walk<'_> {
         git(&project, &["add", "-A"])?;
         git(&project, &["commit", "--quiet", "-m", "Order export before the amendment"])?;
         let seed = git(&project, &["rev-parse", "HEAD"])?;
-        self.specify(project, &["specify", "--config", &format!("{CHANGES}/first.toml")], seed)
+        self.open(project, &["change", "--config", &format!("{CHANGES}/first.toml")], seed)
     }
 
-    fn specify(&self, project: PathBuf, args: &[&str], base: String) -> io::Result<Proposal> {
-        let (settings, rust_log) = (self.settings, &self.rust_log);
-        let rung = settings.ladder[0];
-        let output = emery(&project, settings, rust_log, rung, args, Turns::Live)?;
-        keep(&project, "specify", &output)?;
-        let mut staged = Staged::read(&output, &base);
-        let mut amendment = None;
-        if staged.is_ok() {
-            let shown =
-                emery(&project, settings, rust_log, rung, &["show", "amendment"], Turns::None)?;
-            keep(&project, "amendment", &shown)?;
-            match serde_json::from_slice::<Value>(&shown.stdout) {
-                Ok(value) if shown.status.success() => {
-                    amendment = Some(serde_json::to_string_pretty(&value)?);
-                }
-                _ => {
-                    staged = Err(format!(
-                        "cannot read the staged amendment: {}",
-                        tail(&String::from_utf8_lossy(&shown.stderr))
-                    ));
-                }
-            }
-        }
+    // One `emery change` over `project`, then the review of the change it
+    // opened, whose proposal every build of the phase names.
+    fn open(&self, project: PathBuf, args: &[&str], base: String) -> io::Result<Proposal> {
+        let settings = self.settings;
+        let output =
+            emery(&project, settings, &self.rust_log, settings.ladder[0], args, Turns::Live)?;
+        keep(&project, "change", &output)?;
+        let (staged, review) = match refused(&output, "change") {
+            Some(refusal) => (Err(refusal), None),
+            None => self.review(&project, &output.stdout, &base)?,
+        };
         Ok(Proposal {
             project,
             base,
             staged,
-            amendment,
+            review,
         })
+    }
+
+    // The review of the change an `emery change` envelope opened, as the
+    // phase's proposal and the review printed whole.
+    fn review(
+        &self, project: &Path, opened: &[u8], base: &str,
+    ) -> io::Result<(Result<Staged, String>, Option<String>)> {
+        let Some(number) = change::opened(opened) else {
+            return Ok((Err("`change` opened no change".to_owned()), None));
+        };
+        let rung = self.settings.ladder[0];
+        let shown = change::show(project, self.settings, &self.rust_log, rung, number)?;
+        keep(project, "review", &shown)?;
+        if let Some(refusal) = refused(&shown, "show change") {
+            return Ok((Err(refusal), None));
+        }
+        let value: Value = serde_json::from_slice(&shown.stdout)?;
+        let review = serde_json::to_string_pretty(&value)?;
+        Ok((Staged::decode(number, &shown.stdout, base), Some(review)))
     }
 }
 
-impl Staged {
-    fn read(output: &std::process::Output, base: &str) -> Result<Self, String> {
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(failure(&stderr).map_or_else(
-                || format!("specify failed: {}", tail(&stderr).trim()),
-                |failure| format!("`{}`: {}", failure.code, failure.message),
-            ));
-        }
-        Self::decode(&output.stdout, base)
+// Why `command` failed, from the failure envelope among its log lines; none
+// where it exited successfully.
+fn refused(output: &std::process::Output, command: &str) -> Option<String> {
+    if output.status.success() {
+        return None;
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Some(failure(&stderr).map_or_else(
+        || format!("`{command}` failed: {}", tail(&stderr).trim()),
+        |failure| format!("`{}`: {}", failure.code, failure.message),
+    ))
+}
 
-    fn decode(stdout: &[u8], base: &str) -> Result<Self, String> {
-        let staged: Self = serde_json::from_slice(stdout)
-            .map_err(|error| format!("specify staged no readable proposal: {error}"))?;
-        if staged.proposal.trim().is_empty() || staged.changes.is_empty() {
-            return Err("specify staged no proposal".into());
+impl Staged {
+    // The phase's proposal as the review of change `change` shows it, which
+    // must resolve against `base`.
+    fn decode(change: u64, stdout: &[u8], base: &str) -> Result<Self, String> {
+        let review = Review::decode(change, stdout)?;
+        let document = &review.document;
+        let changes: Vec<Change> = serde_json::from_value(document["changes"].clone())
+            .map_err(|error| format!("the review of change {change} lists no changes: {error}"))?;
+        if changes.is_empty() {
+            return Err(format!("the review of change {change} changes nothing"));
         }
-        if staged.base != base {
-            return Err(format!("specify used base `{}`, not `{base}`", staged.base));
+        let reviewed = document["base"].as_str().unwrap_or_default();
+        if reviewed != base {
+            return Err(format!("change {change} resolves against `{reviewed}`, not `{base}`"));
         }
-        Ok(staged)
+        Ok(Self {
+            approved: review.approved,
+            base: base.to_owned(),
+            changes,
+        })
     }
 }
 
@@ -363,14 +383,10 @@ impl Round<'_> {
             _ => Turns::Live,
         };
         let started = Instant::now();
-        let output = emery(
-            &step.project,
-            settings,
-            &self.walk.rust_log,
-            settings.build_rung,
-            &["build"],
-            turns,
-        )?;
+        let command = self.staged.approved.build();
+        let args: Vec<&str> = command.iter().map(String::as_str).collect();
+        let output =
+            emery(&step.project, settings, &self.walk.rust_log, settings.build_rung, &args, turns)?;
         let wall = started.elapsed();
         keep(&step.project, step.log, &output)?;
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -430,8 +446,8 @@ impl Round<'_> {
 }
 
 fn named_candidate(build: &Build) -> Option<String> {
-    if let Some(out) = &build.envelope {
-        return out["candidate"].as_str().map(str::to_owned);
+    if build.envelope.is_some() {
+        return build.published().map(str::to_owned);
     }
     Candidate::named(Path::new("."), &build.failure.as_ref()?.message).map(|c| c.commit)
 }

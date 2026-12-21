@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use emery_sdk::spec::{Requirement, Scenario, Specification};
+use emery_sdk::spec::{Contract, Requirement, Scenario, Specification};
 use emery_sdk::survey::Inventory;
 use emery_sdk::target::{Assignment, Operation, Report, Verdict};
 use emery_sdk::{ClaimKind, Doc, Evidence, Lexicon, RUNTIME, body, check};
@@ -63,46 +63,78 @@ fn target_corpus(docs: &[Doc], crate_dir: &str) {
     );
 }
 
-// The assignment a worked verdict judges: each requirement it names added,
-// with as many scenarios as its checks number.
+// The assignment a worked verdict judges: each record it names added, a
+// requirement holding the scenarios its checks name, and a contract applying
+// to each requirement whose check names it.
 fn judged_by(verdict: &Verdict) -> Assignment {
     let mut requirements: Vec<Requirement> = Vec::new();
+    let mut contracts: Vec<Contract> = Vec::new();
     for check in &verdict.checks {
-        let scenarios = check.scenario.map_or(0, |n| usize::try_from(n).expect("a small number"));
-        match requirements.iter_mut().find(|requirement| requirement.id == check.obligation) {
-            Some(requirement) => {
-                while requirement.scenarios.len() < scenarios {
-                    requirement.scenarios.push(worked_scenario(requirement.scenarios.len() + 1));
-                }
-            }
-            None => requirements.push(Requirement {
+        if check.obligation.starts_with("CON-") {
+            contract_of(&mut contracts, &check.obligation);
+            continue;
+        }
+        let index = requirements.iter().position(|held| held.id == check.obligation);
+        let index = index.unwrap_or_else(|| {
+            requirements.push(Requirement {
                 id: check.obligation.clone(),
                 subject: "orders.worked".to_owned(),
                 statement: "The worked example's requirement.".to_owned(),
-                scenarios: (1..=scenarios).map(worked_scenario).collect(),
-            }),
+                scenarios: Vec::new(),
+            });
+            requirements.len() - 1
+        });
+        let requirement = &mut requirements[index];
+        if let Some(id) = &check.scenario
+            && !requirement.scenarios.iter().any(|held| &held.id == id)
+        {
+            requirement.scenarios.push(worked_scenario(id));
+        }
+        for id in &check.contracts {
+            let contract = contract_of(&mut contracts, id);
+            if !contract.requirements.contains(&check.obligation) {
+                contract.requirements.push(check.obligation.clone());
+            }
         }
     }
+    let operations = requirements
+        .iter()
+        .map(|requirement| &requirement.id)
+        .chain(contracts.iter().map(|contract| &contract.id))
+        .map(|id| Operation::Add { id: id.clone() })
+        .collect();
     Assignment {
         proposal: "worked".to_owned(),
         base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-        operations: requirements
-            .iter()
-            .map(|requirement| Operation::Add {
-                id: requirement.id.clone(),
-            })
-            .collect(),
+        operations,
         keep: Vec::new(),
         specification: Specification {
             requirements,
+            contracts,
             ..Specification::default()
         },
     }
 }
 
-fn worked_scenario(number: usize) -> Scenario {
+// The contract `id` among `contracts`, added applying to nothing yet where
+// it is not.
+fn contract_of<'c>(contracts: &'c mut Vec<Contract>, id: &str) -> &'c mut Contract {
+    let index = contracts.iter().position(|held| held.id == id).unwrap_or_else(|| {
+        contracts.push(Contract {
+            id: id.to_owned(),
+            name: "The worked example's contract".to_owned(),
+            description: "What the worked example honours.".to_owned(),
+            requirements: Vec::new(),
+            content: "The worked definition.".to_owned(),
+        });
+        contracts.len() - 1
+    });
+    &mut contracts[index]
+}
+
+fn worked_scenario(id: &str) -> Scenario {
     Scenario {
-        id: format!("SCN-{number:03}"),
+        id: id.to_owned(),
         name: "Run the worked example".to_owned(),
         given: Vec::new(),
         when: "the worked example runs".to_owned(),
