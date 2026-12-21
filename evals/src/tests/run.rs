@@ -5,7 +5,47 @@ use emery_sdk::{ClaimKind, Lexicon};
 
 use super::{accepted_line, cited, completion, requirement, run_from, spec};
 use crate::grade::identifier;
-use crate::run::{Landing, ShellUse, Writes, completions};
+use crate::run::{Landing, ShellUse, Writes, cited as reviewed, completions};
+
+// A review lists its citations once, each naming its record as the saved
+// request holds it: an addition by its placeholder, which `numbered` maps to
+// the permanent id the proposed specification shows.
+#[test]
+fn review_citations() {
+    let document = serde_json::json!({
+        "spec": {"requirements": [
+            {"id": "REQ-002", "subject": "orders.export-json", "statement": "Exports JSON."},
+            {"id": "REQ-006", "subject": "orders.schedule", "statement": "Exports daily."},
+            {"id": "REQ-007", "subject": "orders.audit", "statement": "Audits exports."},
+        ]},
+        "contracts": {"contracts": [{"id": "CON-003"}]},
+        "numbered": {"REQ-NEW-1": "REQ-006"},
+        "citations": [
+            {"record-id": "REQ-002", "source": "code", "claim": "orders.export", "path": "src/a.ts#L2"},
+            {"record-id": "REQ-NEW-1", "source": "docs", "claim": "orders.daily", "path": "orders.md#L3"},
+            {"record-id": "CON-003", "source": "docs", "claim": "orders.response", "path": "orders.md#L9"},
+            {"record-id": "REQ-002", "source": "docs", "claim": "orders.json", "path": "orders.md#L5"},
+        ],
+    });
+
+    let spec = reviewed(&document);
+
+    let sources: Vec<&serde_json::Value> =
+        spec["requirements"].as_array().unwrap().iter().map(|r| &r["sources"]).collect();
+    assert_eq!(
+        sources,
+        [
+            &serde_json::json!([
+                cited("code", "orders.export", "src/a.ts#L2"),
+                cited("docs", "orders.json", "orders.md#L5")
+            ]),
+            &serde_json::json!([cited("docs", "orders.daily", "orders.md#L3")]),
+            &serde_json::json!([]),
+        ]
+    );
+    assert_eq!(spec["requirements"][1]["body"], serde_json::json!(["Exports daily."]));
+    assert_eq!(spec["contracts"], serde_json::json!([{"id": "CON-003"}]));
+}
 
 #[test]
 fn run_outcomes() {

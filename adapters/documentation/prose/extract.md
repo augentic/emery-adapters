@@ -21,6 +21,7 @@ Closed for this adapter:
 | `criterion` | `criterion` | An acceptance criterion the docs list (often under "Acceptance:" or a bullet list under a requirement). |
 | `decision` | `decision` | Quote each design or product decision, technology prescription, or choice of interface shape (field name or type, wire or file format, encoding) verbatim. |
 | `retire` | `statement` | A passage that withdraws a behaviour — deprecates, removes, or states it no longer applies — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as the passage states it. |
+| `contract` | `content`, `requirements` | A definition the docs spell out whole and require a replacement to honour exactly — a schema, a message's fields, a table of codes — copied verbatim into `content`, with the ids of the `requirement` claims it applies to. |
 | `section` | (free-form) | A bounded prose section worth carrying into synthesis verbatim when no finer-grained claim fits. |
 
 Other claim kinds are out of scope for this adapter. Ids, `path` anchors, and the gate follow [claims.md](claims.md); derive each id from the docs' own noun phrases (`password-reset.expiry`).
@@ -38,13 +39,15 @@ Quote a passage that fixes an interface's shape as a `decision`, even outside a 
 - **Outcome:** `An expired link is refused with 410.` is a `requirement`. The status code alone calls for no `decision`.
 - **Named feature:** a format that only names a behaviour the service already offers fixes no shape. `The PDF invoice download is withdrawn.` is a `retire` and `The XML price feed stays as it is.` a `requirement`, each keeping the feature's name as the docs spell it, and neither is a `decision`.
 
+A `contract` is rarer than a shape `decision`: emit one only where the docs give the definition itself, such as a fenced schema or a table, and say a replacement must keep it exactly. Over the tree, its `path` cites the lines `content` is copied from, character for character. An inline value has no file, so there it carries no `path` and `content` is copied from the value itself. Its `requirements` list the `requirement` ids this seam claims for the behaviour it governs, `[]` only for a definition the whole system keeps. A sentence naming a field or a format stays a `decision`, and a definition the docs only describe is no `contract` at all. [claims.md](claims.md) holds the rest of the rule.
+
 A requirement's statement is the rule whole. A sentence that qualifies the one before it — which cases succeed, which are refused, a value or a threshold — is part of that requirement's statement, however many sentences the paragraph spends on it: never a second requirement under the same stem, and never a criterion, which is what the docs list beneath the rule, not what they state in its own paragraph. Cut the statement at its first sentence and the condition that tells this source from another is lost to reconciliation, which compares statements alone.
 
 Lead every id with the domain noun of the subject this seam documents (`password-reset.…`, `orders.…`), never with a file or directory name; where the message gives a subject the id its claims lead with (`returns.late-returns`), lead with that, and put what tells the claim apart after it (`returns.late-returns.grace-period`). Other parts of the same tree are mined by other calls and joined with this one; two calls that name one requirement with reworded statements manufacture a conflict, so scope ids to the subject at hand and state each requirement once, where the docs state it.
 
 ## Anchors
 
-A claim anchors at the lines that state it, never at a heading, which introduces a subject and states nothing. A `requirement` anchors at the paragraph, list item, table row, step, or quotation that states the rule; cite the span of the statement, `#L10-L13` for a paragraph of four lines, `#L15` for one item. A `criterion` anchors at the item that lists it, a `decision` where the document records it, a `retire` at the passage that withdraws, and the anchor rule changes no claim's kind: the kinds above decide that. A rule a heading announces and a paragraph beneath it states anchors at the paragraph.
+A claim anchors at the lines that state it, never at a heading, which introduces a subject and states nothing. A `requirement` anchors at the paragraph, list item, table row, step, or quotation that states the rule; cite the span of the statement, `#L10-L13` for a paragraph of four lines, `#L15` for one item. A `criterion` anchors at the item that lists it, a `decision` where the document records it, a `retire` at the passage that withdraws, a `contract` at the lines its definition is copied from, and the anchor rule changes no claim's kind: the kinds above decide that. A rule a heading announces and a paragraph beneath it states anchors at the paragraph.
 
 ## Output
 
@@ -56,7 +59,8 @@ Return one JSON object matching the claims schema the request carries:
     { "kind": "requirement", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<n>", "statement": "..." },
     { "kind": "criterion", "id": "<requirement-id>.<suffix>", "path": "<relative-path>#L<n>", "criterion": "..." },
     { "kind": "decision", "path": "<relative-path>#L<n>", "decision": "..." },
-    { "kind": "retire", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<n>", "statement": "..." }
+    { "kind": "retire", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<n>", "statement": "..." },
+    { "kind": "contract", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<start>-L<end>", "content": "<the definition, verbatim>", "requirements": ["<requirement-id>"] }
   ]
 }
 ```
@@ -118,4 +122,4 @@ The second paragraph is one requirement: its second sentence states the conditio
 - `$SOURCE_DIR` is read-only; never attempt to read or write outside it.
 - When the message lists the documents to mine, mine those and no others: a document beside them belongs to another call, and mining it twice manufactures conflicts.
 - Skip the [skip roots](claims.md#skip-roots) every adapter shares wherever they appear in the tree.
-- Never emit claim kinds outside `{requirement, criterion, decision, retire, section}` from this adapter. Behaviour kinds (`excerpt`/`type`/`call`) belong to code source adapters.
+- Never emit claim kinds outside `{requirement, criterion, decision, retire, contract, section}` from this adapter. Behaviour kinds (`excerpt`/`type`/`call`) belong to code source adapters.

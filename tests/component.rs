@@ -33,7 +33,7 @@ const OMNIA_HANDLER_FILLED: &str = r#"    let CreateInput {} = input;
     let _ = omnia_sdk::keyvalue::default().await?.read("orders").await?;
     Ok(Json(CreateOutput {}))
 "#;
-const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 SCN-001: unfilled"]
 async fn an_order_is_placed_with_it() {
     let runtime = boot(backends().await).await;
     let request = Request::post("/orders")
@@ -43,7 +43,7 @@ async fn an_order_is_placed_with_it() {
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 scenario 1: arrange, act, assert")
+    todo!("REQ-001 SCN-001: arrange, act, assert")
 }
 "#;
 const OMNIA_TEST_FILLED: &str = r"async fn an_order_is_placed_with_it() {
@@ -53,7 +53,7 @@ const OMNIA_TEST_FILLED: &str = r"async fn an_order_is_placed_with_it() {
 // The verdict meeting the driver's first assignment: the one scenario of
 // `REQ-001`, the decision, and the contract fixing its route.
 const PASSED: &str = r#"{"checks": [
-    {"name": "REQ-001 scenario 1", "obligation": "REQ-001", "scenario": 1, "command": "true", "status": "passed", "output": ""},
+    {"name": "REQ-001 SCN-001", "obligation": "REQ-001", "scenario": "SCN-001", "contracts": ["CON-001"], "command": "true", "status": "passed", "output": ""},
     {"name": "ADR-001 is followed", "obligation": "ADR-001", "command": "true", "status": "passed", "output": ""},
     {"name": "CON-001 is honoured", "obligation": "CON-001", "command": "true", "status": "passed", "output": ""}
 ]}"#;
@@ -313,7 +313,7 @@ async fn emery_node() {
         File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
         File::new(
             "test/orders.test.ts",
-            "test(\"REQ-001 scenario 1: an order placed with an item is answered\", () => {});\n",
+            "test(\"REQ-001 SCN-001: an order placed with an item is answered\", () => {});\n",
         ),
     ]);
     let model = ScriptedModel::answering([REPORT, PASSED]).calling(0, [written]);
@@ -422,7 +422,7 @@ async fn emery_omnia_amended() {
         ),
         Edit::new(
             "crates/orders/tests/orders.rs",
-            "REQ-001 scenario 1: arrange, act, assert",
+            "REQ-001 SCN-001: arrange, act, assert",
             OMNIA_TEST_FILLED.trim_end(),
         ),
     ]);
@@ -434,12 +434,12 @@ async fn emery_omnia_amended() {
         ),
         Edit::new(
             "crates/orders/tests/orders.rs",
-            "REQ-002 scenario 1: arrange, act, assert",
+            "REQ-002 SCN-001: arrange, act, assert",
             "async fn an_order_is_read_by_its_id() {\n    assert_eq!(2 + 2, 4);\n}",
         ),
     ]);
     let second_report = r#"{"covered": ["REQ-002"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
-    let second_passed = r#"{"checks": [{"name": "REQ-002 scenario 1", "obligation": "REQ-002", "scenario": 1, "command": "true", "status": "passed", "output": ""}, {"name": "CON-002 is honoured", "obligation": "CON-002", "command": "true", "status": "passed", "output": ""}]}"#;
+    let second_passed = r#"{"checks": [{"name": "REQ-002 SCN-001", "obligation": "REQ-002", "scenario": "SCN-001", "contracts": ["CON-002"], "command": "true", "status": "passed", "output": ""}, {"name": "ADR-001 is followed", "obligation": "ADR-001", "command": "true", "status": "passed", "output": ""}, {"name": "CON-002 is honoured", "obligation": "CON-002", "command": "true", "status": "passed", "output": ""}]}"#;
     let model = ScriptedModel::answering([OMNIA_REPORT, PASSED, second_report, second_passed])
         .calling(0, [first_edits])
         .calling(2, [second_edits]);

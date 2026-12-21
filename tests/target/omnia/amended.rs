@@ -73,19 +73,19 @@ pub fn count() -> Result<()> {
         "the held module is extended byte for byte with the second build's route, handler, and \
          function"
     );
-    let appended_test = r#"// REQ-002 orders.list: scenario 1
+    let appended_test = r#"// REQ-002 orders.list: SCN-001
 //   Given an order 42
 //   When GET /orders is called
 //   Then the orders are answered
 #[tokio::test]
-#[ignore = "REQ-002 scenario 1: unfilled"]
+#[ignore = "REQ-002 SCN-001: unfilled"]
 async fn get_orders_is_called() {
     let runtime = boot(backends().await).await;
     let request = Request::get("/orders").body(Bytes::new()).expect("request");
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-002 scenario 1: arrange, act, assert")
+    todo!("REQ-002 SCN-001: arrange, act, assert")
 }
 "#;
     let expected_tests = format!("{}\n\n{appended_test}", held_tests.trim_end());
@@ -106,7 +106,7 @@ async fn get_orders_is_called() {
         "2. The function `count` in `crates/orders/src/orders.rs`, key `REQ-003 orders.count: \
          the behaviour`",
         "3. The test `get_orders_is_called` in `crates/orders/tests/orders.rs`, key `REQ-002 \
-         scenario 1: arrange, act, assert`",
+         SCN-001: arrange, act, assert`",
     ] {
         assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
     }

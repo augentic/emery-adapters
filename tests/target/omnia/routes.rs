@@ -115,7 +115,7 @@ async fn routes_unspecified() {
     }
     let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in
-        ["#[ignore = \"REQ-001 scenario 1: unfilled\"]\n", "    let backends = backends().await;\n"]
+        ["#[ignore = \"REQ-001 SCN-001: unfilled\"]\n", "    let backends = backends().await;\n"]
     {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");
     }

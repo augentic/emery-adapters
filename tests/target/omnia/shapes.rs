@@ -479,10 +479,10 @@ async fn shared_route() {
     assert_eq!(module.matches("const ORDERS_ID").count(), 1, "one constant per path: {module}");
     let tests = text(&project, "crates/orders/tests/orders.rs");
     for carried in [
-        "#[ignore = \"REQ-001 scenario 1: unfilled\"]\nasync fn the_route_is_called() {",
-        "#[ignore = \"REQ-002 scenario 1: unfilled\"]\nasync fn \
+        "#[ignore = \"REQ-001 SCN-001: unfilled\"]\nasync fn the_route_is_called() {",
+        "#[ignore = \"REQ-002 SCN-001: unfilled\"]\nasync fn \
          the_route_is_called_002() {",
-        "#[ignore = \"REQ-003 scenario 1: unfilled\"]\nasync fn \
+        "#[ignore = \"REQ-003 SCN-001: unfilled\"]\nasync fn \
          the_route_is_called_003() {",
     ] {
         assert!(tests.contains(carried), "the tests carry `{carried}`: {tests}");

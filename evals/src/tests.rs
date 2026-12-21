@@ -38,6 +38,7 @@ fn run_from(exit: Option<i32>, stderr: &str, spec: Option<Value>) -> Run {
         completions: completions(stderr),
         surveyed: surveyed(stderr),
         unreached: unreached(stderr),
+        approved: None,
         spec,
         design: None,
         dead: None,

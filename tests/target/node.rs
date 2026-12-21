@@ -1,4 +1,4 @@
-use emery_sdk::spec::{Decision, Requirement, Scenario, Specification};
+use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::{Assignment, Item, Operation};
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Scratch, ScriptedModel};
@@ -102,9 +102,9 @@ export const ROUTES = [
 const ORDERS_TEST: &str = "\
 import { test } from \"node:test\";
 
-test(\"REQ-002 scenario 1: the JSON export carries the visible orders and their count\", () => {});
-test(\"REQ-002 scenario 2: the JSON export counts zero orders\", () => {});
-test(\"REQ-003 scenario 1: a denied operator reads no orders\", () => {});
+test(\"REQ-002 SCN-001: the JSON export carries the visible orders and their count\", () => {});
+test(\"REQ-002 SCN-002: the JSON export counts zero orders\", () => {});
+test(\"REQ-003 SCN-001: a denied operator reads no orders\", () => {});
 ";
 
 // The first build keeps `REQ-003`, which its tests must name by scenario too:
@@ -120,7 +120,7 @@ async fn first_build() {
     let report =
         r#"{"covered": ["REQ-003"], "written": ["src/orders/index.ts", "test/orders.test.ts"]}"#;
     let untitled = "test(\"REQ-003: deny the export before reading orders\", () => {});\n";
-    let titled = "test(\"REQ-003 scenario 1: a denied operator reads no orders\", () => {});\n";
+    let titled = "test(\"REQ-003 SCN-001: a denied operator reads no orders\", () => {});\n";
     let model = ScriptedModel::answering([report, report])
         .calling(
             0,
@@ -135,7 +135,8 @@ async fn first_build() {
     model.assert_exhausted();
 
     let correction = correction(&model);
-    let untested = "`REQ-003` scenario 1 has no test titled `REQ-003 scenario 1: <what it shows>`";
+    let untested =
+        "`REQ-003` scenario `SCN-001` has no test titled `REQ-003 SCN-001: <what it shows>`";
     assert!(correction.contains(untested), "the correction names the kept scenario: {correction}");
 }
 
@@ -186,7 +187,7 @@ async fn verify_untested() {
     let project = orders_tree(EXPORTS);
     project.write(
         "test/orders.test.ts",
-        ORDERS_TEST.replace("REQ-002 scenario 2: the JSON export counts zero orders", "zero"),
+        ORDERS_TEST.replace("REQ-002 SCN-002: the JSON export counts zero orders", "zero"),
     );
     let assignment = Assignment {
         operations: vec![Operation::Change {
@@ -196,7 +197,8 @@ async fn verify_untested() {
     };
 
     let error = verify_refused(&project, assignment).await;
-    let untested = "`REQ-002` scenario 2 has no test titled `REQ-002 scenario 2: <what it shows>`";
+    let untested =
+        "`REQ-002` scenario `SCN-002` has no test titled `REQ-002 SCN-002: <what it shows>`";
     assert!(error.contains(untested), "the refusal names the untested scenario: {error}");
 }
 
@@ -208,11 +210,11 @@ async fn verify_unrun() {
     project.write(
         "test/orders.test.ts",
         ORDERS_TEST.replace(
-            "test(\"REQ-002 scenario 2: the JSON export counts zero orders\", () => {});",
-            "// REQ-002 scenario 2: the JSON export counts zero orders",
+            "test(\"REQ-002 SCN-002: the JSON export counts zero orders\", () => {});",
+            "// REQ-002 SCN-002: the JSON export counts zero orders",
         ),
     );
-    project.write("test/counts.ts", "test(\"REQ-002 scenario 2: counted elsewhere\", () => {});\n");
+    project.write("test/counts.ts", "test(\"REQ-002 SCN-002: counted elsewhere\", () => {});\n");
     let assignment = Assignment {
         operations: vec![Operation::Change {
             old: Item::Requirement(json_export(vec![scenario("they receive their orders")])),
@@ -221,8 +223,50 @@ async fn verify_unrun() {
     };
 
     let error = verify_refused(&project, assignment).await;
-    let untested = "`REQ-002` scenario 2 has no test titled `REQ-002 scenario 2: <what it shows>`";
+    let untested =
+        "`REQ-002` scenario `SCN-002` has no test titled `REQ-002 SCN-002: <what it shows>`";
     assert!(error.contains(untested), "the refusal names the unrun scenario: {error}");
+}
+
+// A contract edit keeps the requirement the contract applies to and every
+// decision, and judges each kept scenario against the contract. The kept
+// scenarios are `SCN-002` and `SCN-004`, left after earlier withdrawals, so
+// a test titled by a scenario's place in its requirement is no test of it.
+#[tokio::test]
+async fn contract_checks() {
+    let project = scratch();
+    project.write("src/orders/index.ts", EXPORTS);
+    project.write(
+        "test/orders.test.ts",
+        "import { test } from \"node:test\";\n\n\
+         test(\"REQ-002 SCN-002: the JSON export carries the visible orders and their count\", \
+         () => {});\n\
+         test(\"REQ-002 SCN-004: the JSON export counts zero orders\", () => {});\n",
+    );
+    let mut assignment = order_export();
+    let scenarios = &mut assignment.specification.requirements[0].scenarios;
+    scenarios[0].id = "SCN-002".to_owned();
+    scenarios[1].id = "SCN-004".to_owned();
+    assignment.specification.contracts =
+        vec![export_response("An object with an `orders` array and an integer `orderCount`.")];
+    assignment.operations = vec![Operation::Change {
+        old: Item::Contract(export_response("An object with an `orders` array.")),
+    }];
+    assignment.keep = vec!["REQ-002".to_owned(), "ADR-001".to_owned()];
+
+    NODE.contract_checked(&project, assignment, "CON-001").await;
+}
+
+// The JSON export's response contract, applying to `REQ-002`, whose
+// definition is `content`.
+fn export_response(content: &str) -> Contract {
+    Contract {
+        id: "CON-001".to_owned(),
+        name: "JSON order export response".to_owned(),
+        description: "What the JSON export answers.".to_owned(),
+        requirements: vec!["REQ-002".to_owned()],
+        content: content.to_owned(),
+    }
 }
 
 // One verify of `assignment` over `project` answering a verdict that passes

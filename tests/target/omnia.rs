@@ -13,6 +13,8 @@ mod shapes;
 #[path = "omnia/topics.rs"]
 mod topics;
 
+use emery_sdk::target::{Item, Operation};
+
 use super::{Edit, OMNIA, Scenario, Scratch, ScriptedModel, Work, scratch, text, work_for};
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
@@ -26,7 +28,7 @@ const OMNIA_HANDLER_FILLED: &str = r#"    let _ = (&id, common::topic::ORDER_PLA
     let _ = omnia_sdk::keyvalue::default().await?.read("orders.42").await?;
     Ok(Json(ReadOutput {}))
 "#;
-const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 scenario 1: unfilled"]
+const OMNIA_TEST_MARKER: &str = r#"#[ignore = "REQ-001 SCN-001: unfilled"]
 async fn get_orders_42_is_called() {
     let id = "<id>";
     let runtime = boot(backends().await).await;
@@ -34,7 +36,7 @@ async fn get_orders_42_is_called() {
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 scenario 1: arrange, act, assert")
+    todo!("REQ-001 SCN-001: arrange, act, assert")
 }
 "#;
 const OMNIA_TEST_FILLED: &str = r#"async fn get_orders_42_is_called() {
@@ -261,12 +263,12 @@ async fn call<B: Provides<WasiHttp>>(
     (status, body)
 }
 
-// REQ-001 orders.read: scenario 1
+// REQ-001 orders.read: SCN-001
 //   Given an order 42
 //   When GET /orders/42 is called
 //   Then the order is answered
 #[tokio::test]
-#[ignore = "REQ-001 scenario 1: unfilled"]
+#[ignore = "REQ-001 SCN-001: unfilled"]
 async fn get_orders_42_is_called() {
     let id = "<id>";
     let runtime = boot(backends().await).await;
@@ -274,7 +276,7 @@ async fn get_orders_42_is_called() {
     let (status, body) = call(&runtime, request).await;
     runtime.shutdown();
     let _ = (&status, &body);
-    todo!("REQ-001 scenario 1: arrange, act, assert")
+    todo!("REQ-001 SCN-001: arrange, act, assert")
 }
 "#;
 const OMNIA_FUNCTION_MODULE: &str = r#"//! The behaviour of the `orders` stem.
@@ -291,6 +293,50 @@ pub fn get_id_return_order() -> Result<()> {
     todo!("REQ-001 orders.get-id.return-order: the behaviour")
 }
 "#;
+
+// A contract edit keeps the requirement it applies to and judges each of
+// its scenarios against the contract. The scenarios are `SCN-002` and
+// `SCN-004`, left after earlier withdrawals: the scaffold lays each test
+// under its own id, and the verdict names the contract on each.
+#[tokio::test]
+async fn contract_checks() {
+    let project = omnia_tree().await;
+    let mut work = omnia_work();
+    work.requirements[0].scenarios.push(scenario(
+        &[],
+        "GET /orders/7 is called",
+        "no order is found",
+    ));
+    let mut assignment = work.assignment();
+    let scenarios = &mut assignment.specification.requirements[0].scenarios;
+    scenarios[0].id = "SCN-002".to_owned();
+    scenarios[1].id = "SCN-004".to_owned();
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
+    OMNIA
+        .build_assignment(&project, &model, assignment.clone())
+        .await
+        .expect("a turn filling nothing");
+    model.assert_exhausted();
+
+    let tests = text(&project, "crates/orders/tests/orders.rs");
+    for laid in [
+        "// REQ-001 orders.read: SCN-002\n",
+        "#[ignore = \"REQ-001 SCN-002: unfilled\"]\n",
+        "todo!(\"REQ-001 SCN-004: arrange, act, assert\")",
+    ] {
+        assert!(tests.contains(laid), "the scaffold lays `{laid}`:\n{tests}");
+    }
+
+    let old = assignment.specification.contracts[0].clone();
+    assignment.specification.contracts[0]
+        .content
+        .push_str("\nAnswers the order as `{ \"id\": <id>, \"total\": <cents> }`.");
+    assignment.operations = vec![Operation::Change {
+        old: Item::Contract(old),
+    }];
+    assignment.keep = vec!["REQ-001".to_owned()];
+    OMNIA.contract_checked(&project, assignment, "CON-001").await;
+}
 
 // A contracted route unmentioned in the statement, proving routes come from contracts alone.
 fn omnia_work() -> Work {

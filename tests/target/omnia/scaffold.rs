@@ -273,7 +273,7 @@ fn assert_scaffold_brief(brief: &str) {
 ```rust
 {OMNIA_HANDLER_MARKER}```
 
-2. The test `get_orders_42_is_called` in `crates/orders/tests/orders.rs`, key `REQ-001 scenario 1: arrange, act, assert`: replace this block with the filled test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the act as laid, and the assertions the scenario states.
+2. The test `get_orders_42_is_called` in `crates/orders/tests/orders.rs`, key `REQ-001 SCN-001: arrange, act, assert`: replace this block with the filled test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the act as laid, and the assertions the scenario states.
 
 ```rust
 {OMNIA_TEST_MARKER}```
@@ -423,7 +423,7 @@ async fn scaffold_keyed() {
                 ),
                 Edit::new(
                     "crates/orders/tests/orders.rs",
-                    "REQ-001 scenario 1: arrange, act, assert",
+                    "REQ-001 SCN-001: arrange, act, assert",
                     OMNIA_TEST_FILLED.trim_end(),
                 ),
             ]),

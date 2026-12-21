@@ -15,7 +15,7 @@ use std::path::Path;
 use emery_sdk::Error;
 use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::{
-    Assignment, Metadata, Operation, Report, TargetAdapter, Verdict, capability,
+    Assignment, Metadata, Operation, Report, Status, TargetAdapter, Verdict, capability,
 };
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Lent, Scratch, ScriptedModel, scratch};
@@ -202,6 +202,51 @@ impl Shipped {
         project
     }
 
+    // One verify of `assignment` over `project`, which edits the contract
+    // `contract` and keeps what it applies to, answering a verdict that names
+    // the contract on each scenario judged against it and reports the
+    // contract's own check `unsupported`. The adapter's check accepts the
+    // tree, and the verdict comes back whole and meets the assignment.
+    async fn contract_checked(&self, project: &Scratch, assignment: Assignment, contract: &str) {
+        let answer = contract_judged(&assignment, Some(contract));
+        let model = ScriptedModel::answering([answer.as_str()]);
+
+        let verdict = self
+            .verify_assignment(project, &model, assignment.clone())
+            .await
+            .expect("the verdict is accepted over the tree");
+        model.assert_exhausted();
+
+        let findings = verdict.findings(&assignment);
+        assert!(findings.is_empty(), "verdict gate findings:\n{}", findings.join("\n"));
+        assert_eq!(verdict.failures(&assignment), [], "the verdict meets the assignment");
+        let against: Vec<_> = assignment
+            .judged()
+            .into_iter()
+            .filter(|judged| judged.contract == Some(contract))
+            .map(|judged| (judged.id, judged.scenario))
+            .collect();
+        assert!(!against.is_empty(), "the assignment judges a scenario against `{contract}`");
+        for (id, scenario) in against {
+            assert!(
+                verdict.checks.iter().any(|check| check.obligation == id
+                    && check.scenario.as_deref() == scenario
+                    && check.contracts.iter().any(|named| named == contract)),
+                "a check of `{id}` {scenario:?} names `{contract}`"
+            );
+        }
+        let own: Vec<_> =
+            verdict.checks.iter().filter(|check| check.obligation == contract).collect();
+        assert!(
+            matches!(own.as_slice(), [check] if check.status == Status::Unsupported
+                && check.output == UNSUPPORTED),
+            "the contract's own check is `unsupported` and says what it cannot check: {own:?}"
+        );
+        let seen = model.seen();
+        assert_eq!(seen.len(), 1, "one verify turn");
+        self.assert_turn(&seen[0], "verify.md");
+    }
+
     // One verify of `work` over `project`, answering `failed`: a verdict
     // whose check failed is the adapter's answer, carried whole to the
     // caller, which decides it unmet.
@@ -355,20 +400,37 @@ fn numbered(mut requirement: Requirement) -> Requirement {
     requirement
 }
 
+// What a contract's own `unsupported` check says it cannot check.
+const UNSUPPORTED: &str = "the tests read the fields their scenarios name, not every field the \
+                           definition's response holds";
+
 // The verdict meeting `assignment`: one passing check per obligation it
-// judges.
+// judges, naming the contract it is judged against.
 fn passed(assignment: &Assignment) -> String {
+    contract_judged(assignment, None)
+}
+
+// The verdict meeting `assignment` as `passed` does, except that the check of
+// the contract `unsupported` names is `unsupported`, saying what it cannot
+// check, with every scenario judged against that contract passing.
+fn contract_judged(assignment: &Assignment, unsupported: Option<&str>) -> String {
     let checks: Vec<serde_json::Value> = assignment
         .judged()
         .into_iter()
         .map(|judged| {
+            let (status, output) = if unsupported == Some(judged.id) {
+                ("unsupported", UNSUPPORTED)
+            } else {
+                ("passed", "")
+            };
             serde_json::json!({
                 "name": judged.to_string(),
                 "obligation": judged.id,
                 "scenario": judged.scenario,
+                "contracts": judged.contract.into_iter().collect::<Vec<_>>(),
                 "command": "cargo test --workspace",
-                "status": "passed",
-                "output": "",
+                "status": status,
+                "output": output,
             })
         })
         .collect();

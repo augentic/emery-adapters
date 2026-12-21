@@ -55,7 +55,7 @@ pub struct Expected {
     // whose recorded fixtures the built guest is driven through
     pub reference: Option<String>,
     // an amendment of a seeded target, built by the target adapter and by
-    // each wrong-build arm, in place of the specify runs graded above
+    // each wrong-build arm, in place of the change runs graded above
     pub journey: Option<Journey>,
 }
 
@@ -163,7 +163,7 @@ impl Amendment {
 }
 
 // The second amendment: `intent` bound to the configured source `source`
-// by `specify -d`, from the first amendment's result. Its proposal holds
+// by `change -d`, from the first amendment's result. Its proposal holds
 // `changes` and `field` as the first's does, and `arm` is the wrong build
 // that must stay refused through the engine's repair before the shipped
 // adapter's retry publishes.
@@ -471,8 +471,8 @@ impl Behaviour {
 const CONFLICT: &str = "conflict";
 const UNRESOLVED: &str = "proposal-unresolved";
 
-// What one `specify` run made of its sources: a proposal staged and read
-// back, a refusal under the engine's recovery code, or a failure that staged
+// What one `change` run made of its sources: a proposal opened and reviewed,
+// a refusal under the engine's recovery code, or a failure that opened
 // nothing and named no code, a killed run's among them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome<'a> {

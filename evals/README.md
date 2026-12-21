@@ -78,8 +78,8 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 | `EMERY_BIN` | `../emery/target/release/emery` | Path to the `emery` binary. If the filename stem is `emery-dev` (compiled with `--features genai`), the runner automatically switches to `omnia-genai` environment variables (`GENAI_*`) and records the `genai` backend in the scorecard header. |
 | `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
 | `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
-| `EVAL_RUNS` | `3` | Number of `emery specify` runs per case (3 runs distinguish stable output from single-run variance), and of builds of each variant of a [journey](#a-journey-case-journey). |
-| `EVAL_LADDER` | `600/120,1200/240,2400/480` | Comma-separated timeout/inactivity rungs (`CURSOR_TIMEOUT_SECS/CURSOR_INACTIVITY_SECS`, or `GENAI_TIMEOUT_SECS/GENAI_SHELL_TIMEOUT_SECS` under `emery-dev`) that `emery specify` climbs on timeout. |
+| `EVAL_RUNS` | `3` | Number of `emery change` runs per case (3 runs distinguish stable output from single-run variance), and of builds of each variant of a [journey](#a-journey-case-journey). |
+| `EVAL_LADDER` | `600/120,1200/240,2400/480` | Comma-separated timeout/inactivity rungs (`CURSOR_TIMEOUT_SECS/CURSOR_INACTIVITY_SECS`, or `GENAI_TIMEOUT_SECS/GENAI_SHELL_TIMEOUT_SECS` under `emery-dev`) that `emery change` climbs on timeout. |
 | `EVAL_BUILD_RUNG` | `1200/240` | Fixed timeout/inactivity rung used for `emery build`. Under `emery-dev`, the second number caps individual shell commands (`cargo`), so raise it (e.g., `1200/1200`) if cold builds time out. |
 | `CURSOR_MODEL` / `GENAI_MODEL` | `auto` / `gpt-5.5` | Model identifier recorded in the scorecard header. Pin an explicit model before comparing two runs. |
 | `CURSOR_MAX_TOOL_CALLS` | unset (`128` in backend) | Maximum tool calls (`write_files`, `edit_files`, shell, reference reads) allowed per turn. Recorded in the scorecard header when set, along with `GENAI_MAX_*` knobs under `emery-dev`. |
@@ -88,8 +88,8 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 ### What a run does
 
 1. **Staging (`target/eval/<card>/<case>/`):** `<card>` is the UTC timestamp of the invocation. For each case, the runner copies the fixture files into a clean project directory (stripping `__pycache__`, virtual environments, tool caches, and `*.egg-info`), installs the required `.wasm` adapters into `~/.emery/adapters/` as `eval:<adapter>@<version>` (`eval_<adapter>@<version>.wasm`), and writes an `emery.toml` pointing to those `eval:` references.
-2. **Target per run:** Every `specify` proposes for a target, so before run `N` the runner writes a `[target]` table naming `run-N` and `eval:<target>@<version>` (`--target`, `node` by default) with no `repository`. Each run proposes for a new target of its own. `specify` loads no target adapter, so its component is staged only under `--build`.
-3. **Execution:** Runs `emery specify` `EVAL_RUNS` times and reads each staged proposal back through `emery show amendment --format json`, saved as `run-N.amendment.json`. Each requirement is graded with the citations the proposal records for it.
+2. **Target per run:** Every `change` opens a change to a target, so before run `N` the runner writes a `[target]` table naming `run-N` and `eval:<target>@<version>` (`--target`, `node` by default) with no `repository`. Each run proposes for a new target of its own. `change` loads no target adapter, so its component is staged only under `--build`.
+3. **Execution:** Runs `emery change --config emery.toml` `EVAL_RUNS` times. Each run that opens a numbered change is reviewed through `emery show change <number> --format json`, saved as `run-N.review.json`, whose `revision` is the proposal a build names. Each requirement is graded with the citations the review lists for it, an addition's placeholder mapped to its permanent ID through `numbered`. A change the review cannot resolve is graded as the refusal it answers.
 4. **Failure handling:**
    - **Timeout or inactivity:** Automatically retries one rung higher on `EVAL_LADDER`.
    - **Backend refusal before any claim is accepted (`bad_gateway`):** Retries once at the same rung and saves the failed log as `run-N.dead.stderr`.
@@ -108,7 +108,7 @@ Recommended quick smoke-test subsets:
 
 ### Survey facts without a model turn (`--facts`)
 
-Passing `--facts [case|adapter..]` stages the selected cases and invokes `emery specify` with `CURSOR_API_KEY` removed (or `GENAI_ENDPOINT` pointed at a closed local port under `emery-dev`). The adapter parses the codebase, logs the deterministic survey facts it would send to the model (bootstrap, route registrations, decorators, exports, and manifests, or Markdown outlines for `documentation`), and exits immediately before spending any model turn.
+Passing `--facts [case|adapter..]` stages the selected cases and invokes `emery change` with `CURSOR_API_KEY` removed (or `GENAI_ENDPOINT` pointed at a closed local port under `emery-dev`). The adapter parses the codebase, logs the deterministic survey facts it would send to the model (bootstrap, route registrations, decorators, exports, and manifests, or Markdown outlines for `documentation`), and exits immediately before spending any model turn.
 
 The extracted facts are printed to stdout and saved to `target/eval/facts/<case>/facts.md` (and to `run-N.facts.md` during full evaluation runs). Use `--facts` to author new `expected.toml` files or verify parser and keep-list changes in seconds.
 
@@ -116,12 +116,12 @@ The extracted facts are printed to stdout and saved to `target/eval/facts/<case>
 
 ## Building the proposal
 
-Passing `--build [--target <node|omnia>] [case|adapter..]` extends each `emery specify` run that staged a proposal with one `emery build` of it through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/).
+Passing `--build [--target <node|omnia>] [case|adapter..]` extends each run whose review showed a proposal with one `emery build` of that proposal through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/).
 
 ### How `--build` stages and runs
 
 1. **Isolated target per run:** Run `N` proposes for its own new target `run-N`, so its build starts from an empty tree.
-2. **Build (`emery build`):** `emery build --config emery.toml` cuts a working copy beneath `.emery/vcs/worktrees/` at the first commit `emery specify` made in the target's repository, `.emery/vcs/repos/run-N`, and runs `Task::Init` there (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed specification under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
+2. **Build (`emery build`):** `emery build --change <number> --proposal <id> --config emery.toml`, the ID the review's `revision`, cuts a working copy beneath `.emery/vcs/worktrees/` at the first commit `emery change` made in the target's repository, `.emery/vcs/repos/run-N`, and runs `Task::Init` there (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed specification under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
 3. **What stands after:** A build whose verdict passes publishes the candidate to the result branch `emery/run-N` in `.emery/vcs/repos/run-N`, which the envelope names as `repository`, and removes only its working copies. A failed verification publishes nothing; its failure envelope names the candidate, its repository, and any working copy left for inspection.
 
 ### Toolchain requirements and worker grants
@@ -163,7 +163,7 @@ The host checks run over every candidate its repository still holds, whether the
 
 ### A journey case (`[journey]`)
 
-A case whose `expected.toml` carries a `[journey]` table amends a target that already holds code and a pair, twice, rather than specifying a new one three times. It runs under `--build` through `node` alone, and replaces the specify runs for that case. Under other flags, a journey the command names is refused, and one that an adapter's name or no name selects is skipped with a notice:
+A case whose `expected.toml` carries a `[journey]` table amends a target that already holds code and a pair, twice, rather than opening changes to a new one three times. It runs under `--build` through `node` alone, and replaces the ordinary change runs for that case. Under other flags, a journey the command names is refused, and one that an adapter's name or no name selects is skipped with a notice:
 
 ```toml
 [journey]
@@ -177,7 +177,7 @@ changes = ["retire REQ-001", "change REQ-002", "change ADR-001"]  # exactly what
 field = "orderCount"                         # the count's name, in the decision and the response
 count_requirement = "REQ-002"                # optional: the requirement that must describe the count
 
-[journey.second]                             # optional: `specify -d <source>=<intent>` from the first result
+[journey.second]                             # optional: `change -d <source>=<intent>` from the first result
 source = "intent"
 intent = "Rename the integer JSON export count from orderCount to exportedCount. …"
 changes = ["change ADR-001"]
@@ -194,10 +194,10 @@ instruction = "evals/cases/order-export/arms/csv-live.md"  # appended to `build.
 names = ["REQ-001"]                                        # the refusal names one of these
 ```
 
-Each amendment is specified once. Each variant builds an independent copy of that proposal on each of `EVAL_RUNS` repetitions (3 by default). This separates variation in the build from variation in the specification:
+Each amendment is opened as a numbered change and reviewed once. Each variant builds an independent copy of that proposal on each of `EVAL_RUNS` repetitions (3 by default). This separates variation in the build from variation in the specification:
 
-1. **The first amendment.** The runner seeds a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` are committed as the seed. That `emery.toml` names the target and, for the second amendment, a `[[source]]` of `source`'s adapter with no input. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery specify --config .scratch/changes/first.toml` and `emery show amendment` there. Each run then copies that project whole, Git and engine state included, to `control-<n>/` and `<arm>-<n>/`, and runs `emery build`.
-2. **The second amendment.** The runner copies the first `control-<n>` that published to `second/` and runs `emery specify -d <source>=<intent>` there, from the first result. Each run copies that proposal to `<arm>-<n>/` for `second.arm` and builds it. In the same project, the shipped adapter then builds the same proposal again (the retry), and, where the retry published, once more (the rerun). The rerun runs with no backend key, so a build it should not dispatch fails at its first turn.
+1. **The first amendment.** The runner seeds a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` are committed as the seed. That `emery.toml` names the target and, for the second amendment, a `[[source]]` of `source`'s adapter with no input. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery change --config .scratch/changes/first.toml` there, then `emery show change <number>` for the change it opened. Each run then copies that project whole, Git and engine state included, the change store among it, to `control-<n>/` and `<arm>-<n>/`, and runs `emery build --change <number> --proposal <id>`, the ID the review's `revision`.
+2. **The second amendment.** The runner copies the first `control-<n>` that published to `second/` and runs `emery change -d <source>=<intent>` there, from the first result, then reviews the change it opened. Each run copies that proposal to `<arm>-<n>/` for `second.arm` and builds it. In the same project, the shipped adapter then builds the same change and proposal again (the retry), which publishes since the failed verification left the change open, and, where the retry published, once more (the rerun), which finds the change completed and its delivery on the result branch. The rerun runs with no backend key, so a build it should not dispatch fails at its first turn.
 
 The control and retry use the shipped component (`EMERY_NODE_WASM`). Each experimental variant (arm) uses `node` rebuilt with its `instruction` appended to `adapters/node/prose/build.md`. The runner builds it from a snapshot of this tree, uncommitted changes included, in a detached worktree under `target/eval/arms/`. The verify turn can read `build.md` through its reference tools.
 
@@ -205,11 +205,11 @@ An arm asks the model to repeat the same fault on repair. That instruction is no
 
 An arm's name is kebab-case, unique across both amendments, and none of `control`, `proposal`, `second`, `worktree`, or `target`, the directories the runner makes. `EVAL_ARMS=csv-live,wrong-count` selects the first amendment's arms, and `EVAL_ARMS=` runs its control alone. The second amendment's arm always runs when its proposal stages, since the retry builds in its project.
 
-Each build's logs sit beside its project as `<project>.build.*`, `<project>.retry.*`, and `<project>.rerun.*`, and each proposal's as `<project>.specify.*` and `<project>.amendment.*`, since a file in the checkout would leave it unsealed for the build.
+Each build's logs sit beside its project as `<project>.build.*`, `<project>.retry.*`, and `<project>.rerun.*`, and each proposal's as `<project>.change.*` and `<project>.review.*`, since a file in the checkout would leave it unsealed for the build.
 
-The card's `## <case> — journey` section opens with a table of every build, then gives each amendment's staged `changes` against `changes` and the amendment it printed. It then reads each build back by commit:
+The card's `## <case> — journey` section opens with a table of every build, then gives each amendment's change number, proposal and reviewed `changes` against `changes`, and the review it printed. It then reads each build back by commit:
 
-- the command's exit status and its envelope or refusal. The proposal id and base must match `specify` throughout the run;
+- the command's exit status and its envelope or refusal. The change number, proposal ID and base must match the review throughout the run;
 - the engine and SDK traces. A repair warning is not a second attempt. The SDK must dispatch the repair with as many failures as the first verdict reported. The runner checks the warning's failed checks, both commit ids, their `Emery-Proposal` trailers, `Emery-Attempt: 2` on the repair and the final verification outcome. Leave the default `RUST_LOG` in place or include both `emery_engine=debug` and `emery_sdk=trace`;
 - every candidate's parents, the tip of `emery/<name>`, and the refs and their reflogs before and after the command;
 - whether the checkout still stands on the seed, clean;
@@ -329,7 +329,7 @@ ollama pull qwen3-coder:30b
 OLLAMA_CONTEXT_LENGTH=131072 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 \
   OLLAMA_KEEP_ALIVE=-1 OLLAMA_NUM_PARALLEL=1 ollama serve
 
-# In a second shell, specify and build through emery-dev
+# In a second shell, open, review and build through emery-dev
 EMERY_BIN=../emery/target/release/emery-dev GENAI_MODEL=qwen3-coder:30b GENAI_ENDPOINT=http://127.0.0.1:11434/ \
   EVAL_RUNS=1 EVAL_BUILD_RUNG=7200/600 GENAI_MAX_ROUNDS=64 GENAI_MAX_CANDIDATES=3 \
   cargo run -p evals -- --build --target omnia express-orders
@@ -490,7 +490,7 @@ Each run writes a Markdown scorecard to `target/eval/<card>.md` and per-run arti
 | `stems` | `exact`, or the list of missed (`-`) and invented (`+`) stems (points to mount resolution or bootstrap rules). |
 | `surfaces` | `matched/expected ~restemmed +extra`. Grades the survey turn (`survey.md` and `survey/surface.rs`). |
 | `behaviours` | For multi-source cases: `met/expected`, plus `~k` split requirements and `!k` wrong merges across distinct behaviors. |
-| `added` / `changed` / `retired` | The records the staged proposal adds, changes, and retires, from the `specify` envelope's change list. A new target's proposal adds alone. |
+| `added` / `changed` / `retired` | The records the change adds, changes, and retires, from the `change` envelope's change list. A new target's proposal adds alone. |
 | `decisions` | The proposed design's decisions. |
 | `mechanism` | `named/cited`: Requirements whose statement mentions source-platform code identifiers (decorators, classes, calls) rather than platform-neutral behavior. |
 | `leaks` | Count of technology names from `emery_sdk::Lexicon` appearing in accepted `requirement`/`criterion` claims or the proposal's statements and scenarios. Expected to be `0`. |

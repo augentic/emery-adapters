@@ -151,16 +151,16 @@ impl Stem {
                 });
                 Act::Call
             };
-            for (number, scenario) in (1..).zip(&requirement.scenarios) {
+            for scenario in &requirement.scenarios {
                 let title = scenario_title(&scenario.when);
+                let named = format!("{} {}", requirement.id, scenario.id);
                 self.scenarios.push(Test {
                     name: namespaces.tests.reserve(&snake(&title), &suffix),
                     id: requirement.id.clone(),
                     subject: requirement.subject.clone(),
-                    number,
                     scenario: scenario.clone(),
-                    ignore: format!("{} scenario {number}: unfilled", requirement.id),
-                    marker: format!("{} scenario {number}: arrange, act, assert", requirement.id),
+                    ignore: format!("{named}: unfilled"),
+                    marker: format!("{named}: arrange, act, assert"),
                     act: act.clone(),
                 });
             }

@@ -344,7 +344,7 @@ impl Holders {
 }
 
 // A requirement cites a behaviour when one of its citations — a source and
-// the `path` the claim anchors at, as `emery show amendment` carries them —
+// the `path` the claim anchors at, as `emery show change` carries them —
 // is from the source of one of the behaviour's claims and is held to
 // its anchor's lines (`held`); it covers one through a criterion
 // (`Run::covers`). The split and wrong-merge counts read the citations alone;
@@ -589,7 +589,7 @@ fn camel_case(name: &str) -> bool {
 }
 
 // A requirement's citations that anchor somewhere: the source and the parsed
-// `path`, as `emery show amendment` spells them.
+// `path`, as `emery show change` spells them.
 pub fn citations(requirement: &Value) -> impl Iterator<Item = (&str, Anchor<'_>)> {
     requirement["sources"].as_array().into_iter().flatten().filter_map(|cited| {
         let source = cited["source"].as_str()?;

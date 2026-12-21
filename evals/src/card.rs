@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter, Write as _};
 use emery_sdk::ClaimKind;
 use serde_json::Value;
 
-use crate::build::{Build, Host, Missing};
+use crate::build::{Build, Host, Missing, strings};
 use crate::grade::{Attempt, Behaviours, Report, SourceGrade, citations, cited_alike, stem};
 use crate::run::Run;
 use crate::{Backend, Rung, Settings};
@@ -21,7 +21,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
         .collect();
     let built = if settings.build {
         format!(
-            " · each staged proposal built through `{}` at {} (`EVAL_BUILD_RUNG`)",
+            " · each reviewed proposal built through `{}` at {} (`EVAL_BUILD_RUNG`)",
             settings.target.name(),
             settings.build_rung
         )
@@ -440,10 +440,17 @@ fn build_findings(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
     }
     for check in build.checks() {
         let scenario =
-            check["scenario"].as_u64().map_or_else(String::new, |n| format!(" scenario {n}"));
+            check["scenario"].as_str().map_or_else(String::new, |id| format!(" scenario `{id}`"));
+        let contracts: Vec<String> =
+            strings(&check["contracts"]).iter().map(|id| format!("`{id}`")).collect();
+        let against = if contracts.is_empty() {
+            String::new()
+        } else {
+            format!(" against {}", contracts.join(", "))
+        };
         writeln!(
             f,
-            "- check `{}` of {}{scenario}: {}",
+            "- check `{}` of {}{scenario}{against}: {}",
             check["name"].as_str().unwrap_or(""),
             check["obligation"].as_str().unwrap_or("?"),
             check["status"].as_str().unwrap_or("?"),
@@ -486,14 +493,13 @@ fn build_ending(f: &mut Formatter<'_>, build: &Build) -> fmt::Result {
     let exit = build.exit.map_or_else(|| "killed".to_owned(), |code| format!("exit {code}"));
     match (&build.failure, build.exit) {
         (_, Some(0)) => {
-            let envelope = build.envelope.as_ref();
-            let candidate = envelope.and_then(|out| out["candidate"].as_str()).unwrap_or("");
+            let result = build.published().unwrap_or("");
             let (covered, all) = build.covered();
             writeln!(
                 f,
-                "\nBuild: covered {covered}/{all} in {}s; candidate `{}`, {} checks passed",
+                "\nBuild: covered {covered}/{all} in {}s; result `{}`, {} checks",
                 build.wall.as_secs(),
-                short(candidate),
+                short(result),
                 build.checks().len(),
             )
         }
@@ -724,7 +730,7 @@ fn pairwise<'r, T: Ord>(
 // `pairwise` shape: the pairs the engine's re-mine diff would match — the
 // same stem and a cited `path` in common, one to one, the pair sharing the
 // most anchors first — over the requirements the two proposals hold together,
-// read from the citations `emery show amendment` carries.
+// read from the citations `emery show change` carries.
 fn anchored(f: &mut Formatter<'_>, runs: &[&Run]) -> fmt::Result {
     let mut cells = Vec::new();
     for (left, first) in runs.iter().enumerate() {

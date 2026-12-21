@@ -1,9 +1,10 @@
 //! Live evaluation runner for shipped source and target adapters.
 //!
-//! Stages cases from `evals/cases/` under `target/eval/<card>/`, runs
-//! `emery specify` and, on `--build`, `emery build` of each proposal, and
-//! writes the graded scorecard to `target/eval/<card>.md`. See
-//! `evals/README.md` for flags.
+//! Stages cases from `evals/cases/` under `target/eval/<card>/`, opens a
+//! change with `emery change`, reviews it with `emery show change`, on
+//! `--build` runs `emery build` of the reviewed proposal, and writes the
+//! graded scorecard to `target/eval/<card>.md`. See `evals/README.md` for
+//! flags.
 
 #![expect(
     clippy::print_stdout,
@@ -21,6 +22,7 @@ use std::{env, fs, io};
 mod build;
 mod card;
 mod case;
+mod change;
 mod fidelity;
 mod grade;
 mod journey;
@@ -126,7 +128,7 @@ struct Settings {
     // every component the run stages: each adapter a selected case runs
     // under and, on `--build`, the target
     wasm: BTreeMap<String, PathBuf>,
-    // the target every run proposes for, which `specify` requires; a
+    // the target every run proposes for, which `change` requires; a
     // `--build` run builds each proposal through it
     target: Target,
     // whether each proposal is built
@@ -134,7 +136,7 @@ struct Settings {
     runs: usize,
     ladder: Vec<Rung>,
     // the one rung every `emery build` runs at, since a build's turn writes
-    // a tree and repairs its findings where a specify turn answers claims
+    // a tree and repairs its findings where a change turn answers claims
     build_rung: Rung,
     backend: Backend,
     model: String,
@@ -244,7 +246,7 @@ impl Settings {
     }
 
     // The reference a run's `[target]` names: the target's component staged
-    // where the run builds, else its name alone, since `specify` loads no
+    // where the run builds, else its name alone, since `change` loads no
     // target adapter.
     fn target_reference(&self) -> io::Result<String> {
         if self.build {

@@ -94,12 +94,12 @@ import assert from "node:assert/strict";
 
 import { createOrder } from "../src/orders/index.ts";
 
-test("REQ-001 scenario 1: an order with no items is refused", () => {
+test("REQ-001 SCN-001: an order with no items is refused", () => {
   assert.throws(() => createOrder("o-1", []), RangeError);
 });
 ```
 
-One `test` per acceptance scenario, named `<REQ-NNN> scenario <n>: <what it shows>` so the verification finds it by the requirement and the scenario's number, its `WHEN` the arrangement and its `THEN` the assertion. A test reaches the module through its `index.ts`, as any other module would.
+One `test` per acceptance scenario, named `<REQ-NNN> <SCN-NNN>: <what it shows>` so the verification finds it by the requirement and the scenario's id, its `WHEN` the arrangement and its `THEN` the assertion. A test reaches the module through its `index.ts`, as any other module would.
 
 A test drives an HTTP application through a server listening on port `0` and `fetch` against the port it took, closed when the test ends, never a hand-built socket or a call into the framework's request handling. A service the tree does not run — a database, a broker, a cache — is reached through a fake in place of its client, handed to the module in the test's arrangement, never a live connection: a client that retries a connection forever is a test that never ends.
 

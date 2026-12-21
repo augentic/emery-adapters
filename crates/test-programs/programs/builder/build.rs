@@ -123,10 +123,9 @@ fn first() -> Assignment {
 }
 
 // A later proposal over the first build's commit, adding a read beside the
-// create the tree already holds.
+// create the tree already holds. It adds a contract, so it keeps the decision.
 fn amended() -> Assignment {
-    let first = first();
-    let mut specification = first.specification.clone();
+    let mut specification = first().specification;
     specification.requirements.push(Requirement {
         id: "REQ-002".to_owned(),
         subject: "orders.read".to_owned(),
@@ -142,8 +141,8 @@ fn amended() -> Assignment {
         proposal: "proposal-2".to_owned(),
         base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         operations: ["REQ-002", "CON-002"].map(|id| Operation::Add { id: id.to_owned() }).into(),
+        keep: vec!["ADR-001".to_owned()],
         specification,
-        ..first
     }
 }
 
