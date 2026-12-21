@@ -258,7 +258,16 @@ impl Walk<'_> {
         if let Some(refusal) = refused(&shown, "show change") {
             return Ok((Err(refusal), None));
         }
-        let value: Value = serde_json::from_slice(&shown.stdout)?;
+        // an unreadable review fails the phase, which the card records
+        let value: Value = match serde_json::from_slice(&shown.stdout) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok((
+                    Err(format!("the review of change {number} is not JSON: {error}")),
+                    None,
+                ));
+            }
+        };
         let review = serde_json::to_string_pretty(&value)?;
         Ok((Staged::decode(number, &shown.stdout, base), Some(review)))
     }
