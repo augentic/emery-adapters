@@ -246,7 +246,7 @@ CURSOR_MODEL=composer-2.5 cargo run -p evals -- --build order-export
 A benchmark case in `evals/cases/<name>/expected.toml` can optionally specify a `reference` path. It names one of two kinds of directory, told apart by whether it holds an `oracle.toml`:
 
 - **A hand-written Omnia guest** implementing the same service beside its recorded fixtures (such as [`cases/train/reference`](cases/train/reference/)), which is both measured against the built tree and driven through it.
-  > **Stale reference note:** [`cases/train/reference`](cases/train/reference/) is currently stale — it remains vendored on `omnia` `0.36` rather than `0.39.0`, awaiting re-vendoring before its structural counts match the `0.39.0` layout (its recorded JSON fixtures under `crates/*/data/{static,replay}/` remain usable by the host fixture oracle).
+  > **Stale reference:** [`cases/train/reference`](cases/train/reference/) still uses Omnia 0.36. Its structural counts are not comparable to the Omnia 0.40 layout until the reference is re-vendored. The host fixture oracle can still use its recorded JSON fixtures under `crates/*/data/{static,replay}/`.
 - **A scenario oracle** (such as [`cases/express-orders/oracle`](cases/express-orders/oracle/)): the source service's behaviour recorded as HTTP scenarios under `oracle.toml`, driven through the built guest alone, with no reference guest to measure against.
 
 When you run `--build --target omnia` on a case with a reference, the runner adds a `## Reference comparison` section to `run-N.fidelity.md`. For a guest reference it covers two checks; for a scenario oracle, the third alone:

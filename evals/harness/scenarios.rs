@@ -17,8 +17,8 @@ use jiff::Timestamp;
 use omnia::SourceSpec;
 use omnia_test::host::{Backends, FixedIdentity, MatchedHttp, Sink, send};
 use omnia_wasi_sql::{
-    Connection as SqlConnection, Error as SqlError, Field, FutureResult, Row, SqlClient,
-    Statement as SqlStatement, Value as SqlValue,
+    Connection as SqlConnection, Error as SqlError, Field, FutureResult, Limits, ResultSet, Row,
+    SqlClient, Statement as SqlStatement, Value as SqlValue,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value as Sql, ValueRef};
@@ -110,33 +110,42 @@ impl Sqlite {
         conn.execute(sql, []).map_err(|error| anyhow!("{error} in `{sql}`"))
     }
 
-    fn select_rows(&self, query: &str, params: &[SqlValue]) -> AnyResult<Vec<Row>> {
+    fn select_rows(
+        &self, query: &str, params: &[SqlValue], limits: Limits,
+    ) -> AnyResult<ResultSet> {
         let sql = translate(query);
         let conn = self.connection()?;
-        let result: rusqlite::Result<Vec<Row>> = (|| {
-            let mut statement = conn.prepare(&sql)?;
-            let columns: Vec<Column> = statement
-                .columns()
-                .map(|column| Column {
-                    name: column.name().to_owned(),
-                    declared: column.decl_type().map(str::to_owned),
-                })
-                .collect();
-            let mut rows = statement.query(params_from_iter(params.iter().map(to_sql)))?;
-            let mut out: Vec<Row> = Vec::new();
-            while let Some(row) = rows.next()? {
-                let mut fields = Vec::with_capacity(columns.len());
-                for (index, column) in columns.iter().enumerate() {
-                    fields.push(Field {
-                        name: column.name.clone(),
-                        value: typed(row.get_ref(index)?, column.declared.as_deref()),
-                    });
-                }
-                out.push(Row { fields });
+        let failed = |error| self.failed(&sql, &error);
+        let mut statement = conn.prepare(&sql).map_err(failed)?;
+        let columns: Vec<Column> = statement
+            .columns()
+            .map(|column| Column {
+                name: column.name().to_owned(),
+                declared: column.decl_type().map(str::to_owned),
+            })
+            .collect();
+        let mut rows =
+            statement.query(params_from_iter(params.iter().map(to_sql))).map_err(failed)?;
+        let mut selected = Vec::new();
+        let mut remaining = limits.max_bytes;
+        while let Some(row) = rows.next().map_err(failed)? {
+            let mut fields = Vec::with_capacity(columns.len());
+            for (index, column) in columns.iter().enumerate() {
+                fields.push(Field {
+                    name: column.name.clone(),
+                    value: typed(row.get_ref(index).map_err(failed)?, column.declared.as_deref()),
+                });
             }
-            Ok(out)
-        })();
-        result.map_err(|error| self.failed(&sql, &error))
+            let row = Row { fields };
+            remaining = remaining.checked_sub(row.byte_size()).ok_or_else(|| {
+                SqlError::Invalid(format!("query result exceeds {} bytes", limits.max_bytes))
+            })?;
+            selected.push(row);
+        }
+        Ok(ResultSet {
+            columns: columns.into_iter().map(|column| column.name).collect(),
+            rows: selected,
+        })
     }
 
     fn exec_rows(&self, query: &str, params: &[SqlValue]) -> AnyResult<u64> {
@@ -179,8 +188,8 @@ impl SqlClient for Sqlite {
 }
 
 impl SqlConnection for Sqlite {
-    fn query(&self, sql: String, params: Vec<SqlValue>) -> FutureResult<Vec<Row>> {
-        Box::pin(ready(self.select_rows(&sql, &params)))
+    fn query(&self, sql: String, params: Vec<SqlValue>, limits: Limits) -> FutureResult<ResultSet> {
+        Box::pin(ready(self.select_rows(&sql, &params, limits)))
     }
 
     fn execute(&self, sql: String, params: Vec<SqlValue>) -> FutureResult<u64> {
@@ -531,6 +540,34 @@ impl Settings {
         }
         Upstream { http, seeded }
     }
+}
+
+#[tokio::test]
+async fn query_contract() {
+    let db = Sqlite::open_seeded("", &Map::new());
+    let empty = db
+        .query("SELECT 1 AS id, 'a' AS email WHERE false".into(), vec![], Limits::default())
+        .await
+        .expect("empty result");
+    assert_eq!(empty.columns, ["id", "email"]);
+    assert!(empty.rows.is_empty());
+
+    let row = Row {
+        fields: vec![Field {
+            name: "id".into(),
+            value: SqlValue::Int64(Some(1)),
+        }],
+    };
+    let limits = Limits {
+        max_bytes: row.byte_size(),
+    };
+    let one = db.query("SELECT 1 AS id".into(), vec![], limits).await.expect("exact fit");
+    assert_eq!(one.rows, [row]);
+    let error = db
+        .query("SELECT 1 AS id UNION ALL SELECT 2".into(), vec![], limits)
+        .await
+        .expect_err("two rows exceed the limit");
+    assert!(matches!(error.downcast_ref::<SqlError>(), Some(SqlError::Invalid(_))));
 }
 
 #[tokio::test]

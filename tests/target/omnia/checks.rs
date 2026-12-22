@@ -11,7 +11,7 @@ use crate::{
 };
 
 const FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "cargo test --workspace", "status": "failed", "output": "crates/orders/tests/orders.rs: `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"}]}"#;
-const PIN_EDITED: &str = "omnia-sdk = \"0.40.0\"\n";
+const PIN_EDITED: &str = "omnia-sdk = \"0.0.0\"\n";
 const PART: &str = r#"//! Reads orders.
 
 use axum::Json;
