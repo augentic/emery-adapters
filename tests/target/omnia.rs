@@ -64,7 +64,7 @@ const OMNIA_ROOT_LINE: &str = r"    Handlers::from([
 ";
 const OMNIA_PATH_CRATE_ANCHOR: &str = "omnia-sdk.workspace = true\n";
 const OMNIA_PATH_CRATE_LINE: &str = "orders = { path = \"crates/orders\" }\n";
-const OMNIA_PIN: &str = "omnia-sdk = \"0.39.0\"\n";
+const OMNIA_PIN: &str = "omnia-sdk = \"0.40.0\"\n";
 
 const OMNIA_MANIFEST: &str = r#"[package]
 name = "orders"

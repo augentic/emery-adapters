@@ -191,9 +191,9 @@ name = \"guest\"
 omnia-sdk.workspace = true
 [workspace.dependencies]
 jiff = { version = \"1\", features = [\"serde\"] }
-omnia = \"0.39.0\"
-omnia-sdk = \"0.39.0\"
-omnia-test = \"0.39.0\"
+omnia = \"0.40.0\"
+omnia-sdk = \"0.40.0\"
+omnia-test = \"0.40.0\"
 serde_json = \"1\"
 [target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]
 omnia = { workspace = true, optional = true }
@@ -215,7 +215,7 @@ serde_json.workspace = true
         "{additions}"
     );
     assert!(
-        additions.contains(".dev-dependencies.omnia-wasi-sql]\nversion = \"0.39.0\""),
+        additions.contains(".dev-dependencies.omnia-wasi-sql]\nversion = \"0.40.0\""),
         "{additions}"
     );
     assert!(!additions.contains("serde_json"), "{additions}");
@@ -232,7 +232,7 @@ serde_json.workspace = true
     let scenario = dev_dependency_additions(&manifest, HarnessKind::Scenarios).unwrap();
     assert!(
         scenario.contains(
-            ".dev-dependencies.rusqlite]\nversion = \"0.43\"\nfeatures = [\"bundled\", \
+            ".dev-dependencies.rusqlite]\nversion = \"0.44\"\nfeatures = [\"bundled\", \
                  \"column_decltype\", \"functions\"]\n"
         ),
         "{scenario}"
@@ -244,7 +244,7 @@ serde_json.workspace = true
 name = \"guest\"
 [dependencies]
 anyhow = \"1\"
-omnia-sdk = \"0.39.0\"
+omnia-sdk = \"0.40.0\"
 [dev-dependencies]
 tokio = \"1\"
 "

@@ -1,6 +1,6 @@
 # The omnia API
 
-The signatures a part compiles against, as `omnia-sdk` and `omnia-test` spell them at `0.39.0`, the version the [layout](layout.md)'s root manifest pins. Read them here rather than probing the crates through the shell: every path, generic, and bound below is the pin's.
+The signatures a part compiles against, as `omnia-sdk` and `omnia-test` spell them at `0.40.0`, the version the [layout](layout.md)'s root manifest pins. Read them here rather than probing the crates through the shell: every path, generic, and bound below is the pin's.
 
 `omnia_sdk` exports `Context`, `Handler`, `Handlers`, `Metadata`, `Router`, `Error`, `ErrorBody`, `ErrorKind`, `Result`, `Settings`, the five error macros, and the host interface modules (`blobstore`, `config`, `docstore`, `http`, `identity`, `keyvalue`, `messaging`, `sql`, `websocket`). It does not re-export `axum`, `bytes`, `anyhow`, or `tracing` at its root (`omnia_sdk::http` is its own HTTP module, not the `http` crate); import `axum` and `serde` directly, and add `<crate>.workspace = true` to the stem's `[dependencies]` for `anyhow`, `bytes`, `http`, `jiff`, `quick-xml`, `serde_repr`, `thiserror`, `tracing`, `urlencoding`, or `uuid`.
 
@@ -189,10 +189,13 @@ impl Error {
     pub const fn exit_code(&self) -> u8
     pub const fn code(&self) -> &str
     pub const fn description(&self) -> &str
+    pub fn with_detail(self, detail: serde_json::Value) -> Self
+    pub const fn detail(&self) -> Option<&serde_json::Value>
 }
 pub struct ErrorBody {
     pub error: String,
     pub message: String,
+    pub detail: Option<serde_json::Value>,   // omitted unless attached with `with_detail`
 }
 impl From<&Error> for ErrorBody
 impl IntoResponse for Error             // (self.status(), Json(ErrorBody::from(&self)))
@@ -211,7 +214,7 @@ bad_gateway!("..")    // 502, code "bad_gateway"
 - `Error` is an opaque struct (never pattern-matched; inspect `error.kind()`, `error.code()`, `error.description()`, `error.status()`, and keep a `_` arm when matching `ErrorKind`).
 - The `code` is the wire `error` discriminant in `{"error": <code>, "message": <description>}`: where the specification names a reason code, construct it with `Error::bad_request("segment_unknown", ..)` (or `not_found`, `conflict`, `server_error`, `bad_gateway`); the macros use the default code of that kind. Notice `409 Conflict` is built in (`Error::conflict` / `conflict!`).
 - Every `omnia_sdk` interface function returns `omnia_sdk::Result<T>` (`not-found`, `denied`, `invalid`, `unsupported`, and `other` map to `ServerError`; `unavailable` maps to `BadGateway`), so `?` propagates directly in a `Result<_>` handler or into `Host(#[from] omnia_sdk::Error)` on a custom error enum.
-- A status outside `400` / `404` / `409` / `500` / `502` (such as `401`, `403`, `422`, `503`), or an error body carrying extra fields beyond `{"error", "message"}`, is the part's own error enum with a `Host(#[from] omnia_sdk::Error)` variant implementing `IntoResponse`, as [handlers](handlers.md) shows under "A status of its own".
+- Use `with_detail` for a client-visible JSON `detail` field. For a status outside `400` / `404` / `409` / `500` / `502` or other top-level fields, use the part's own error enum implementing `IntoResponse` with a `Host(#[from] omnia_sdk::Error)` variant, as [handlers](handlers.md) shows under "A status of its own".
 
 ## Host interfaces — `omnia_sdk`
 
@@ -561,7 +564,7 @@ impl Sink {   // Default: records every `omnia:messaging` send and `omnia:websoc
 pub struct Broadcasted { pub data: Vec<u8>, pub sockets: Option<Vec<String>>, pub except: Vec<String> }
 
 impl ScriptedTables {   // Default: unmatched statements fail with `sql::Error::Invalid`; `Backends::defaults()` without `.sql(..)` runs private `:memory:` SQLite
-    pub fn on_query(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + 'static, rows: Vec<sql::Row>) -> Self
+    pub fn on_query(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + 'static, result: sql::ResultSet) -> Self
     pub fn on_exec(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + 'static, affected: u64) -> Self
     pub fn failing_on(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + 'static, error: sql::Error) -> Self
     pub fn statements(&self) -> Vec<Executed>
@@ -570,7 +573,9 @@ impl ScriptedTables {   // Default: unmatched statements fail with `sql::Error::
 pub struct Executed { pub binding: String, pub sql: String, pub params: Vec<sql::Value> }
 pub struct Transacted { pub binding: String, pub statements: Vec<Executed>, pub ended: Option<Ended> }
 pub enum Ended { Committed, RolledBack }
-// omnia_test::host::sql::{Row, Field, Value, Error} — note host `sql::Value` wraps options:
+// omnia_test::host::sql::{ResultSet, Row, Field, Value, Error}
+pub struct ResultSet { pub columns: Vec<String>, pub rows: Vec<Row> }
+// Each row has one field per column in select order. Host `sql::Value` wraps options:
 // Value::{Int32(Option<i32>), Int64(Option<i64>), Uint32(Option<u32>), Uint64(Option<u64>),
 //         Float(Option<f32>), Double(Option<f64>), Str(Option<String>), Boolean(Option<bool>),
 //         Date(Option<String>), Time(Option<String>), Timestamp(Option<String>), Binary(Option<Vec<u8>>)}

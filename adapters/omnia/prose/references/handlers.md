@@ -117,7 +117,7 @@ pub fn order_key(id: &str) -> String {
 
 ## A status of its own
 
-A status outside the five `omnia_sdk::Error` kinds (`400`, `404`, `409`, `500`, `502` — such as `401`, `403`, `422`, or `503`), or an error body carrying domain fields beyond `{"error", "message"}`, is an error type of the module's: an enum deriving `thiserror::Error`, with a `Host(#[from] omnia_sdk::Error)` variant under `#[error(transparent)]` so `?` on any host interface call works, implementing `IntoResponse` itself. The handler answers `Result<(StatusCode, Json<O>), ThatError>`, its `Ok` the status the outcome earns; `thiserror` is pinned in the root manifest and named in the stem's manifest as every other crate is. The fixture's `lookup.rs`:
+For a JSON `detail` field, attach the value with `omnia_sdk::Error::with_detail`. A status outside the five `omnia_sdk::Error` kinds (`400`, `404`, `409`, `500`, `502`) or other top-level fields beyond `error`, `message` and `detail` need the module's own error type. Derive `thiserror::Error` on an enum with a `Host(#[from] omnia_sdk::Error)` variant under `#[error(transparent)]` so `?` on any host interface call works, and implement `IntoResponse` on the enum. The handler answers `Result<(StatusCode, Json<O>), ThatError>`, its `Ok` the status the outcome earns; `thiserror` is pinned in the root manifest and named in the stem's manifest as every other crate is. The fixture's `lookup.rs`:
 
 ```rust
 use axum::Json;
@@ -342,12 +342,12 @@ pub(crate) async fn ready() -> Result<(StatusCode, Json<Readiness>)> {
 }
 ```
 
-Every test of the probe arranges the SQL store's answer on `ScriptedTables` (`Backends::defaults()` without `.sql(..)` runs `:memory:` SQLite, where `SELECT 1` always succeeds): `.on_query(|sql, _| sql == "SELECT 1", vec![])` (or `.failing_on(..)`) is the store down; one `Row { fields: Vec::new() }` is the store up, `Row` from `omnia_test::host::sql`, which the stem's dev-dependencies already carry.
+Script the probe on `ScriptedTables`. Without `.sql(..)`, `Backends::defaults()` runs in-memory SQLite, where `SELECT 1` always succeeds. Declare the selected column even when the store answers no rows. No rows or `.failing_on(..)` means down. One matching row means up.
 
 ```rust
 // In `tests/<part>.rs`, over `support::boot`, `backends()`, and `call`:
 use omnia_test::host::ScriptedTables;
-use omnia_test::host::sql::Row;
+use omnia_test::host::sql::{Field, ResultSet, Row, Value as SqlValue};
 
 // REQ-004 health.ready: The store is down
 //   Given the store answers no row
@@ -355,7 +355,8 @@ use omnia_test::host::sql::Row;
 //   Then it is answered 503 with the store unready
 #[tokio::test]
 async fn the_store_is_down() {
-    let tables = ScriptedTables::default().on_query(|sql, _| sql == "SELECT 1", vec![]);
+    let down = ResultSet { columns: vec!["1".into()], rows: vec![] };
+    let tables = ScriptedTables::default().on_query(|sql, _| sql == "SELECT 1", down);
     let runtime = boot(backends().await.sql(tables)).await;
     let request = Request::get("/health/ready").body(Bytes::new()).expect("request");
     let (status, body) = call(&runtime, request).await;
@@ -370,7 +371,12 @@ async fn the_store_is_down() {
 //   Then it is answered 200 with the store ready
 #[tokio::test]
 async fn the_store_is_up() {
-    let up = vec![Row { fields: Vec::new() }];
+    let up = ResultSet {
+        columns: vec!["1".into()],
+        rows: vec![Row {
+            fields: vec![Field { name: "1".into(), value: SqlValue::Int64(Some(1)) }],
+        }],
+    };
     let tables = ScriptedTables::default().on_query(|sql, _| sql == "SELECT 1", up);
     let runtime = boot(backends().await.sql(tables)).await;
     let request = Request::get("/health/ready").body(Bytes::new()).expect("request");
@@ -451,7 +457,7 @@ pub(crate) async fn list_catalogue(
 }
 ```
 
-Where the design makes the TTL a setting of the deployment, it is a `u64` field of the part's `Settings` struct, loaded at the moment of use and converted with `Duration::from_secs(settings.ttl_secs)` (a zero `Duration` is refused by `keyvalue`, so only pass `Some(ttl)` when non-zero). In a test, a hit is arranged by seeding `STATE_BUCKET` through `backends.keyvalue.open_bucket(STATE_BUCKET.to_owned()).await` and asserted by `tables.statements().is_empty()`, and a miss by `ScriptedTables::on_query` answering the rows and `backends.state(CATALOGUE_KEY).await` holding the cached bytes after the call.
+Where the design makes the TTL a setting of the deployment, it is a `u64` field of the part's `Settings` struct, loaded at the moment of use and converted with `Duration::from_secs(settings.ttl_secs)` (a zero `Duration` is refused by `keyvalue`, so only pass `Some(ttl)` when non-zero). In a test, a hit is arranged by seeding `STATE_BUCKET` through `backends.keyvalue.open_bucket(STATE_BUCKET.to_owned()).await` and asserted by `tables.statements().is_empty()`, and a miss by `ScriptedTables::on_query` answering a `ResultSet` with columns and rows and `backends.state(CATALOGUE_KEY).await` holding the cached bytes after the call.
 
 ## A SQL query
 
@@ -490,7 +496,26 @@ pub(crate) async fn count_orders(id: &str) -> Result<i64> {
 }
 ```
 
-A write is `db.exec("UPDATE ..", sql::params![..]).await?`, answering the rows affected, and a multi-statement unit is `db.transaction(async |tx| { .. }).await?` (`Executor` is implemented by both `Database` and `Transaction`). In a test, `ScriptedTables::default().on_query(|sql, params| sql.starts_with("SELECT id, email") && matches!(params, [Value::Str(Some(id))] if id == "c-1"), vec![Row { fields: vec![Field { name: "id".to_owned(), value: Value::Str(Some("c-1".to_owned())) }, ..] }])` scripts the rows (`Row`, `Field`, and `Value` from `omnia_test::host::sql`), and `tables.statements()` records what ran.
+A write is `db.exec("UPDATE ..", sql::params![..]).await?`, answering the rows affected, and a multi-statement unit is `db.transaction(async |tx| { .. }).await?` (`Executor` is implemented by both `Database` and `Transaction`). In a test, `tables.statements()` records what ran. Script column names in select order even for an empty result, and one field per column in each row:
+
+```rust
+use omnia_test::host::ScriptedTables;
+use omnia_test::host::sql::{Field, ResultSet, Row, Value as SqlValue};
+
+let tables = ScriptedTables::default().on_query(
+    |sql, params| sql.starts_with("SELECT id, email")
+        && matches!(params, [SqlValue::Str(Some(id))] if id == "c-1"),
+    ResultSet {
+        columns: vec!["id".into(), "email".into()],
+        rows: vec![Row {
+            fields: vec![
+                Field { name: "id".into(), value: SqlValue::Str(Some("c-1".into())) },
+                Field { name: "email".into(), value: SqlValue::Str(Some("a@example.org".into())) },
+            ],
+        }],
+    },
+);
+```
 
 ## A compare-and-swap update
 

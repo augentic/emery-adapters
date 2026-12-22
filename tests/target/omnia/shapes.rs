@@ -49,7 +49,8 @@ async fn status() {
         "// omnia_wasi_keyvalue: seeding `STATE_BUCKET` before a call\n",
         "impl ScriptedTables {   // Default: unmatched statements fail with `sql::Error::Invalid`;",
         "    pub fn on_query(self, matches: impl Fn(&str, &[sql::Value]) -> bool + Send + Sync + \
-         'static, rows: Vec<sql::Row>) -> Self\n",
+         'static, result: sql::ResultSet) -> Self\n",
+        "pub struct ResultSet { pub columns: Vec<String>, pub rows: Vec<Row> }\n",
         "pub struct Executed { pub binding: String, pub sql: String, pub params: Vec<sql::Value> }\n",
         "| `keyvalue` |",
         "| `sql` |",

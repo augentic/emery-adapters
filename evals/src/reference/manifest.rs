@@ -104,34 +104,36 @@ impl Dependency {
     }
 }
 
+const OMNIA_VERSION: &str = "0.40.0";
+
 const SHARED_DEPENDENCIES: [Dependency; 18] = [
     Dependency::plain("anyhow", "1"),
     Dependency::plain("bytes", "1"),
     Dependency::plain("http", "1"),
     Dependency::plain("jiff", "1"),
-    Dependency::plain("omnia", "0.39.0"),
+    Dependency::plain("omnia", OMNIA_VERSION),
     Dependency {
         name: "omnia-test",
-        version: "0.39.0",
+        version: OMNIA_VERSION,
         features: &["host"],
     },
-    Dependency::plain("omnia-wasi-blobstore", "0.39.0"),
-    Dependency::plain("omnia-wasi-config", "0.39.0"),
-    Dependency::plain("omnia-wasi-docstore", "0.39.0"),
-    Dependency::plain("omnia-wasi-http", "0.39.0"),
-    Dependency::plain("omnia-wasi-identity", "0.39.0"),
-    Dependency::plain("omnia-wasi-keyvalue", "0.39.0"),
-    Dependency::plain("omnia-wasi-messaging", "0.39.0"),
-    Dependency::plain("omnia-wasi-otel", "0.39.0"),
-    Dependency::plain("omnia-wasi-sql", "0.39.0"),
-    Dependency::plain("omnia-wasi-vault", "0.39.0"),
-    Dependency::plain("omnia-wasi-websocket", "0.39.0"),
+    Dependency::plain("omnia-wasi-blobstore", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-config", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-docstore", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-http", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-identity", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-keyvalue", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-messaging", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-otel", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-sql", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-vault", OMNIA_VERSION),
+    Dependency::plain("omnia-wasi-websocket", OMNIA_VERSION),
     Dependency::plain("serde_json", "1"),
 ];
 
 const SCENARIO_DEPENDENCIES: [Dependency; 1] = [Dependency {
     name: "rusqlite",
-    version: "0.43",
+    version: "0.44",
     features: &["bundled", "column_decltype", "functions"],
 }];
 
