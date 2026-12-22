@@ -149,9 +149,9 @@ No run built a package version outside this repository's `Cargo.lock` (`lock.dri
 
 ### The denial check, strengthened twice
 
-Rounds 1 and 2 ran the probe whose denial assertions (`csv-denied`, `json-denied`) held on `403` and no upstream read. That version's `tests/probe.rs` has SHA-256 `5fadc38d8038d3229e132c33ea0447813b22a362b3801efd96160fbcf8b79301`, as the captured probe sources show (and each scripted run's `probe.sha256` records; round 1's hand-staged diagnostic has none). The independent review found that a `403` body carrying orders would still pass. The checked-in probe now also refuses a denial whose body holds a CSV row `a` or `b`, a JSON `orders` key, or a JSON `id` of `a` or `b`. That second version's `tests/probe.rs` has SHA-256 `6e0a803cbebf54398a7f6419e17077815b608b97aa588fc2b5f9ba2217dc243f`, and round 3 ran it.
+Rounds 1 and 2 ran the probe whose denial assertions (`csv-denied`, `json-denied`) held on `403` and no upstream read. That version's `tests/probe.rs` has SHA-256 `5fadc38d8038d3229e132c33ea0447813b22a362b3801efd96160fbcf8b79301`, as the captured probe sources show (and each scripted run's `probe.sha256` records; round 1's hand-staged diagnostic has none). The independent review found that a `403` body carrying orders would still pass. The second version also refused a denial whose body held a CSV row `a` or `b`, a JSON `orders` key, or a JSON `id` of `a` or `b`. Round 3 ran that version (`tests/probe.rs` SHA-256 `6e0a803cbebf54398a7f6419e17077815b608b97aa588fc2b5f9ba2217dc243f`).
 
-The final review found that the second version still passed a `403` whose body held the rows as quoted CSV fields (`"a"`, `"b"`). The checked-in probe now also refuses those. Its `tests/probe.rs` has SHA-256 `48e1143cd75574c8e8e615e4b71968924390f087e0153ce98183626919b71e57`. A fourth equipment commit, `denied-leak`, answers a missing header with `403` and the body `id`, `"a"`, `"b"`:
+The final review found that the second version still passed a `403` whose body held the rows as quoted CSV fields (`"a"`, `"b"`). The third version refused those too (`tests/probe.rs` SHA-256 `48e1143cd75574c8e8e615e4b71968924390f087e0153ce98183626919b71e57`). A fourth equipment commit, `denied-leak`, answers a missing header with `403` and the body `id`, `"a"`, `"b"`:
 
 - the second version held all 6 of its assertions on that commit, so it missed the leak;
 - the third version failed `csv-denied` and `json-denied` on it, and held the other 4.
@@ -164,12 +164,20 @@ The second version re-evaluated every output already captured, with no model tur
 | Round 1's diagnostic component (`47c65799…bfd4`, `1d1fad0` built unlocked) | 0 of 6 held | 0 of 6 held |
 | Round 2's published commit `ddc81685`, rebuilt `--locked` to the same component hash (`d63ac32f…`) | 2 of 6 held | 2 of 6 held |
 
-The third version then re-evaluated every captured output again, also with no model turn. The four earlier equipment runs, round 1's diagnostic (0 of 6) and round 2's `ddc81685` (2 of 6) came out unchanged. Round 3's `b5f64b7e`, rebuilt `--locked` to the same component hash (`6ea6c13c…`), held 6 of 6 again.
+The pull request review then found that the third version refused a correct service whose CSV writer quotes every field, since only the denial check unquoted. The checked-in probe now unquotes one pair per field in one place, for the positive CSV assertions and the denial alike. Its `tests/probe.rs` has SHA-256 `21edda9de0ccd9e6764da85cb12ce837374aa695b2f2565f881507b4ece82f54`. A fifth equipment commit, `csv-quoted`, answers with `"id"`, `"a"`, `"b"`:
+
+- the third version failed `csv-owner` and `csv-other` on it;
+- the fourth held all 6.
+
+The third version re-evaluated every captured output again, also with no model turn. The four earlier equipment runs, round 1's diagnostic (0 of 6) and round 2's `ddc81685` (2 of 6) came out unchanged. Round 3's `b5f64b7e`, rebuilt `--locked` to the same component hash (`6ea6c13c…`), held 6 of 6 again.
 
 `run.sh` also changed after round 2. It now refuses an existing output directory and archives the one SHA it resolves. The scripted re-evaluations used it. Round 1's diagnostic was staged by hand each time, because that commit has no lock. The frozen observations in each round are the probe version that round ran. The re-evaluations sit beside them:
 
 - second version: `equipment-v2/` and `probe/*-v2/` under the round 1 and 2 roots;
-- third version: `equipment-v3/`, `reeval-v3/` and `reeval-v2-on-leak/` under the round 4 root.
+- third version: `equipment-v3/`, `reeval-v3/` and `reeval-v2-on-leak/` under the round 4 root;
+- fourth version: `equipment-v4f/` and `reeval-v4f/` under the round 4 root, plus `reeval-v3-on-quoted/` for the third version's miss. `equipment-v4/` and `reeval-v4/` hold the same checks run before `rustfmt` reflowed two lines, with identical results.
+
+The fourth version came out the same as the third on every earlier run: the five earlier equipment runs, round 1's diagnostic (0 of 6), round 2's `ddc81685` (2 of 6, component `d63ac32f…`) and round 3's `b5f64b7e` (6 of 6, component `6ea6c13c…`).
 
 ## Round 1 — the first build
 

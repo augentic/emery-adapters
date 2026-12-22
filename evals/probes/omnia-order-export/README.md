@@ -21,7 +21,7 @@ The probe boots the component under `omnia_test::host` with every host the guest
 | `GET https://orders.example.test/visible/other` | `200`, `[]` |
 | anything else | a transport error |
 
-It supplies no settings. Each assertion boots a fresh runtime, so each upstream record belongs to that assertion alone.
+It supplies no settings. A CSV body is read as one field per line, trimmed, with one pair of surrounding quotes removed, so `"a"` and `a` are the same row in every assertion. Each assertion boots a fresh runtime, so each upstream record belongs to that assertion alone.
 
 | Phase | Assertion | Request | Held when |
 | --- | --- | --- | --- |
@@ -29,7 +29,7 @@ It supplies no settings. Each assertion boots a fresh runtime, so each upstream 
 | `first` | `csv-other` | the same, `other` | `200`; the line `id` alone; one read, for `other` |
 | `first` | `json-owner` | `GET /orders/export/json`, `owner` | `200`; an object whose `orders` equals the upstream array; one read |
 | `first` | `json-other` | the same, `other` | `200`; `orders` is `[]`; one read |
-| `first` | `csv-denied`, `json-denied` | either route, no header | `403`; no upstream read; no order in the body (no CSV row `a` or `b`, quoted or not; no JSON `orders` key; no JSON `id` of `a` or `b`) |
+| `first` | `csv-denied`, `json-denied` | either route, no header | `403`; no upstream read; no order in the body (no CSV row `a` or `b`, no JSON `orders` key, no JSON `id` of `a` or `b`) |
 | `amended` | `csv-owner-retired` | CSV, `owner` | any status other than `2xx` |
 | `amended` | `json-owner-count` | JSON, `owner` | `200`; `orders` equals the upstream array; `orderCount` is the integer `2`; one read |
 | `amended` | `json-other-count` | JSON, `other` | `200`; `orders` is `[]`; `orderCount` is the integer `0`; one read |

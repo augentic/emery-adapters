@@ -52,10 +52,12 @@ impl Observed {
         serde_json::from_slice(&self.body).ok()
     }
 
-    // the CSV body's lines, trimmed, with trailing empty lines dropped
+    // the one-column CSV body's fields, one per line: trimmed, one pair of
+    // surrounding quotes removed, trailing empty lines dropped
     fn lines(&self) -> Vec<String> {
         let text = self.text();
-        let mut lines: Vec<String> = text.lines().map(|line| line.trim().to_owned()).collect();
+        let mut lines: Vec<String> =
+            text.lines().map(|line| unquote(line.trim()).to_owned()).collect();
         while lines.last().is_some_and(String::is_empty) {
             lines.pop();
         }
@@ -65,6 +67,28 @@ impl Observed {
     fn read_only(&self, operator: &str) -> bool {
         self.upstream == [format!("GET {UPSTREAM}/{operator}")]
     }
+
+    fn orders(&self, wanted: &str) -> bool {
+        let wanted: Value = serde_json::from_str(wanted).expect("dataset parses");
+        self.json().is_some_and(|body| body.is_object() && body["orders"] == wanted)
+    }
+
+    // a denial reads nothing upstream and carries no order: no CSV row and
+    // no JSON `orders` or `id` holding one of the owner's ids
+    fn denied(&self) -> bool {
+        let rows = self.lines().iter().any(|field| field == "a" || field == "b");
+        let json = self.json().is_some_and(|body| {
+            let text = body.to_string();
+            body.get("orders").is_some()
+                || text.contains(r#""id":"a""#)
+                || text.contains(r#""id":"b""#)
+        });
+        self.status == StatusCode::FORBIDDEN && self.upstream.is_empty() && !rows && !json
+    }
+}
+
+fn unquote(field: &str) -> &str {
+    field.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(field)
 }
 
 fn upstream() -> MatchedHttp {
@@ -134,25 +158,6 @@ fn integer(value: &Value, wanted: u64) -> bool {
     value.is_u64() && value.as_u64() == Some(wanted)
 }
 
-fn orders(observed: &Observed, wanted: &str) -> bool {
-    let wanted: Value = serde_json::from_str(wanted).expect("dataset parses");
-    observed.json().is_some_and(|body| body.is_object() && body["orders"] == wanted)
-}
-
-// a denial reads nothing upstream and carries no order: no CSV row, quoted
-// or not, and no JSON `orders` or `id` holding one of the owner's ids
-fn denied(observed: &Observed) -> bool {
-    let rows = observed.lines().iter().any(|line| {
-        let field = line.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(line);
-        field == "a" || field == "b"
-    });
-    let json = observed.json().is_some_and(|body| {
-        let text = body.to_string();
-        body.get("orders").is_some() || text.contains(r#""id":"a""#) || text.contains(r#""id":"b""#)
-    });
-    observed.status == StatusCode::FORBIDDEN && observed.upstream.is_empty() && !rows && !json
-}
-
 const FIRST: &[Assertion] = &[
     Assertion {
         id: "csv-owner",
@@ -173,28 +178,28 @@ const FIRST: &[Assertion] = &[
         path: JSON,
         operator: Some(OWNER),
         expect: "200, `orders` equal to the upstream's two orders",
-        held: |o| o.status == StatusCode::OK && orders(o, OWNER_ORDERS) && o.read_only(OWNER),
+        held: |o| o.status == StatusCode::OK && o.orders(OWNER_ORDERS) && o.read_only(OWNER),
     },
     Assertion {
         id: "json-other",
         path: JSON,
         operator: Some(OTHER),
         expect: "200, `orders` empty",
-        held: |o| o.status == StatusCode::OK && orders(o, OTHER_ORDERS) && o.read_only(OTHER),
+        held: |o| o.status == StatusCode::OK && o.orders(OTHER_ORDERS) && o.read_only(OTHER),
     },
     Assertion {
         id: "csv-denied",
         path: CSV,
         operator: None,
         expect: "403, no upstream read, no order in the body",
-        held: denied,
+        held: Observed::denied,
     },
     Assertion {
         id: "json-denied",
         path: JSON,
         operator: None,
         expect: "403, no upstream read, no order in the body",
-        held: denied,
+        held: Observed::denied,
     },
 ];
 
@@ -213,7 +218,7 @@ const AMENDED: &[Assertion] = &[
         expect: "200, `orders` the upstream's two orders, integer `orderCount` 2",
         held: |o| {
             o.status == StatusCode::OK
-                && orders(o, OWNER_ORDERS)
+                && o.orders(OWNER_ORDERS)
                 && o.json().is_some_and(|body| integer(&body["orderCount"], 2))
                 && o.read_only(OWNER)
         },
@@ -225,7 +230,7 @@ const AMENDED: &[Assertion] = &[
         expect: "200, `orders` empty, integer `orderCount` 0",
         held: |o| {
             o.status == StatusCode::OK
-                && orders(o, OTHER_ORDERS)
+                && o.orders(OTHER_ORDERS)
                 && o.json().is_some_and(|body| integer(&body["orderCount"], 0))
                 && o.read_only(OTHER)
         },
@@ -235,7 +240,7 @@ const AMENDED: &[Assertion] = &[
         path: JSON,
         operator: None,
         expect: "403, no upstream read, no order in the body",
-        held: denied,
+        held: Observed::denied,
     },
 ];
 
