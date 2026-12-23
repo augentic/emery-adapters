@@ -171,7 +171,9 @@ Each step holds the whole screen as it was after the action. The adapter works o
 
 ## Values and hashes
 
-A recording keeps no value a user typed or a response held. Where one stood, a text reads `{n}`, `{id}`, or `{value}`. The hashes let the adapter find a user's own value, such as their name, in the path of a request, which then reads `{value}`. A recording written by hand can leave every hash out and write `{value}` in the path itself.
+A recording leaves out most values a user typed or a response held. Where one stood, a text reads `{n}`, `{id}`, or `{value}`. A name can still be read in two places: in a path, such as `/users/taro`, where behaviour-recorder replaces only what looks like an id, and in the address of a link among `texts`.
+
+Where the recording also holds the hash of a name in a path, the adapter reads that part of the path as `{value}`. The recording itself still shows the name, and the model may see it. A recording written by hand can leave every hash out and write `{value}` in the path itself.
 
 The hashes have no salt, so a short or common value can be guessed from its own. behaviour-recorder keeps none of a password: it writes the placeholder `password`. Treat a recording of real data as that data all the same.
 
