@@ -30,8 +30,8 @@ const COMMITTED: &str = " emery_engine::build: committed ";
 const REPAIRING: &str =
     " emery_engine::build: the verdict did not pass; building once more from the base";
 const SDK_BUILDING: &str = " emery_sdk::target: building ";
-const VERIFYING: &str = " emery_sdk::target: verifying ";
-const VERIFIED: &str = " emery_sdk::target: verified ";
+const VERIFYING: &str = " emery_sdk::target::verify: verifying ";
+const VERIFIED: &str = " emery_sdk::target::verify: verified ";
 
 impl Attempts {
     pub fn read(stderr: &str) -> Self {

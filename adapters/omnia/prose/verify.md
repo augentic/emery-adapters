@@ -56,6 +56,8 @@ Then answer one check per obligation the brief lists, each read from what those 
 
 ## Verdict
 
+Answer exactly the obligations the brief lists, and nothing else: a check of a record it does not list, such as a decision the proposal retires, is sent back. The brief lists no recorded example. The adapter reports each example's replay itself, so never answer one.
+
 Answer with one JSON object holding `checks`, one entry per check, and nothing else. No prose before it or after it.
 
 - `name` — the check, for a person to read.

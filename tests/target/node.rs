@@ -4,8 +4,8 @@ use omnia_sdk::ErrorKind;
 use omnia_test::host::{Scratch, ScriptedModel};
 
 use super::{
-    BASE, Edit, File, NODE, correction, edit_files, files_under, numbered, passed, scratch,
-    symlink, work, write_files,
+    BASE, Edit, File, NODE, correction, edit_files, files_under, numbered, passed,
+    recorded_example, scratch, symlink, work, write_files,
 };
 
 const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/package.json", "src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
@@ -255,6 +255,44 @@ async fn contract_checks() {
     assignment.keep = vec!["REQ-002".to_owned(), "ADR-001".to_owned()];
 
     NODE.contract_checked(&project, assignment, "CON-001").await;
+}
+
+// An added requirement with a recorded example: a model reads its
+// scenarios, and the replay its code does not run yet is reported skipped.
+#[tokio::test]
+async fn unreplayed_example() {
+    let project = orders_tree(EXPORTS);
+    let mut assignment = Assignment {
+        operations: vec![
+            Operation::Add {
+                id: "REQ-002".to_owned(),
+            },
+            Operation::Add {
+                id: "CON-002".to_owned(),
+            },
+        ],
+        ..order_export()
+    };
+    assignment.specification.contracts = vec![recorded_example("CON-002", "REQ-002")];
+
+    NODE.unreplayed(&project, assignment, "CON-002").await;
+}
+
+// A retired requirement whose route the tree still serves fails on the
+// model's reading, which no code decision overrides.
+#[tokio::test]
+async fn retired_served() {
+    let project = scratch();
+    project.write("package.json", "{}");
+    let mut work = work();
+    work.retired = vec![Requirement {
+        id: "REQ-009".to_owned(),
+        subject: "orders.export-csv".to_owned(),
+        statement: "An operator can download their orders as CSV.".to_owned(),
+        scenarios: vec![scenario("they receive a CSV file")],
+    }];
+
+    NODE.retired_served(&project, &work, "REQ-009").await;
 }
 
 // The JSON export's response contract, applying to `REQ-002`, whose

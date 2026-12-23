@@ -15,7 +15,7 @@ use std::path::Path;
 use emery_sdk::Error;
 use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::{
-    Assignment, Metadata, Operation, Report, Status, TargetAdapter, Verdict, capability,
+    Assignment, Metadata, Operation, Provenance, Report, Status, TargetAdapter, Verdict, capability,
 };
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Lent, Scratch, ScriptedModel, scratch};
@@ -208,7 +208,7 @@ impl Shipped {
     // contract's own check `unsupported`. The adapter's check accepts the
     // tree, and the verdict comes back whole and meets the assignment.
     async fn contract_checked(&self, project: &Scratch, assignment: Assignment, contract: &str) {
-        let answer = contract_judged(&assignment, Some(contract));
+        let answer = contract_judged(&assignment, contract);
         let model = ScriptedModel::answering([answer.as_str()]);
 
         let verdict = self
@@ -242,15 +242,97 @@ impl Shipped {
                 && check.output == UNSUPPORTED),
             "the contract's own check is `unsupported` and says what it cannot check: {own:?}"
         );
+        assert!(
+            verdict.checks.iter().all(|check| check.provenance == Provenance::Model),
+            "code decides no ordinary check, so a model read each: {:?}",
+            verdict.checks
+        );
         let seen = model.seen();
         assert_eq!(seen.len(), 1, "one verify turn");
         self.assert_turn(&seen[0], "verify.md");
     }
 
+    // One verify of `assignment` over `project`, which holds the recorded
+    // example `example`, answering a passing reading of every ordinary
+    // obligation. The adapter's code observed no replay, so the verdict
+    // carries the example's replay as code's, skipped and naming it, and it
+    // alone leaves the verdict unmet.
+    async fn unreplayed(&self, project: &Scratch, assignment: Assignment, example: &str) {
+        let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+
+        let verdict = self
+            .verify_assignment(project, &model, assignment.clone())
+            .await
+            .expect("an unreplayed example is an answer, not an error");
+        model.assert_exhausted();
+
+        let findings = verdict.findings(&assignment);
+        assert!(findings.is_empty(), "verdict gate findings:\n{}", findings.join("\n"));
+        let (replays, ordinary): (Vec<_>, Vec<_>) =
+            verdict.checks.iter().partition(|check| check.example.is_some());
+        assert!(
+            matches!(replays.as_slice(), [replay] if replay.example.as_deref() == Some(example)
+                && replay.scenario.is_none()
+                && replay.contracts.is_empty()
+                && replay.status == Status::Skipped
+                && replay.provenance == Provenance::Code
+                && replay.output.contains(example)),
+            "one replay of `{example}`, skipped by code and naming it: {replays:?}"
+        );
+        assert!(!ordinary.is_empty(), "the assignment judges ordinary obligations too");
+        assert!(
+            ordinary.iter().all(
+                |check| check.provenance == Provenance::Model && check.status == Status::Passed
+            ),
+            "a model read each ordinary obligation: {ordinary:?}"
+        );
+        let unmet = verdict.unmet(&assignment);
+        assert!(
+            matches!(unmet.as_slice(), [line] if line.contains(example)),
+            "the unreplayed example alone is unmet: {unmet:?}"
+        );
+        let seen = model.seen();
+        assert_eq!(seen.len(), 1, "one verify turn");
+        self.assert_turn(&seen[0], "verify.md");
+        let brief = &seen[0].messages[0];
+        for judged in assignment.judged() {
+            let listed = judged.to_string();
+            assert_eq!(
+                brief.contains(&listed),
+                judged.example.is_none(),
+                "the brief lists {listed} only where it is no replay"
+            );
+        }
+    }
+
+    // One verify of `work` over `project`, which retires `retired`, answering
+    // a reading that fails the retired requirement's check because the tree
+    // still serves it. Code decides no ordinary check, so nothing overrides
+    // the reading, and the verdict comes back unmet on it alone.
+    async fn retired_served(&self, project: &Scratch, work: &Work, retired: &str) {
+        let assignment = work.assignment();
+        let verdict = self.failed(project, work, &retired_judged(&assignment, retired)).await;
+
+        let check = verdict
+            .checks
+            .iter()
+            .find(|check| check.obligation == retired)
+            .unwrap_or_else(|| panic!("a check of `{retired}`: {:?}", verdict.checks));
+        assert_eq!(
+            (check.status, check.provenance, check.output.as_str()),
+            (Status::Failed, Provenance::Model, STILL_SERVED),
+            "the model's failed reading stands"
+        );
+        assert!(
+            verdict.unmet(&assignment)[0].contains(retired),
+            "the retired requirement still served is what is unmet"
+        );
+    }
+
     // One verify of `work` over `project`, answering `failed`: a verdict
     // whose check failed is the adapter's answer, carried whole to the
-    // caller, which decides it unmet.
-    async fn failed(&self, project: &Scratch, work: &Work, failed: &str) {
+    // caller, which decides it unmet on that check alone. Answers the verdict.
+    async fn failed(&self, project: &Scratch, work: &Work, failed: &str) -> Verdict {
         let model = ScriptedModel::answering([failed]);
 
         let verdict = self
@@ -266,6 +348,7 @@ impl Shipped {
         let seen = model.seen();
         assert_eq!(seen.len(), 1, "one verify turn");
         self.assert_turn(&seen[0], "verify.md");
+        verdict
     }
 }
 
@@ -400,6 +483,24 @@ fn numbered(mut requirement: Requirement) -> Requirement {
     requirement
 }
 
+// The contract `id` holding one recorded example of `requirement`: a
+// request and the reply it must answer.
+fn recorded_example(id: &str, requirement: &str) -> Contract {
+    Contract {
+        id: id.to_owned(),
+        name: "Two visible orders are counted".to_owned(),
+        description: "A recorded export of two orders.".to_owned(),
+        requirements: vec![requirement.to_owned()],
+        content: r#"```emery-example/1
+{"given": {"records": [{"store": "orders", "key": "owner", "value": [{"id": "a"}, {"id": "b"}]}]},
+ "when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 200, "body": {"orderCount": 2}}}}
+```
+"#
+        .to_owned(),
+    }
+}
+
 // What a contract's own `unsupported` check says it cannot check.
 const UNSUPPORTED: &str = "the tests read the fields their scenarios name, not every field the \
                            definition's response holds";
@@ -407,22 +508,40 @@ const UNSUPPORTED: &str = "the tests read the fields their scenarios name, not e
 // The verdict meeting `assignment`: one passing check per obligation it
 // judges, naming the contract it is judged against.
 fn passed(assignment: &Assignment) -> String {
-    contract_judged(assignment, None)
+    reading(assignment, |_| ("passed", ""))
 }
 
 // The verdict meeting `assignment` as `passed` does, except that the check of
 // the contract `unsupported` names is `unsupported`, saying what it cannot
 // check, with every scenario judged against that contract passing.
-fn contract_judged(assignment: &Assignment, unsupported: Option<&str>) -> String {
+fn contract_judged(assignment: &Assignment, unsupported: &str) -> String {
+    reading(assignment, |id| {
+        if id == unsupported { ("unsupported", UNSUPPORTED) } else { ("passed", "") }
+    })
+}
+
+// What a retired requirement's failed check says still serves it.
+const STILL_SERVED: &str = "the retired route is still registered";
+
+// The verdict passing every check of `assignment` but the retired
+// requirement `retired`'s, which failed because the tree still serves it.
+fn retired_judged(assignment: &Assignment, retired: &str) -> String {
+    reading(assignment, |id| if id == retired { ("failed", STILL_SERVED) } else { ("passed", "") })
+}
+
+// The model's reading of `assignment`: one check per ordinary obligation it
+// judges, naming the contract it is judged against, its status and output
+// what `outcome` answers for the obligation's id. A model never answers a
+// replay of a recorded example.
+fn reading(
+    assignment: &Assignment, outcome: impl Fn(&str) -> (&'static str, &'static str),
+) -> String {
     let checks: Vec<serde_json::Value> = assignment
         .judged()
         .into_iter()
+        .filter(|judged| judged.example.is_none())
         .map(|judged| {
-            let (status, output) = if unsupported == Some(judged.id) {
-                ("unsupported", UNSUPPORTED)
-            } else {
-                ("passed", "")
-            };
+            let (status, output) = outcome(judged.id);
             serde_json::json!({
                 "name": judged.to_string(),
                 "obligation": judged.id,

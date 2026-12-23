@@ -5,7 +5,9 @@
 //! merges. Before the build turn it lays the skeleton of each requirement the
 //! tree's code does not hold yet, then holds the tree to the layout's rules.
 //! The build runs `cargo clippy`, `cargo test`, and the `wasm32-wasip3`
-//! check; the verification reruns them, one check per obligation.
+//! check; at the verification a model reruns them, one check per ordinary
+//! obligation. Each recorded example's replay is reported skipped, so a
+//! build that requires one cannot pass.
 
 mod layout;
 mod scaffold;
@@ -15,7 +17,7 @@ mod tree;
 use std::path::Path;
 
 use emery_sdk::target::{
-    self, BuildContext, Grant, Metadata, Outcome, Report, TargetAdapter, Task,
+    self, BuildContext, Decided, Grant, Metadata, Outcome, Report, TargetAdapter, Task,
 };
 use emery_sdk::{Doc, Error, tracing};
 
@@ -48,7 +50,7 @@ impl TargetAdapter for Adapter {
             Task::Build(ctx) => build(ctx).await.map(Outcome::Built),
             Task::Verify(ctx) => {
                 let root = Path::new(&ctx.workspace);
-                target::verify(&ctx, PROSE, |_| Tree::read(root)?.check_verify())
+                target::verify(&ctx, PROSE, Decided::new(), |_| Tree::read(root)?.check_verify())
                     .await
                     .map(Outcome::Verified)
             }

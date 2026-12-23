@@ -328,21 +328,21 @@ fn approved() -> Approved {
     }
 }
 
-const PASSED: &str = "INFO emery_sdk::target: verified checks=2 unmet=0\n";
-const FAILED: &str = "INFO emery_sdk::target: verified checks=2 unmet=1\n";
+const PASSED: &str = "INFO emery_sdk::target::verify: verified checks=2 unmet=0\n";
+const FAILED: &str = "INFO emery_sdk::target::verify: verified checks=2 unmet=1\n";
 
 fn trace(base: &str, first: &str, repair: Option<&str>) -> String {
     let mut log = format!(
         "INFO emery_engine::build: building proposal=p adapter=eval:node base={base} operations=1 keep=0\n\
         INFO emery_sdk::target: building proposal=p operations=1 keep=0 failures=0 scaffold=false\n\
         INFO emery_engine::build: committed candidate={first}\n\
-        INFO emery_sdk::target: verifying proposal=p\n"
+        INFO emery_sdk::target::verify: verifying proposal=p\n"
     );
     if let Some(second) = repair {
         write!(log, "{FAILED}WARN emery_engine::build: the verdict did not pass; building once more from the base candidate={first} unmet=- `ADR-001`: `rename` failed\n  still orderCount\n\
             2026-12-15T01:02:01Z INFO emery_sdk::target: building proposal=p operations=1 keep=0 failures=1 scaffold=false\n\
             INFO emery_engine::build: committed candidate={second}\n\
-            INFO emery_sdk::target: verifying proposal=p\n").unwrap();
+            INFO emery_sdk::target::verify: verifying proposal=p\n").unwrap();
     }
     log
 }

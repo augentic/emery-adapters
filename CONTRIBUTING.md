@@ -93,7 +93,7 @@ Adapter prompts are Markdown documents compiled into the Wasm component via `eme
 ### Build and verify prompts
 
 - **`prose/build.md` and `prose/verify.md`:** Required for every target adapter (`node` and `omnia`), each capped at 800 non-blank lines.
-- **Worked examples:** `build.md` must carry a `## Worked example` JSON block that parses as `emery_sdk::target::Report` (with valid root-relative `written` paths), and `verify.md` must carry one that parses as `emery_sdk::target::Verdict` (passing `Verdict::findings` against the assignment its checks name).
+- **Worked examples:** `build.md` must carry a `## Worked example` JSON block that parses as `emery_sdk::target::Report` (with valid root-relative `written` paths), and `verify.md` must carry the model's answer: a `checks` array of `emery_sdk::target::Judgement`, with no `provenance` or `example`, which `tests/prose.rs` holds to an assignment written from the example's own description, one check of each obligation it judges and nothing else.
 
 ### Reference documents and worked examples
 
