@@ -23,6 +23,7 @@ const CLAIM: &str =
     r#"{"claims":[{"kind":"requirement","id":"orders.create","statement":"Creates an order."}]}"#;
 
 const REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
+const REACT_MUI_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts", "test/orders.test.tsx", "README.md"]}"#;
 const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
 // The handler and test markers the omnia adapter scaffolds for the assignment
 // the driver hands it, and the bodies the scripted turn puts in their place.
@@ -385,6 +386,42 @@ async fn emery_node() {
         project.read("package.json").as_deref(),
         Some(include_bytes!("../adapters/node/seed/package.json").as_slice()),
         "the root manifest reached the host's tree through the init"
+    );
+}
+
+// The init scaffolds the root manifests and the shell in the lent tree with
+// no turn, the build writes a stem's screen, its test, and the README
+// through `write_files`, its turns carry the worker grant, and its report and
+// the verdict lift back to the driver.
+#[tokio::test]
+async fn emery_react_mui() {
+    let project = scratch();
+    let written = write_files([
+        File::new("src/orders/index.ts", "export const screens = [];\n"),
+        File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
+        File::new(
+            "test/orders.test.tsx",
+            "test(\"REQ-001 SCN-001: an order placed with an item is answered\", () => {});\n",
+        ),
+        File::new("README.md", "## Run\n\n    npm run dev\n"),
+    ]);
+    let model = ScriptedModel::answering([REACT_MUI_REPORT, PASSED]).calling(0, [written]);
+
+    built::<emery_react_mui::Adapter>(
+        test_programs::TARGET_EMERY_REACT_MUI,
+        emery_react_mui::PROSE,
+        &project,
+        model,
+    )
+    .await;
+
+    for path in ["src/orders/index.ts", "src/index.ts", "test/orders.test.tsx", "README.md"] {
+        assert!(project.read(path).is_some(), "the tree holds `{path}` written through the lend");
+    }
+    assert_eq!(
+        project.read("src/main.tsx").as_deref(),
+        Some(include_bytes!("../adapters/react-mui/seed/src/main.tsx").as_slice()),
+        "the entry reached the host's tree through the init"
     );
 }
 

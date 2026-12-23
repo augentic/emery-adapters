@@ -974,6 +974,7 @@ dependencies = [
  "emery-node",
  "emery-omnia",
  "emery-python",
+ "emery-react-mui",
  "emery-recording",
  "emery-sdk",
  "emery-typescript",
@@ -1040,6 +1041,13 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
+]
+
+[[package]]
+name = "emery-react-mui"
+version = "0.12.0"
+dependencies = [
+ "emery-sdk",
 ]
 
 [[package]]

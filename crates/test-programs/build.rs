@@ -10,7 +10,7 @@ fn main() {
             "emery-python",
         ])
         .group("adapter")
-        .packages(["emery-node", "emery-omnia"])
+        .packages(["emery-node", "emery-react-mui", "emery-omnia"])
         .group("target")
         .package("test-programs")
         .scan("crates/test-programs/programs")

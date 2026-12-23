@@ -107,7 +107,7 @@ fn reading(json: &str) -> Verdict {
     }
 }
 
-// The assignment `node`'s worked verify example describes: `REQ-030` added
+// The assignment `node`'s and `react-mui`'s worked verify examples describe: `REQ-030` added
 // with one scenario, the contract `CON-004` added fixing its answer, and
 // `REQ-012` retired.
 fn node_worked() -> Assignment {
@@ -337,6 +337,22 @@ fn emery_node() {
             "`layout.md` fences `{file}` as `adapters/node/seed/{file}` spells it"
         );
     }
+}
+
+// The root manifest the init scaffolds is fenced in `layout.md`, so the file
+// the crate embeds and the fence the model reads are held to one body.
+#[test]
+fn emery_react_mui() {
+    target_corpus(emery_react_mui::PROSE, "react-mui", &node_worked());
+
+    let layout =
+        body(emery_react_mui::PROSE, "references/layout.md").expect("the layout is listed");
+    let fenced = fenced_after(layout, "`package.json`:");
+    assert_eq!(
+        include_str!("../adapters/react-mui/seed/package.json").trim_end_matches('\n'),
+        fenced,
+        "`layout.md` fences `package.json` as `adapters/react-mui/seed/package.json` spells it"
+    );
 }
 
 #[test]

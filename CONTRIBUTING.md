@@ -127,7 +127,7 @@ make ci
 make check
 
 # Lint the wasm32 guest code alone (matches the first step of make lint-wasm)
-cargo clippy -p emery-documentation -p emery-intent -p emery-recording -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
+cargo clippy -p emery-documentation -p emery-intent -p emery-recording -p emery-typescript -p emery-python -p emery-node -p emery-react-mui -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
 
 # Build a single Wasm adapter component (outputs target/wasm32-wasip3/release/emery_<kind>.wasm)
 cargo build -p emery-<kind> --target wasm32-wasip3 --release
