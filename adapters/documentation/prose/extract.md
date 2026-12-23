@@ -19,7 +19,7 @@ Closed for this adapter:
 |---|---|---|
 | `requirement` | `statement` | A behavioural claim the docs state about the system, in the present tense: the behaviour and the conditions under which it succeeds or is refused, as the passage states them, each thing the system reaches named by its role. |
 | `criterion` | `criterion` | An acceptance criterion the docs list (often under "Acceptance:" or a bullet list under a requirement). |
-| `decision` | `decision` | Quote each design or product decision, technology prescription, or choice of interface shape (field name or type, wire or file format, encoding) verbatim. |
+| `decision` | `decision` | Quote each design or product decision, technology prescription, choice of interface shape (field name or type, route, wire or file format, encoding), or replacement of a design choice verbatim. |
 | `retire` | `statement` | A passage that withdraws a behaviour — deprecates, removes, or states it no longer applies — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as the passage states it. |
 | `contract` | `content`, `requirements` | A definition the docs spell out whole and require a replacement to honour exactly — a schema, a message's fields, a table of codes — copied verbatim into `content`, with the ids of the `requirement` claims it applies to. |
 | `section` | (free-form) | A bounded prose section worth carrying into synthesis verbatim when no finer-grained claim fits. |
@@ -29,6 +29,17 @@ Other claim kinds are out of scope for this adapter. Ids, `path` anchors, and th
 A passage's kind is what the passage is, and one passage can be two. A decision record — a `## Decision` paragraph, a `Decision:` line — is a `decision`, and each rule it decides, stated there or under its consequences, is a `requirement` under the record's stem as well: a record yields both, and neither stands in for the other. A bullet list beneath a rule, the items a sentence introduces with a colon, and an acceptance list under a story are `criterion`s under that rule's id, never requirements of their own.
 
 For [Withdrawals](claims.md#withdrawals) such as a `Deprecated:` line or a changelog's `Removed` entry, emit a `retire` under the subject's stem, never a `requirement` stating the negative. Its `id` names the behaviour withdrawn as the standing requirement or the other sources spell it, so the withdrawal matches the requirement it withdraws.
+
+A passage can name the record it withdraws instead: a requirement, a decision, a contract, or one scenario of a requirement (`Withdraw REQ-017/SCN-004.`).
+
+- **Named:** copy the passage into the `retire`'s `statement` verbatim, the verb and the ID exactly as the docs spell them. The one change is the usual one: a technology the passage's description of the behaviour names is stated by its role (`Withdraw REQ-017/SCN-004, the Kafka export.` becomes `Withdraw REQ-017/SCN-004, the outbound stream export.`), while a withdrawal of a decision keeps its words whole. Its `id` is still a claim id under the subject's stem (`orders.export-csv`), never the record's ID.
+- **One record each:** a passage naming two records is two withdrawals, so emit one `retire` per record.
+- **Cited, not withdrawn:** a record or scenario the passage cites as its reason (`Withdraw ADR-009; see REQ-017/SCN-004.`) stays in that `statement` and is no second withdrawal. A record a page mentions without withdrawing it is no withdrawal at all.
+- **Unnamed:** a withdrawal the docs name by its words alone carries a domain claim `id` but no record address. Never supply a requirement, scenario, or decision ID the docs do not give, and never choose which scenario a behaviour's withdrawal removes.
+
+A scenario withdrawal leaves its requirement standing with its other scenarios. Where the docs also state what that requirement now does, the revised behaviour is an ordinary `requirement` under its own id, never `keep-only`.
+
+A passage replacing a design choice (`Replace ADR-006: the only order export route is GET /orders/export/json.`) is one `decision`, verbatim. It is no `retire` of that decision, no `requirement` stating what is no longer served, and no `contract`: the engine decides what it supersedes.
 
 For [Keeps](claims.md#keeps), mark each behaviour the passage says stays as it is. If separate passages keep and withdraw the same behaviour, emit both the marked `requirement` and the `retire` under the same `id` so the engine can refuse the contradiction.
 
@@ -92,6 +103,10 @@ Decision: use the existing transactional email provider rather than introducing 
 Deprecated: security questions are no longer offered as a way to reset a password.
 
 A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires.
+
+Withdraw REQ-004/SCN-002, the reset by text message.
+
+Replace ADR-003: the only reset route is POST /password-reset.
 ```
 
 Output:
@@ -108,12 +123,14 @@ Output:
     { "kind": "decision", "path": "password-reset.md#L15", "decision": "Use the existing transactional email provider rather than introducing a new notification service." },
     { "kind": "retire", "id": "password-reset.security-questions", "path": "password-reset.md#L17", "statement": "Security questions are no longer offered as a way to reset a password." },
     { "kind": "requirement", "id": "password-reset.expiry-notice", "path": "password-reset.md#L19", "statement": "A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires." },
-    { "kind": "decision", "path": "password-reset.md#L19", "decision": "A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires." }
+    { "kind": "decision", "path": "password-reset.md#L19", "decision": "A reset request is answered with an object whose expiresInMinutes field holds the minutes before the link expires." },
+    { "kind": "retire", "id": "password-reset.text-message", "path": "password-reset.md#L21", "statement": "Withdraw REQ-004/SCN-002, the reset by text message." },
+    { "kind": "decision", "path": "password-reset.md#L23", "decision": "Replace ADR-003: the only reset route is POST /password-reset." }
   ]
 }
 ```
 
-The second paragraph is one requirement: its second sentence states the conditions of the first, so the statement runs to the end of the paragraph and the expired-link refusal is no criterion. The third names the store's product in passing, so it is two claims at one line: the rule, a `requirement` by the role the product plays, and the product, a `decision` verbatim. The `Deprecated:` line withdraws a reset path, so it is a `retire` under the subject's stem naming that path, and no `requirement` states that the questions are not offered. The last line tells the requester when the link expires and names the field that carries it. Both claims keep `expiresInMinutes`.
+The second paragraph is one requirement: its second sentence states the conditions of the first, so the statement runs to the end of the paragraph and the expired-link refusal is no criterion. The third names the store's product in passing, so it is two claims at one line: the rule, a `requirement` by the role the product plays, and the product, a `decision` verbatim. The `Deprecated:` line withdraws a reset path, so it is a `retire` under the subject's stem naming that path, and no `requirement` states that the questions are not offered. The next line tells the requester when the link expires and names the field that carries it. Both claims keep `expiresInMinutes`. The withdrawal after it names one scenario, so its `retire` keeps the line verbatim, address and all, under a claim id naming what it covers. The last line replaces a route choice, so it is a `decision` alone, with no `retire` of `ADR-003`.
 
 ## Determinism
 

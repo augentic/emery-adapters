@@ -41,6 +41,14 @@ A source adapter implements the `source-adapter` world (`metadata` and `extract`
 | `adapters/typescript` | `behaviour` | `3` | TypeScript and JavaScript codebases as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
 | `adapters/python` | `behaviour` | `3` | Python codebases (FastAPI, Flask, Django, Click, Celery, and libraries) as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
 
+The intent and documentation adapters never see the standing specification, so they never choose which record a withdrawal removes. A withdrawal named only in words (`Retire CSV order export.`) withdraws the requirement that states that behaviour. To withdraw one scenario and keep the rest of its requirement, supply its address:
+
+1. Read the requirement and scenario IDs from `emery show spec` for the current specification.
+2. Write one withdrawal per record: `Withdraw REQ-017/SCN-004.` A reason may cite other records (`Withdraw ADR-009; see REQ-017/SCN-004.`), but join no second record to it.
+3. State separately whatever the withdrawal leaves stale. Restate the requirement's remaining behaviour positively, and replace a design choice in your own words (`Replace ADR-006: the only order export route is GET /orders/export/json.`). A keep (`Keep the existing authorization rules.`) preserves a behaviour but cannot revise it.
+
+A scenario of a requirement the same change adds has no permanent address yet, so restate that addition or withdraw it whole. The qualified form needs a matching engine, as [CONTRIBUTING.md](CONTRIBUTING.md#engine-pin-and-sibling-co-development) describes.
+
 ### Target adapters
 
 A target adapter implements the `target-adapter` world (`metadata` and `run` over `init`, `build`, and `verify`). During `emery build --change <number> --proposal <id>`, the engine hands the adapter one assignment: the requirements, decisions, and contracts the reviewed proposal adds, changes, or retires, the records it keeps, and the proposed specification as reference. A new target's tree is initialised first. The engine commits what the build left as a private candidate, then the adapter verifies a clean copy of it without changing it. A scenario check names the scenario by its `SCN-NNN` ID and the contracts it proves. A required recorded example needs a separate replay check naming the example, not a scenario. Each check records who decided it (`provenance`: `code` or `model`). Both adapters call `emery_sdk::target::verify(&ctx, PROSE, Decided::new(), check)`: they leave every ordinary check to the model's reading, and report each required replay `skipped` by code, which keeps the verdict unmet: neither replays examples yet ([#285](https://github.com/augentic/emery-adapters/issues/285)). A passing verdict publishes the candidate to the target's result branch.

@@ -16,8 +16,8 @@ Nothing outside the bound seam is reachable; extract works only from this value.
 | `intent` | `statement` | Exactly one: the operator's whole brief, verbatim. `id` equals the source name. |
 | `requirement` | `statement` | One per behaviour the brief adds, changes or keeps, by the role each thing it names plays. |
 | `criterion` | `criterion` | Only when the brief itself states an acceptance criterion. |
-| `decision` | `decision` | Quote each directive that prescribes a technology, platform, or product or fixes an interface's shape (field name or type, wire or file format, encoding) verbatim. |
-| `retire` | `statement` | One per directive that withdraws a behaviour — stop, drop, remove, no longer — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as one present-tense sentence. |
+| `decision` | `decision` | Quote each directive that prescribes a technology, platform, or product, fixes an interface's shape (field name or type, route, wire or file format, encoding), or replaces a design choice, verbatim. |
+| `retire` | `statement` | One per directive that withdraws a behaviour — stop, drop, remove, no longer — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as one present-tense sentence. A directive that names what it withdraws by its ID keeps its own words. |
 | `contract` | `content`, `requirements` | Only where the brief spells out a definition whole and requires a replacement to honour it exactly: the definition copied verbatim into `content`, with the ids of the `requirement` claims it applies to. |
 
 The verbatim `intent` claim preserves the operator's words for the reviewer. A directive left solely inside it never reaches [reconciliation](reconciliation.md). Emit the claims for it separately.
@@ -34,6 +34,17 @@ Quote a directive that fixes an interface's shape as a `decision`. Add a `requir
 A `contract` is rarer than a shape `decision`. A directive naming a field or a format stays a `decision`. A `contract` needs the definition itself in the brief, such as a schema or a table of codes, and the brief's word that a replacement must keep it exactly. Its `content` is copied from the brief character for character, and its `requirements` list the `requirement` ids this brief claims for the behaviour it governs, `[]` only for a definition the whole system keeps. [claims.md](claims.md) holds the rest of the rule.
 
 For [Withdrawals](claims.md#withdrawals) such as `stop sending the weekly digest` or `drop the guest checkout`, emit a `retire`, never a `requirement` stating the negative.
+
+A withdrawal can name its record instead: a requirement, a decision, a contract, or one scenario of a requirement (`Withdraw REQ-017/SCN-004.`).
+
+- **Named:** copy the directive into the `retire`'s `statement` verbatim, the verb and the ID exactly as the brief spells them, and do not restate it in the present tense. The one change is the usual one: a technology the directive's description of the behaviour names is stated by its role (`Withdraw REQ-017/SCN-004, the Kafka export.` becomes `Withdraw REQ-017/SCN-004, the outbound stream export.`), while a withdrawal of a decision keeps its words whole. Its `id` is still a claim id for the behaviour withdrawn (`orders.export-csv`), never the record's ID.
+- **One record each:** a directive naming two records is two directives, so emit one `retire` per record.
+- **Cited, not withdrawn:** a record or scenario the directive cites as its reason (`Withdraw ADR-009; see REQ-017/SCN-004.`) stays in that `statement` and is no second withdrawal.
+- **Unnamed:** a withdrawal the brief names by its words alone (`Retire CSV order export.`) carries a domain claim `id` but no record address. Never supply a requirement, scenario, or decision ID the brief does not give, and never choose which scenario a behaviour's withdrawal removes.
+
+A scenario withdrawal leaves its requirement standing with its other scenarios. Where the brief also states what that requirement now does (`An authorized operator can download their visible orders as JSON only.`), the revised behaviour is an ordinary `requirement` under its own id, never `keep-only`.
+
+A directive replacing a design choice (`Replace ADR-006: the only order export route is GET /orders/export/json.`) is one `decision`, verbatim. It is no `retire` of that decision, no `requirement` stating what is no longer served, and no `contract`: the engine decides what it supersedes.
 
 For [Keeps](claims.md#keeps), `Keep the JSON export and its authorization` marks two behaviours, one `requirement` each. If separate directives keep and withdraw the same behaviour, emit both the marked `requirement` and the `retire` under the same `id` so the engine can refuse the contradiction.
 
@@ -66,7 +77,7 @@ Rules:
 - Exactly one `kind: intent` claim, first, carrying the brief verbatim in `statement` — no summarising, no splitting, no grammatical cleanup. The reviewer must see exactly what the operator wrote.
 - One `requirement` claim per behaviour the brief adds, changes or keeps, in brief order. Quote the operator's wording as one present-tense sentence; do not merge directives or invent ones the brief does not state. The one substitution is a technology's name for its role (`the outbound stream` for `Kafka`, `the secret store` for `Key Vault`), with the technology carried in a `decision` beside it. A brief that is pure context with no directive yields the `intent` echo claim alone.
 - One `decision` claim per directive that prescribes a technology or fixes an interface's shape, in brief order after the requirement it governs (or alone where the directive states no behaviour of its own), carrying the operator's words verbatim.
-- One `retire` claim per withdrawal directive, in brief order, its `statement` the withdrawal as one present-tense sentence under the same substitution.
+- One `retire` claim per withdrawal directive, in brief order, its `statement` the withdrawal as one present-tense sentence under the same substitution, or the directive verbatim where it names its record by ID.
 - A `contract` claim only where the brief requires a definition it spells out whole, after the requirements it applies to.
 - Do not emit a `path:` on any claim but a `contract`, and on a `contract` only where the brief is the one file of a bound tree: there its `path` cites that file at the lines its `content` is copied from. An inline brief has no file, so no claim of it carries a `path`.
 
@@ -75,14 +86,14 @@ Rules:
 Input:
 
 - Source name = `intent`
-- Inline value = `Sessions must expire after 30 minutes of inactivity. Add a search filter to the user list. Each shipment includes its dispatch time in the dispatchedAt field as an ISO 8601 timestamp. Publish each order event to Kafka in Avro format. Stop sending the weekly digest email. Keep the order history as it is.`
+- Inline value = `Sessions must expire after 30 minutes of inactivity. Add a search filter to the user list. Each shipment includes its dispatch time in the dispatchedAt field as an ISO 8601 timestamp. Publish each order event to Kafka in Avro format. Stop sending the weekly digest email. Keep the order history as it is. Withdraw REQ-017/SCN-004. Replace ADR-006: the only order export route is GET /orders/export/json.`
 
 Output:
 
 ```json
 {
   "claims": [
-    { "kind": "intent", "id": "intent", "statement": "Sessions must expire after 30 minutes of inactivity. Add a search filter to the user list. Each shipment includes its dispatch time in the dispatchedAt field as an ISO 8601 timestamp. Publish each order event to Kafka in Avro format. Stop sending the weekly digest email. Keep the order history as it is." },
+    { "kind": "intent", "id": "intent", "statement": "Sessions must expire after 30 minutes of inactivity. Add a search filter to the user list. Each shipment includes its dispatch time in the dispatchedAt field as an ISO 8601 timestamp. Publish each order event to Kafka in Avro format. Stop sending the weekly digest email. Keep the order history as it is. Withdraw REQ-017/SCN-004. Replace ADR-006: the only order export route is GET /orders/export/json." },
     { "kind": "requirement", "id": "session.timeout", "statement": "Sessions must expire after 30 minutes of inactivity." },
     { "kind": "requirement", "id": "user-list.search-filter", "statement": "The user list offers a search filter." },
     { "kind": "requirement", "id": "shipments.dispatch-time", "statement": "Each shipment includes its dispatch time in the dispatchedAt field as an ISO 8601 timestamp." },
@@ -90,9 +101,11 @@ Output:
     { "kind": "requirement", "id": "orders.publish-events", "statement": "Each order event is published to the outbound stream." },
     { "kind": "decision", "decision": "Publish each order event to Kafka in Avro format." },
     { "kind": "retire", "id": "notifications.weekly-digest", "statement": "The weekly digest email is no longer sent." },
-    { "kind": "requirement", "id": "orders.history", "statement": "The order history stays as it is.", "keep-only": true }
+    { "kind": "requirement", "id": "orders.history", "statement": "The order history stays as it is.", "keep-only": true },
+    { "kind": "retire", "id": "orders.export-scenario", "statement": "Withdraw REQ-017/SCN-004." },
+    { "kind": "decision", "decision": "Replace ADR-006: the only order export route is GET /orders/export/json." }
   ]
 }
 ```
 
-Both claims for the third directive keep `dispatchedAt` and its timestamp format. The fourth directive also yields two claims, but only the `decision` names Kafka and Avro. The `requirement` states the publishing behaviour by role. The fifth withdraws the digest, so it yields a `retire`, not a negative `requirement`. The sixth says only that the order history stays, so it is a `requirement` marked `keep-only`.
+Both claims for the third directive keep `dispatchedAt` and its timestamp format. The fourth directive also yields two claims, but only the `decision` names Kafka and Avro. The `requirement` states the publishing behaviour by role. The fifth withdraws the digest, so it yields a `retire`, not a negative `requirement`. The sixth says only that the order history stays, so it is a `requirement` marked `keep-only`. The seventh names one scenario, so its `retire` keeps the directive verbatim under a claim id. The last replaces a route choice, so it is a `decision` alone, with no `retire` of `ADR-006`.

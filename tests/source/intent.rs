@@ -1,4 +1,4 @@
-use super::{ClaimKind, INTENT, Input, KEY, ScriptedModel, check_evidence, scratch};
+use super::{ClaimKind, INTENT, Input, KEY, ScriptedModel, check_evidence, scratch, withdrawals};
 
 const BRIEF: &str = "Let users reset passwords by email.";
 
@@ -212,6 +212,119 @@ async fn keep() {
                 (Some("orders.json-export-authorization"), marked),
             ],
             "each keep crosses the boundary marked"
+        );
+    }
+}
+
+// The engine's own reader judges the withdrawals, since an engine before
+// augentic/emery#650 kept the same statement and read it as withdrawing the
+// whole requirement.
+#[tokio::test]
+async fn scenario_withdrawal() {
+    const SCENARIO: &str = "Withdraw REQ-017/SCN-004.";
+    const DECISION: &str = "Withdraw ADR-009; see REQ-017/SCN-004.";
+    let brief = format!("{SCENARIO} {DECISION}");
+    let project = scratch();
+    project.write("intent.md", &brief);
+    let withdrawn = serde_json::json!({
+        "claims": [
+            { "kind": "intent", "id": KEY, "statement": brief },
+            { "kind": "retire", "id": "orders.export-csv", "statement": SCENARIO },
+            { "kind": "retire", "id": "orders.export-csv-layout", "statement": DECISION },
+        ]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&withdrawn, &withdrawn]);
+
+    let evidence = INTENT.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    let inline = INTENT.accepted(Input::Value(&brief), &model).await;
+    check_evidence(&inline);
+    model.assert_exhausted();
+
+    INTENT.prompted(&model, 1);
+    for evidence in [&evidence, &inline] {
+        let kinds: Vec<ClaimKind> = evidence.claims.iter().map(|claim| claim.kind).collect();
+        assert_eq!(kinds, [ClaimKind::Intent, ClaimKind::Retire, ClaimKind::Retire]);
+        assert_eq!(evidence.claims[0].statement(), brief, "the brief is echoed whole");
+        assert_eq!(
+            withdrawals(evidence),
+            [
+                ("orders.export-csv", SCENARIO.to_owned(), vec!["REQ-017/SCN-004".to_owned()]),
+                ("orders.export-csv-layout", DECISION.to_owned(), vec!["ADR-009".to_owned()]),
+            ],
+            "each withdrawal names its one record, the cited scenario no second target"
+        );
+        assert!(
+            evidence.claims.iter().all(|claim| claim.path.is_none()),
+            "an intent claim has no file"
+        );
+    }
+}
+
+#[tokio::test]
+async fn route_replacement() {
+    const ROUTES: &str = "Replace ADR-006: the only order export route is GET /orders/export/json.";
+    const REVISED: &str = "An authorized operator can download their visible orders as JSON only.";
+    const KEPT: &str = "Keep the existing authorization rules for order export.";
+    let brief = format!("{ROUTES} {REVISED} {KEPT}");
+    let project = scratch();
+    project.write("intent.md", &brief);
+    let replaced = serde_json::json!({
+        "claims": [
+            { "kind": "intent", "id": KEY, "statement": brief },
+            { "kind": "decision", "decision": ROUTES },
+            { "kind": "requirement", "id": "orders.export", "statement": REVISED },
+            {
+                "kind": "requirement",
+                "id": "orders.export-authorization",
+                "statement": "The authorization rules for order export stay as they are.",
+                "keep-only": true,
+            },
+        ]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&replaced, &replaced]);
+
+    let evidence = INTENT.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    let inline = INTENT.accepted(Input::Value(&brief), &model).await;
+    check_evidence(&inline);
+    model.assert_exhausted();
+
+    INTENT.prompted(&model, 1);
+    for evidence in [&evidence, &inline] {
+        let kinds: Vec<ClaimKind> = evidence.claims.iter().map(|claim| claim.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ClaimKind::Intent,
+                ClaimKind::Decision,
+                ClaimKind::Requirement,
+                ClaimKind::Requirement
+            ],
+            "no endpoint, contract, or retirement is inferred from the replacement"
+        );
+        let decision = &evidence.claims[1];
+        assert_eq!(decision.decision(), Some(ROUTES), "the replacement is carried verbatim");
+        assert_eq!(decision.id, None, "a decision carries no id");
+        assert!(!decision.extras.contains_key("route"), "the route is no extra");
+        let marks: Vec<(Option<&str>, Option<&serde_json::Value>)> = evidence.claims[2..]
+            .iter()
+            .map(|claim| (claim.id.as_deref(), claim.extras.get("keep-only")))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                (Some("orders.export"), None),
+                (Some("orders.export-authorization"), Some(&serde_json::Value::Bool(true))),
+            ],
+            "the revised behaviour is unmarked and the keep marked"
+        );
+        assert_eq!(evidence.claims[2].statement(), REVISED, "the revision is the brief's own");
+        assert!(
+            evidence.claims.iter().all(|claim| claim.path.is_none()),
+            "an intent claim has no file"
         );
     }
 }
