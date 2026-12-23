@@ -235,6 +235,35 @@ async fn decision() {
     assert_eq!(decision.id, None, "a decision carries no id");
 }
 
+#[tokio::test]
+async fn keep() {
+    const KEPT: &str = "Reset links stay as they are.";
+    let project = scratch();
+    project.write("docs/password-reset.md", format!("# Password reset\n\n{KEPT}\n"));
+    let survey =
+        inventory(&[("Password reset", "docs/password-reset.md#L1", "password-reset")], &[]);
+    let kept = serde_json::json!({
+        "claims": [{
+            "kind": "requirement",
+            "id": "password-reset.link",
+            "path": "docs/password-reset.md#L3",
+            "statement": "The reset link stays as it is.",
+            "keep-only": true,
+        }]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&survey, &kept]);
+
+    let evidence = DOCUMENTATION.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    model.assert_exhausted();
+
+    let claim = &evidence.claims[0];
+    assert_eq!(claim.kind, ClaimKind::Requirement);
+    assert_eq!(claim.extras.get("keep-only"), Some(&serde_json::Value::Bool(true)), "marked");
+    assert_eq!(claim.path.as_deref(), Some("docs/password-reset.md#L3"), "anchored at the line");
+}
+
 // A page that withdraws a reset path: the `retire` whose id leads with
 // another stem is refused, since the stem check reaches the kind, and the
 // answer that leads it with the subject's stem is accepted, the withdrawal

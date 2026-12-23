@@ -109,7 +109,9 @@ Adapter prompts are Markdown documents compiled into the Wasm component via `eme
 Compatibility with [`augentic/emery`](https://github.com/augentic/emery) is governed by two pins:
 
 1. **WIT contract (`emery:adapter`):** Defined in `augentic/emery`'s `wit/emery.wit` and embedded in `emery-adapter` (re-exported by `emery-sdk`).
-2. **Engine crate revision:** The root `Cargo.toml` pins `emery-sdk` to a specific `augentic/emery` revision (along with `Cargo.lock`). To advance the pin, update the revision or tag in `Cargo.toml`, run `cargo update -p emery-sdk -p emery-prose -p emery-lexicon -p emery-adapter`, and update `supply-chain/` via `make vet-regen`.
+2. **Engine crate revision:** On `main`, `[patch.crates-io]` in `Cargo.toml` selects the Emery Git repository. `Cargo.lock` pins the commit. To use a merged engine change before release, run `cargo update -p emery-sdk --precise <merged-commit>` and review the lockfile diff for `emery-sdk`, `emery-adapter`, `emery-prose` and `emery-lexicon`. Leave unrelated dependencies unchanged. Run `make ci` and use `make vet-regen` if the dependency change requires it.
+
+For local runs, build the CLI from the commit in `Cargo.lock` and rebuild the components with `--locked`. Unreleased commits can share a version even when their interfaces differ. Earlier engines may ignore the `keep-only` marker and treat the claim as an ordinary requirement. They may also fail to load target components built with recorded-example checks.
 
 When co-developing against uncommitted changes in a sibling `../emery` checkout, temporarily replace the Git entry in `[patch.crates-io]` in the root `Cargo.toml` with `path = "../emery/crates/sdk"`. Restore the Git entry before committing.
 
