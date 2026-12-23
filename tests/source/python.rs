@@ -1,6 +1,7 @@
 use super::{
-    Input, PYTHON, ScriptedModel, answer, checked, claim, decision, declared, fixture, inlined,
-    inventory, modules, padded, scratch, signature, surfaces, table_claim, tree, turn_for,
+    Input, PYTHON, ScriptedModel, answer, check_evidence, checked, claim, decision, declared,
+    fixture, inlined, inventory, modules, padded, required, requirement, scratch, signature,
+    surfaces, table_claim, tree, triggers, turn_for,
 };
 
 fn bulk(project: &super::Scratch, file: &str, head: &str) {
@@ -86,10 +87,10 @@ async fn python() {
     for note in [
         "- Surface `start` — entry `app/main.py` — stem `start`: the process bootstrap, run at \
          load: claimed for what those the program serves observe of it as a whole — a rule \
-         applied to every request, a health or status answer, a setting it refuses to run \
-         without; how it readies itself, reaches other systems, and shuts down is the design's, \
-         in `excerpt` and `call` claims; id `start`; reaches `app/routers/orders.py`, \
-         `app/routers/health.py`.",
+         applied to every request, a health or status answer no surface of its own registers, \
+         a setting it refuses to run without; how it readies itself, reaches other systems, and \
+         shuts down is the design's, in `excerpt` and `call` claims; id `start`; reaches \
+         `app/routers/orders.py`, `app/routers/health.py`.",
         ": def `create` L8–L10; under `@router.post(\"\")`; through `fastapi`; id `orders.post`; \
          reaches `app/services/orders.py`, `app/db.py`.",
         ": def `get` L13–L15; under `@router.get(\"/{order_id}\")`; through `fastapi`; id \
@@ -469,10 +470,10 @@ async fn bootstrap_clients() {
         "- Surface `start` — entry `quotes/main.py` — stem `start`: the process bootstrap, run \
          by the console script `quotes`, which calls `run()`: claimed for what those the \
          program serves observe of it as a whole — a rule applied to every request, a health or \
-         status answer, a setting it refuses to run without; how it readies itself, reaches \
-         other systems, and shuts down is the design's, in `excerpt` and `call` claims; id \
-         `start`; reaches `quotes/config.py`, `quotes/secrets.py`, `quotes/rates.py`, \
-         `quotes/routes.py`.",
+         status answer no surface of its own registers, a setting it refuses to run without; how \
+         it readies itself, reaches other systems, and shuts down is the design's, in `excerpt` \
+         and `call` claims; id `start`; reaches `quotes/config.py`, `quotes/secrets.py`, \
+         `quotes/rates.py`, `quotes/routes.py`.",
         ": def `list_rates` L6–L8; under `@router.get(\"/rates\")`; through `fastapi`; id \
          `rates`; reaches nothing beyond its entry.",
     ] {
@@ -2125,8 +2126,8 @@ async fn anchors() {
         "statement": "An order of more than one unit is bulk.", "path": "app/orders.py#L23"
     });
     let routed = serde_json::json!({
-        "kind": "requirement", "id": "start.route",
-        "statement": "The app routes POST /orders to the handler.", "path": "app/main.py#L6"
+        "kind": "requirement", "id": "orders.route",
+        "statement": "Orders are created through POST /orders.", "path": "app/main.py#L6"
     });
     let wired = serde_json::json!({
         "kind": "requirement", "id": "orders.pool",
@@ -3347,4 +3348,152 @@ async fn no_module() {
 
     let model = PYTHON.refused(&project, None, ScriptedModel::default()).await;
     assert!(model.seen().is_empty(), "no turn is spent on a tree with no module");
+}
+
+// A FastAPI service whose bootstrap applies a body limit to every request,
+// serves metrics through a package with no handler of its own, and includes
+// two routers, each declaring a route under a decorator over a handler of
+// several lines; the orders handler reaches a shared helper outside any
+// registration.
+const PY_OWNED: [(&str, &str); 6] = [
+    ("app/__init__.py", ""),
+    (
+        "app/main.py",
+        "from fastapi import FastAPI\nfrom prober import Instrumentator\nfrom sizer import \
+         SizeGuard\n\nfrom .routers import health, orders\n\nMAX_BODY = 1_048_576\n\napp \
+         = FastAPI()\napp.add_middleware(SizeGuard, max_body=MAX_BODY)\n\
+         Instrumentator().instrument(app).expose(app, endpoint=\"/metrics\")\n\
+         app.include_router(orders.router, prefix=\"/api\")\napp.include_router(health.router)\n",
+    ),
+    ("app/routers/__init__.py", ""),
+    (
+        "app/routers/orders.py",
+        "from fastapi import APIRouter, HTTPException\n\nfrom ..shared import normalise\n\nrouter \
+         = APIRouter(prefix=\"/orders\")\n\n\n@router.post(\"\")\nasync def create(body: dict) -> \
+         dict:\n    order = normalise(body)\n    if not order[\"sku\"]:\n        raise \
+         HTTPException(status_code=400, detail=\"sku-required\")\n    return order\n",
+    ),
+    (
+        "app/routers/health.py",
+        "from fastapi import APIRouter, Response\n\nrouter = APIRouter()\nREADY = {\"ready\": \
+         False}\n\n\n@router.get(\"/health/ready\")\ndef ready(response: Response) -> dict:\n    \
+         if not READY[\"ready\"]:\n        response.status_code = 503\n    return READY\n",
+    ),
+    (
+        "app/shared.py",
+        "def normalise(body: dict) -> dict:\n    return {\"sku\": str(body.get(\"sku\", \
+         \"\")).strip()}\n",
+    ),
+];
+
+// The survey answer over `PY_OWNED`: each route at its decorator.
+fn py_owned_inventory() -> String {
+    inventory(
+        &[
+            ("POST /api/orders", "app/routers/orders.py#L8", "orders"),
+            ("GET /health/ready", "app/routers/health.py#L7", "health"),
+        ],
+        &[],
+    )
+}
+
+// A `start` requirement citing only lines inside a decorated route goes back
+// for correction, naming the route's id and the whole decorated span the
+// parser read for it. The body limit, the package's metrics route, and the
+// shared helper lie outside every registration and stand under `start`, and
+// the corrected answer keeps both routes' behaviour beside them with each
+// endpoint once. Split seams run concurrently. The first answer can reach any
+// seam, so it cites both registrations and the remaining answers are neutral.
+#[tokio::test]
+async fn handler_cited() {
+    let ready = |id| {
+        requirement(id, "A service not yet ready is unavailable.", "app/routers/health.py#L9-L10")
+    };
+    let sku =
+        |id| requirement(id, "An order without a sku is refused.", "app/routers/orders.py#L11-L12");
+    let limit = requirement(
+        "start.body-limit",
+        "Every request body is held to one megabyte.",
+        "app/main.py#L10",
+    );
+    let metrics =
+        requirement("start.metrics", "Metrics are served at /metrics.", "app/main.py#L11");
+    let helper =
+        requirement("start.trim-sku", "Every sku is trimmed before use.", "app/shared.py#L1");
+    let strayed = serde_json::json!({
+        "claims": [ready("start.ready"), sku("start.sku-required"), &limit, &metrics, &helper]
+    })
+    .to_string();
+    let corrected = serde_json::json!({
+        "claims": [ready("health.not-ready"), sku("orders.sku-required"), &limit, &metrics, &helper]
+    })
+    .to_string();
+    let owners = [
+        "lies wholly within the registration of `health` at `app/routers/health.py#L7-L11`",
+        "lies wholly within the registration of `orders` at `app/routers/orders.py#L8-L13`",
+    ];
+    let triggered = [
+        ("health", "route", "GET /health/ready", "app/routers/health.py#L7-L11"),
+        ("orders", "route", "POST /api/orders", "app/routers/orders.py#L8-L13"),
+    ];
+
+    // within the inline budget
+    let project = scratch();
+    modules(&project, &PY_OWNED);
+    let model = ScriptedModel::answering([py_owned_inventory(), strayed, corrected]);
+
+    let evidence = PYTHON.accepted(Input::Workspace(&project), &model).await;
+    model.assert_exhausted();
+
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("the handlers' lines are refused");
+    for (claim, owner) in [
+        "claim 0: path `app/routers/health.py#L9-L10`",
+        "claim 1: path `app/routers/orders.py#L11-L12`",
+    ]
+    .into_iter()
+    .zip(owners)
+    {
+        assert!(correction.contains(&format!("{claim} {owner}")), "{claim} is owned: {correction}");
+    }
+    for held in ["claim 2:", "claim 3:", "claim 4:"] {
+        assert!(!correction.contains(held), "{held} lies outside every registration: {correction}");
+    }
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected answer is accepted");
+    check_evidence(&evidence);
+    assert_eq!(
+        required(&evidence),
+        [
+            "health.not-ready",
+            "orders.sku-required",
+            "start.body-limit",
+            "start.metrics",
+            "start.trim-sku"
+        ]
+    );
+    assert_eq!(triggers(&evidence), triggered, "each endpoint once");
+
+    // past it, cut by stem
+    let project = scratch();
+    modules(&project, &PY_OWNED);
+    bulk(&project, "app/shared.py", PY_OWNED[5].1);
+    let stray = serde_json::json!({ "claims": [ready("start.ready"), sku("start.sku-required")] })
+        .to_string();
+    let neutral = decision();
+    let model =
+        ScriptedModel::answering([&py_owned_inventory(), &stray, &neutral, &neutral, &neutral]);
+
+    let evidence = PYTHON.accepted(Input::Workspace(&project), &model).await;
+    model.assert_exhausted();
+
+    let outcomes: Vec<_> = checked(&model).into_iter().map(|exchange| exchange.outcome).collect();
+    let refused: Vec<&String> =
+        outcomes.iter().filter_map(|outcome| outcome.as_ref().err()).collect();
+    assert_eq!((outcomes.len(), refused.len()), (4, 1), "one seam corrects the stray answer");
+    assert!(
+        owners.iter().any(|owner| refused[0].contains(owner)),
+        "the seam names an owner: {}",
+        refused[0]
+    );
+    assert_eq!(triggers(&evidence), triggered, "each endpoint once");
 }

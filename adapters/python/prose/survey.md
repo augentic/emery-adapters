@@ -95,7 +95,7 @@ Four surfaces, each at the decorated function the message lists, each stem by th
 
 ## Anti-patterns
 
-- **Naming `start`.** The bootstrap is the caller's. What it constructs, includes, and runs is `start`'s behaviour by the caller's rule; you name what it registers, not the bootstrap itself.
+- **Naming `start`.** The bootstrap is the caller's. What it constructs, includes, and runs is `start`'s behaviour by the caller's rule, but a handler it registers or includes answers for itself; you name what it registers, not the bootstrap itself.
 - **Naming a module.** A repository, a model, a helper is not a surface; it is reached through the surfaces whose anchors import it. Nor is an upstream client, a secret retriever, or a broker or store gateway the bootstrap constructs and hands on: it is a mechanism reached through the surface or the bootstrap that uses it, held by the design and never by a surface or a slice.
 - **Cutting by directory or layer.** `api/*` is not a surface, nor is `services/*`, nor a Django app as a whole. A surface is what a caller reaches, wherever the code sits.
 - **Inventing a stem.** The stem is derived by the convention from the literal, the type, or the export — not chosen for elegance: `invoice-task` for a task named `invoices.send` is wrong; `invoices` is right.

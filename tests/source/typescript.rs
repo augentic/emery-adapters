@@ -1,7 +1,7 @@
 use super::{
     ClaimKind, Input, ScriptedModel, TYPESCRIPT, answer, check_evidence, checked, claim, decision,
-    declared, fixture, inlined, inventory, modules, padded, scratch, signature, surfaces,
-    table_claim, tree, turn_for,
+    declared, fixture, inlined, inventory, modules, padded, required, requirement, scratch,
+    signature, surfaces, table_claim, tree, triggers, turn_for,
 };
 
 fn bulk(project: &super::Scratch, file: &str, head: &str) {
@@ -74,9 +74,10 @@ async fn typescript() {
     for note in [
         "- Surface `start` — entry `src/index.ts` — stem `start`: the process bootstrap, run at \
          load: claimed for what those the program serves observe of it as a whole — a rule \
-         applied to every request, a health or status answer, a setting it refuses to run \
-         without; how it readies itself, reaches other systems, and shuts down is the design's, \
-         in `excerpt` and `call` claims; id `start`; reaches `src/routes.ts`.",
+         applied to every request, a health or status answer no surface of its own registers, \
+         a setting it refuses to run without; how it readies itself, reaches other systems, and \
+         shuts down is the design's, in `excerpt` and `call` claims; id `start`; reaches \
+         `src/routes.ts`.",
         ": registered L6–L8 in `ordersRouter`; handler L6–L8; through `express`; id `orders.post`; \
          reaches `src/orders.ts`, `src/db.ts`.",
         ": registered L9 in `ordersRouter`; through `express`; id `orders.find-order`; reaches \
@@ -703,10 +704,10 @@ async fn bootstrap_clients() {
     for note in [
         "- Surface `start` — entry `src/index.ts` — stem `start`: the process bootstrap, run at \
          load: claimed for what those the program serves observe of it as a whole — a rule \
-         applied to every request, a health or status answer, a setting it refuses to run \
-         without; how it readies itself, reaches other systems, and shuts down is the design's, \
-         in `excerpt` and `call` claims; id `start`; reaches `src/config.ts`, `src/secrets.ts`, \
-         `src/rates.ts`, `src/routes.ts`.",
+         applied to every request, a health or status answer no surface of its own registers, \
+         a setting it refuses to run without; how it readies itself, reaches other systems, and \
+         shuts down is the design's, in `excerpt` and `call` claims; id `start`; reaches \
+         `src/config.ts`, `src/secrets.ts`, `src/rates.ts`, `src/routes.ts`.",
         ": registered L5–L7 in `ratesRouter`; handler L5–L7; through `express`; id `rates`; \
          reaches nothing beyond its entry.",
     ] {
@@ -2579,4 +2580,143 @@ async fn no_surface() {
             &["src/index.ts", "src/lib/config.ts", "src/lib/db.ts"],
         );
     }
+}
+
+// A service whose bootstrap applies a body limit to every request, serves
+// metrics through a package with no handler of its own, mounts an orders
+// router whose handler spans several lines, and registers a readiness route
+// in place; the orders handler reaches a shared helper outside any
+// registration.
+const OWNED: [(&str, &str); 3] = [
+    (
+        "src/index.ts",
+        "import express from \"express\";\nimport { metrics } from \"metrics-bundle\";\nimport { \
+         ordersRouter } from \"./routes\";\n\nconst BODY_LIMIT = \"1mb\";\nconst app = \
+         express();\napp.use(express.json({ limit: BODY_LIMIT }));\napp.use(metrics({ path: \
+         \"/metrics\" }));\napp.use(\"/api\", ordersRouter());\napp.get(\"/health/ready\", (req, \
+         res) => {\n  if (!app.locals.ready) {\n    return res.status(503).json({ ready: false \
+         });\n  }\n  res.json({ ready: true });\n});\napp.listen(3000);\n",
+    ),
+    (
+        "src/routes.ts",
+        "import { Router } from \"express\";\nimport { normalise } from \"./shared\";\n\nexport \
+         function ordersRouter() {\n  const router = Router();\n  router.post(\"/orders\", async \
+         (req, res) => {\n    const order = normalise(req.body);\n    if (!order.sku) {\n      \
+         return res.status(400).json({ error: \"sku-required\" });\n    }\n    \
+         res.status(201).json(order);\n  });\n  return router;\n}\n",
+    ),
+    (
+        "src/shared.ts",
+        "export function normalise(body: { sku?: string }) {\n  return { sku: body.sku?.trim() ?? \
+         \"\" };\n}\n",
+    ),
+];
+
+// The survey answer over `OWNED`: each route at the first line of its
+// registration.
+fn owned_inventory() -> String {
+    inventory(
+        &[
+            ("POST /api/orders", "src/routes.ts#L6", "orders"),
+            ("GET /health/ready", "src/index.ts#L10", "health"),
+        ],
+        &[],
+    )
+}
+
+// A `start` requirement citing only lines inside a route's registration goes
+// back for correction, naming the route's id and the whole span the parser
+// read for it. The body limit, the package's metrics route, and the shared
+// helper lie outside every registration and stand under `start`, and the
+// corrected answer keeps both routes' behaviour beside them with each
+// endpoint once. Split seams run concurrently. The first answer can reach any
+// seam, so it cites both registrations and the remaining answers are neutral.
+#[tokio::test]
+async fn handler_cited() {
+    let ready =
+        |id| requirement(id, "A service not yet ready is unavailable.", "src/index.ts#L11-L13");
+    let sku = |id| requirement(id, "An order without a sku is refused.", "src/routes.ts#L8-L10");
+    let limit = requirement(
+        "start.body-limit",
+        "Every request body is held to one megabyte.",
+        "src/index.ts#L7",
+    );
+    let metrics =
+        requirement("start.metrics", "Metrics are served at /metrics.", "src/index.ts#L8");
+    let helper =
+        requirement("start.trim-sku", "Every sku is trimmed before use.", "src/shared.ts#L1");
+    let strayed = serde_json::json!({
+        "claims": [ready("start.ready"), sku("start.sku-required"), &limit, &metrics, &helper]
+    })
+    .to_string();
+    let corrected = serde_json::json!({
+        "claims": [ready("health.not-ready"), sku("orders.sku-required"), &limit, &metrics, &helper]
+    })
+    .to_string();
+    let owners = [
+        "lies wholly within the registration of `health` at `src/index.ts#L10-L15`",
+        "lies wholly within the registration of `orders` at `src/routes.ts#L6-L12`",
+    ];
+    let triggered = [
+        ("health", "route", "GET /health/ready", "src/index.ts#L10-L15"),
+        ("orders", "route", "POST /api/orders", "src/routes.ts#L6-L12"),
+    ];
+
+    // within the inline budget
+    let project = scratch();
+    modules(&project, &OWNED);
+    let model = ScriptedModel::answering([owned_inventory(), strayed, corrected]);
+
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
+    model.assert_exhausted();
+
+    let exchanges = checked(&model);
+    let correction = exchanges[0].outcome.as_ref().expect_err("the handlers' lines are refused");
+    for (claim, owner) in
+        ["claim 0: path `src/index.ts#L11-L13`", "claim 1: path `src/routes.ts#L8-L10`"]
+            .into_iter()
+            .zip(owners)
+    {
+        assert!(correction.contains(&format!("{claim} {owner}")), "{claim} is owned: {correction}");
+    }
+    for held in ["claim 2:", "claim 3:", "claim 4:"] {
+        assert!(!correction.contains(held), "{held} lies outside every registration: {correction}");
+    }
+    assert_eq!(exchanges[1].outcome, Ok(String::new()), "the corrected answer is accepted");
+    check_evidence(&evidence);
+    assert_eq!(
+        required(&evidence),
+        [
+            "health.not-ready",
+            "orders.sku-required",
+            "start.body-limit",
+            "start.metrics",
+            "start.trim-sku"
+        ]
+    );
+    assert_eq!(triggers(&evidence), triggered, "each endpoint once");
+
+    // past it, cut by stem
+    let project = scratch();
+    modules(&project, &OWNED);
+    bulk(&project, "src/shared.ts", OWNED[2].1);
+    let stray = serde_json::json!({ "claims": [ready("start.ready"), sku("start.sku-required")] })
+        .to_string();
+    let neutral = decision();
+    let model =
+        ScriptedModel::answering([&owned_inventory(), &stray, &neutral, &neutral, &neutral]);
+
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
+    model.assert_exhausted();
+
+    let outcomes: Vec<_> = checked(&model).into_iter().map(|exchange| exchange.outcome).collect();
+    let refused: Vec<&String> =
+        outcomes.iter().filter_map(|outcome| outcome.as_ref().err()).collect();
+    assert_eq!((outcomes.len(), refused.len()), (4, 1), "one seam corrects the stray answer");
+    assert!(
+        owners.iter().any(|owner| refused[0].contains(owner)),
+        "the seam names an owner: {}",
+        refused[0]
+    );
+    assert_eq!(triggers(&evidence), triggered, "each endpoint once");
 }

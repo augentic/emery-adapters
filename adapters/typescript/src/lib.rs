@@ -21,8 +21,7 @@ impl SourceAdapter for Adapter {
 
     async fn extract(ctx: &Context) -> Result<Evidence, Error> {
         let survey = survey::survey(ctx).await?;
-        let evidence = emery_sdk::extract(ctx, PROSE, &survey.seams).await?;
-        Ok(survey.join(evidence))
+        survey.extract(ctx, PROSE).await
     }
 }
 
