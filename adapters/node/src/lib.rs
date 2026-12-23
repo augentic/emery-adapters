@@ -3,7 +3,9 @@
 //! Initialises the repository with the three root manifests and builds into
 //! that tree with one directory and manifest per stem under the root
 //! `workspaces`. The build runs `npm install`, `tsc --noEmit`, and
-//! `npm test`; the verification reruns them, one check per obligation. Both
+//! `npm test`; at the verification a model reruns them, one check per
+//! ordinary obligation. Each recorded example's replay is reported skipped,
+//! so a build that requires one cannot pass. Both
 //! refuse a tree that lacks a test for a scenario they answer for.
 
 mod check;
@@ -12,7 +14,9 @@ use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
-use emery_sdk::target::{self, Grant, Metadata, Outcome, Report, TargetAdapter, Task, Verdict};
+use emery_sdk::target::{
+    self, Decided, Grant, Metadata, Outcome, Report, TargetAdapter, Task, Verdict,
+};
 use emery_sdk::{Doc, Error, server_error, tracing};
 
 use self::check::Tree;
@@ -46,7 +50,7 @@ impl TargetAdapter for Adapter {
                 let judges = |_: &Verdict| {
                     Ok(Tree::read(&ctx.workspace)?.findings(&ctx.assignment, |_| true))
                 };
-                target::verify(&ctx, PROSE, judges).await.map(Outcome::Verified)
+                target::verify(&ctx, PROSE, Decided::new(), judges).await.map(Outcome::Verified)
             }
         }
     }

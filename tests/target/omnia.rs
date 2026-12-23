@@ -15,7 +15,10 @@ mod topics;
 
 use emery_sdk::target::{Item, Operation};
 
-use super::{Edit, OMNIA, Scenario, Scratch, ScriptedModel, Work, scratch, text, work_for};
+use super::{
+    Edit, OMNIA, Requirement, Scenario, Scratch, ScriptedModel, Work, recorded_example, scratch,
+    text, work_for,
+};
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
 const OMNIA_FUNCTION_MARKER: &str =
@@ -336,6 +339,36 @@ async fn contract_checks() {
     }];
     assignment.keep = vec!["REQ-001".to_owned()];
     OMNIA.contract_checked(&project, assignment, "CON-001").await;
+}
+
+// An added requirement with a recorded example: a model reads its scenario,
+// and the replay its code does not run yet is reported skipped.
+#[tokio::test]
+async fn unreplayed_example() {
+    let project = omnia_tree().await;
+    let mut assignment = omnia_work().assignment();
+    assignment.specification.contracts.push(recorded_example("CON-002", "REQ-001"));
+    assignment.operations.push(Operation::Add {
+        id: "CON-002".to_owned(),
+    });
+
+    OMNIA.unreplayed(&project, assignment, "CON-002").await;
+}
+
+// A retired requirement whose route the tree still serves fails on the
+// model's reading, which no code decision overrides.
+#[tokio::test]
+async fn retired_served() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["orders.get-id.return-order"]);
+    work.retired = vec![Requirement {
+        id: "REQ-009".to_owned(),
+        subject: "orders.export-csv".to_owned(),
+        statement: "An operator can download their orders as CSV.".to_owned(),
+        scenarios: vec![scenario(&[], "GET /orders/export/csv is called", "a CSV file")],
+    }];
+
+    OMNIA.retired_served(&project, &work, "REQ-009").await;
 }
 
 // A contracted route unmentioned in the statement, proving routes come from contracts alone.

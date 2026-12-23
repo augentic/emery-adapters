@@ -6,7 +6,9 @@ use std::path::Path;
 
 use emery_sdk::spec::{Contract, Requirement, Scenario, Specification};
 use emery_sdk::survey::Inventory;
-use emery_sdk::target::{Assignment, Operation, Report, Verdict};
+use emery_sdk::target::{
+    Assignment, Check, Item, Judgement, Operation, Provenance, Report, Verdict,
+};
 use emery_sdk::{ClaimKind, Doc, Evidence, Lexicon, RUNTIME, body, check};
 
 // Every shipped adapter component must have a matching test here.
@@ -30,9 +32,11 @@ fn corpus(docs: &[Doc], crate_dir: &str, prompts: &[&str]) {
     }
 }
 
-// A target puts two prompts, `build.md` and `verify.md`, and its worked
-// examples are the SDK's `Report` and `Verdict`.
-fn target_corpus(docs: &[Doc], crate_dir: &str) {
+// A target puts two prompts, `build.md` and `verify.md`. The build's worked
+// example is the SDK's `Report`; the verify's is the model's reading of
+// `worked`, the assignment its prose describes, with one check per
+// obligation that assignment judges and nothing else.
+fn target_corpus(docs: &[Doc], crate_dir: &str, worked: &Assignment) {
     held(docs, crate_dir, &["build.md", "verify.md"]);
 
     let prompt = body(docs, "build.md").expect("the build prompt is listed");
@@ -49,87 +53,139 @@ fn target_corpus(docs: &[Doc], crate_dir: &str) {
 
     let prompt = body(docs, "verify.md").expect("the verify prompt is listed");
     capped("verify.md", prompt);
-    let verdict: Verdict = serde_json::from_str(fenced_json(prompt, "## Worked example"))
-        .unwrap_or_else(|err| {
-            panic!("`verify.md`: the worked example is not the SDK's Verdict: {err}")
-        });
+    let verdict = reading(fenced_json(prompt, "## Worked example"));
     assert!(!verdict.checks.is_empty(), "`verify.md`: the worked example ran no check");
-    let assignment = judged_by(&verdict);
-    let findings = verdict.findings(&assignment);
+    let findings = verdict.findings(worked);
     assert!(
         findings.is_empty(),
         "`verify.md`: the worked example fails the gate:\n{}",
         findings.join("\n")
     );
+    let judged = worked.judged();
+    for required in &judged {
+        let checks = verdict.checks.iter().filter(|check| check.judges(required)).count();
+        assert_eq!(checks, 1, "`verify.md`: the worked example has {checks} checks of {required}");
+    }
+    for check in &verdict.checks {
+        assert!(
+            judged.iter().any(|required| check.judges(required)),
+            "`verify.md`: the worked example's `{}` judges nothing the brief lists",
+            check.name
+        );
+    }
 }
 
-// The assignment a worked verdict judges: each record it names added, a
-// requirement holding the scenarios its checks name, and a contract applying
-// to each requirement whose check names it.
-fn judged_by(verdict: &Verdict) -> Assignment {
-    let mut requirements: Vec<Requirement> = Vec::new();
-    let mut contracts: Vec<Contract> = Vec::new();
-    for check in &verdict.checks {
-        if check.obligation.starts_with("CON-") {
-            contract_of(&mut contracts, &check.obligation);
-            continue;
-        }
-        let index = requirements.iter().position(|held| held.id == check.obligation);
-        let index = index.unwrap_or_else(|| {
-            requirements.push(Requirement {
-                id: check.obligation.clone(),
-                subject: "orders.worked".to_owned(),
-                statement: "The worked example's requirement.".to_owned(),
-                scenarios: Vec::new(),
-            });
-            requirements.len() - 1
-        });
-        let requirement = &mut requirements[index];
-        if let Some(id) = &check.scenario
-            && !requirement.scenarios.iter().any(|held| &held.id == id)
-        {
-            requirement.scenarios.push(worked_scenario(id));
-        }
-        for id in &check.contracts {
-            let contract = contract_of(&mut contracts, id);
-            if !contract.requirements.contains(&check.obligation) {
-                contract.requirements.push(check.obligation.clone());
-            }
-        }
+// The model's answer a worked `verify.md` example spells, as the SDK records
+// it: `checks` alone, each a `Judgement` and so carrying neither a replay nor
+// who decided it, marked the model's reading.
+fn reading(json: &str) -> Verdict {
+    let mut answer: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json)
+        .unwrap_or_else(|err| panic!("`verify.md`: the worked example is no JSON object: {err}"));
+    let checks = answer.remove("checks").expect("`verify.md`: the worked example holds `checks`");
+    assert!(
+        answer.is_empty(),
+        "`verify.md`: the worked example holds more than `checks`: {answer:?}"
+    );
+    let judgements: Vec<Judgement> = serde_json::from_value(checks).unwrap_or_else(|err| {
+        panic!("`verify.md`: the worked example's checks are not the SDK's Judgement: {err}")
+    });
+    Verdict {
+        checks: judgements
+            .into_iter()
+            .map(|judgement| Check {
+                name: judgement.name,
+                obligation: judgement.obligation,
+                scenario: judgement.scenario,
+                contracts: judgement.contracts,
+                example: None,
+                command: judgement.command,
+                status: judgement.status,
+                provenance: Provenance::Model,
+                output: judgement.output,
+            })
+            .collect(),
     }
-    let operations = requirements
-        .iter()
-        .map(|requirement| &requirement.id)
-        .chain(contracts.iter().map(|contract| &contract.id))
-        .map(|id| Operation::Add { id: id.clone() })
-        .collect();
+}
+
+// The assignment `node`'s worked verify example describes: `REQ-030` added
+// with one scenario, the contract `CON-004` added fixing its answer, and
+// `REQ-012` retired.
+fn node_worked() -> Assignment {
     Assignment {
         proposal: "worked".to_owned(),
-        base: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-        operations,
+        base: WORKED_BASE.to_owned(),
+        operations: vec![
+            Operation::Add {
+                id: "REQ-030".to_owned(),
+            },
+            Operation::Add {
+                id: "CON-004".to_owned(),
+            },
+            Operation::Retire {
+                old: Item::Requirement(worked_requirement("REQ-012", 1)),
+            },
+        ],
         keep: Vec::new(),
         specification: Specification {
-            requirements,
-            contracts,
+            requirements: vec![worked_requirement("REQ-030", 1)],
+            contracts: vec![worked_contract("CON-004", &["REQ-030"])],
             ..Specification::default()
         },
     }
 }
 
-// The contract `id` among `contracts`, added applying to nothing yet where
-// it is not.
-fn contract_of<'c>(contracts: &'c mut Vec<Contract>, id: &str) -> &'c mut Contract {
-    let index = contracts.iter().position(|held| held.id == id).unwrap_or_else(|| {
-        contracts.push(Contract {
-            id: id.to_owned(),
-            name: "The worked example's contract".to_owned(),
-            description: "What the worked example honours.".to_owned(),
-            requirements: Vec::new(),
-            content: "The worked definition.".to_owned(),
-        });
-        contracts.len() - 1
-    });
-    &mut contracts[index]
+// The assignment `omnia`'s worked verify example describes: `REQ-030` added
+// with two scenarios, the contract `CON-004` changed, applying to it and to
+// the kept `REQ-031`, and `REQ-012` retired.
+fn omnia_worked() -> Assignment {
+    let contract = worked_contract("CON-004", &["REQ-030", "REQ-031"]);
+    Assignment {
+        proposal: "worked".to_owned(),
+        base: WORKED_BASE.to_owned(),
+        operations: vec![
+            Operation::Add {
+                id: "REQ-030".to_owned(),
+            },
+            Operation::Change {
+                old: Item::Contract(Contract {
+                    content: "The earlier rounding table.".to_owned(),
+                    ..contract.clone()
+                }),
+            },
+            Operation::Retire {
+                old: Item::Requirement(worked_requirement("REQ-012", 1)),
+            },
+        ],
+        keep: vec!["REQ-031".to_owned()],
+        specification: Specification {
+            requirements: vec![worked_requirement("REQ-030", 2), worked_requirement("REQ-031", 1)],
+            contracts: vec![contract],
+            ..Specification::default()
+        },
+    }
+}
+
+const WORKED_BASE: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn worked_requirement(id: &str, scenarios: usize) -> Requirement {
+    Requirement {
+        id: id.to_owned(),
+        subject: "orders.worked".to_owned(),
+        statement: "The worked example's requirement.".to_owned(),
+        scenarios: (1..=scenarios)
+            .map(|number| worked_scenario(&format!("SCN-{number:03}")))
+            .collect(),
+    }
+}
+
+fn worked_contract(id: &str, requirements: &[&str]) -> Contract {
+    Contract {
+        id: id.to_owned(),
+        name: "The worked example's contract".to_owned(),
+        description: "What the worked example honours.".to_owned(),
+        requirements: requirements.iter().map(|&id| id.to_owned()).collect(),
+        content: "The worked definition.".to_owned(),
+    }
 }
 
 fn worked_scenario(id: &str) -> Scenario {
@@ -261,7 +317,7 @@ fn emery_python() {
 // held to one body.
 #[test]
 fn emery_node() {
-    target_corpus(emery_node::PROSE, "node");
+    target_corpus(emery_node::PROSE, "node", &node_worked());
 
     let layout = body(emery_node::PROSE, "references/layout.md").expect("the layout is listed");
     for (file, scaffolded) in [
@@ -280,5 +336,5 @@ fn emery_node() {
 
 #[test]
 fn emery_omnia() {
-    target_corpus(emery_omnia::PROSE, "omnia");
+    target_corpus(emery_omnia::PROSE, "omnia", &omnia_worked());
 }
