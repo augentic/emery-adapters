@@ -6,6 +6,8 @@
 mod node;
 #[path = "target/omnia.rs"]
 mod omnia;
+#[path = "target/react_mui.rs"]
+mod react_mui;
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,6 +357,15 @@ impl Shipped {
 const NODE: Shipped = Shipped {
     adapter: Adapter::new("node", test_programs::TARGET_EMERY_NODE, emery_node::PROSE),
     metadata: emery_node::Adapter::metadata,
+};
+
+const REACT_MUI: Shipped = Shipped {
+    adapter: Adapter::new(
+        "react-mui",
+        test_programs::TARGET_EMERY_REACT_MUI,
+        emery_react_mui::PROSE,
+    ),
+    metadata: emery_react_mui::Adapter::metadata,
 };
 
 const OMNIA: Shipped = Shipped {

@@ -1,0 +1,672 @@
+{
+  "schema": "behaviour-recorder/behaviour@1",
+  "screen": "sign-in",
+  "inputs": [
+    {
+      "ref": "b1",
+      "adapter": "live",
+      "path": "fixtures/sign-in/scenarios/sign-in.json",
+      "records": 1
+    },
+    {
+      "ref": "b2",
+      "adapter": "live",
+      "path": "fixtures/sign-in/scenarios/wrong-password.json",
+      "records": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "ref": "b1/s01",
+      "input": "b1",
+      "adapter": "live",
+      "title_masked": "Sign in",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "goto",
+            "path": "/login"
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 401,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 401"
+            },
+            {
+              "method": "GET",
+              "path": "/api/providers",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/providers 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Username"
+            },
+            "value": {
+              "kind": "literal",
+              "hash": "e17b2dd037a5e7d5",
+              "exact_hash": "c79aa74a99d9fa5e",
+              "shape": "aaa9"
+            }
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "password"
+            }
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 4,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Sign in"
+            }
+          },
+          "route": "/",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Home",
+              "states": [],
+              "level": 1
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/session",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/session 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/avatar/lee4",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": []
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "b2/s01",
+      "input": "b2",
+      "adapter": "live",
+      "title_masked": "Sign in with a wrong password",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "goto",
+            "path": "/login"
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 401,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 401"
+            },
+            {
+              "method": "GET",
+              "path": "/api/providers",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/providers 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Username"
+            },
+            "value": {
+              "kind": "literal",
+              "hash": "e17b2dd037a5e7d5",
+              "exact_hash": "c79aa74a99d9fa5e",
+              "shape": "aaa9"
+            }
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "password"
+            }
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 4,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Sign in"
+            }
+          },
+          "route": "/login",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [
+            "Wrong username or password."
+          ],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/session",
+              "query": [],
+              "status": 401,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/session 401"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "shapes": [
+    {
+      "key": "GET /api/config 200",
+      "method": "GET",
+      "path": "/api/config",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/theme",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "GET /api/me 200",
+      "method": "GET",
+      "path": "/api/me",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/login",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/name",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "GET /api/me 401",
+      "method": "GET",
+      "path": "/api/me",
+      "status": 401,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/message",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "GET /api/notifications 200",
+      "method": "GET",
+      "path": "/api/notifications",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/read",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "/*/text",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "GET /api/providers 200",
+      "method": "GET",
+      "path": "/api/providers",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/name",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "POST /api/session 200",
+      "method": "POST",
+      "path": "/api/session",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/expires_at",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "POST /api/session 401",
+      "method": "POST",
+      "path": "/api/session",
+      "status": 401,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/message",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    }
+  ],
+  "value_hashes": [
+    "0898271803bbf593",
+    "2eba600a76546717",
+    "71c76c3fa86f9542",
+    "bf9e2ae4b92e5fb4",
+    "d2c84d612254b4ae",
+    "e17b2dd037a5e7d5",
+    "ed191faae060e8c5"
+  ]
+}

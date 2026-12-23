@@ -2,9 +2,15 @@
 
 fn main() {
     omnia_test::build::Components::in_workspace("../..")
-        .packages(["emery-documentation", "emery-intent", "emery-typescript", "emery-python"])
+        .packages([
+            "emery-documentation",
+            "emery-intent",
+            "emery-recording",
+            "emery-typescript",
+            "emery-python",
+        ])
         .group("adapter")
-        .packages(["emery-node", "emery-omnia"])
+        .packages(["emery-node", "emery-react-mui", "emery-omnia"])
         .group("target")
         .package("test-programs")
         .scan("crates/test-programs/programs")

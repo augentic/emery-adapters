@@ -1,0 +1,1303 @@
+{
+  "schema": "behaviour-recorder/behaviour@1",
+  "screen": "items",
+  "inputs": [
+    {
+      "ref": "b1",
+      "adapter": "live",
+      "path": "fixtures/items/scenarios/add-item.json",
+      "records": 2
+    },
+    {
+      "ref": "b2",
+      "adapter": "live",
+      "path": "fixtures/items/scenarios/remove-item.json",
+      "records": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "ref": "b1/s01",
+      "input": "b1",
+      "adapter": "live",
+      "title_masked": "Add an item",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "open",
+            "path": "/items"
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/items",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/items 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Name"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "item_name"
+            }
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace."
+          ],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Add item"
+            }
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 3,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 3,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 2
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 3
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Item added.",
+            "Items in your workspace."
+          ],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/items",
+              "query": [],
+              "status": 201,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/items 201"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "b1/s02",
+      "input": "b1",
+      "adapter": "live",
+      "title_masked": "Add an item when saving fails",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "open",
+            "path": "/items"
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/items",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/items 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Name"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "item_name"
+            }
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace."
+          ],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Add item"
+            }
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace.",
+            "The item could not be saved."
+          ],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/items",
+              "query": [],
+              "status": 500,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/items 500"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "b2/s01",
+      "input": "b2",
+      "adapter": "live",
+      "title_masked": "Remove an item",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "goto",
+            "path": "/items"
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 1
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 2
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Items in your workspace."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/items",
+              "query": [],
+              "status": 200,
+              "auth": false,
+              "request_headers": [
+                "accept",
+                "referer",
+                "user-agent"
+              ],
+              "response_headers": [
+                "content-length",
+                "content-type",
+                "date"
+              ],
+              "shape": "GET /api/items 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "click",
+            "target": {
+              "selector": "tbody tr:first-child button.remove"
+            }
+          },
+          "route": "/items",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Items",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add item",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Name",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Status",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Due",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Items",
+              "headers": [
+                "Name",
+                "Status",
+                "Due",
+                ""
+              ],
+              "row_count": 1,
+              "columns": [
+                {
+                  "header": "Name",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                },
+                {
+                  "header": "Status",
+                  "kind": "enum",
+                  "distinct": 2,
+                  "empty": 0,
+                  "enum_hashes": [
+                    "4c1e9a7d20b5f368",
+                    "b83f05d9e6a1c427"
+                  ]
+                },
+                {
+                  "header": "Due",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "empty",
+                  "distinct": 0,
+                  "empty": 1
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Item removed.",
+            "Items in your workspace."
+          ],
+          "calls": [
+            {
+              "method": "DELETE",
+              "path": "/api/items/{id}",
+              "query": [],
+              "status": 204,
+              "auth": false,
+              "request_headers": [
+                "accept",
+                "referer",
+                "user-agent"
+              ],
+              "response_headers": [
+                "date"
+              ],
+              "shape": "DELETE /api/items/{id} 204"
+            }
+          ]
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "link",
+              "name": "Settings"
+            }
+          },
+          "route": "/settings",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Home",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Items",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Account",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Settings",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "combobox",
+              "name": "Theme",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [
+            "Choose how the app looks."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/settings",
+              "query": [],
+              "status": 200,
+              "auth": false,
+              "request_headers": [
+                "accept",
+                "referer",
+                "user-agent"
+              ],
+              "response_headers": [
+                "content-length",
+                "content-type",
+                "date"
+              ],
+              "shape": "GET /api/settings 200"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "shapes": [
+    {
+      "key": "DELETE /api/items/{id} 204",
+      "method": "DELETE",
+      "path": "/api/items/{id}",
+      "status": 204,
+      "root": "unknown",
+      "fields": [],
+      "enums": [],
+      "samples": 0
+    },
+    {
+      "key": "GET /api/items 200",
+      "method": "GET",
+      "path": "/api/items",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/due",
+          "type": "string",
+          "required": false
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/status",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [
+        {
+          "path": "/*/status",
+          "distinct": 2,
+          "hashes": [
+            "4c1e9a7d20b5f368",
+            "b83f05d9e6a1c427"
+          ]
+        }
+      ],
+      "samples": 3
+    },
+    {
+      "key": "GET /api/settings 200",
+      "method": "GET",
+      "path": "/api/settings",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/theme",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "POST /api/items 201",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 201,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/status",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "POST /api/items 500",
+      "method": "POST",
+      "path": "/api/items",
+      "status": 500,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/message",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    }
+  ],
+  "value_hashes": [
+    "0e7a52c19d3b48f6",
+    "2f9d64a1b07ce385",
+    "4c1e9a7d20b5f368",
+    "6a03e8f2c95d17b4",
+    "93b7c1e05f2a6d48",
+    "b83f05d9e6a1c427",
+    "d14f7a2e86c039b5"
+  ]
+}

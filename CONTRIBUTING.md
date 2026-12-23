@@ -53,7 +53,7 @@ All adapters share a consistent crate structure and publish under the workspace'
 
 ### Source adapters
 
-Located under `adapters/{documentation,intent,typescript,python}` (crate name `emery-<kind>`):
+Located under `adapters/{documentation,intent,recording,typescript,python}` (crate name `emery-<kind>`):
 
 - `src/lib.rs`: Declares `mod survey`, `pub struct Adapter` implementing `emery_sdk::SourceAdapter` (`metadata` and `extract`), `pub static PROSE` embedding all files under `prose/`, and `emery_sdk::export_source!(Adapter)` (gated on `cfg(target_arch = "wasm32")`).
 - `src/survey.rs` and `src/survey/*`: Inspects the input and splits it into extraction `Seam`s. Code adapters (`typescript` and `python`) parse files into `emery_sdk::survey::code::Tree` using a pure-Rust parser (`oxc` or `ruff_python_parser`), implement the SDK's `Recogniser` trait in `survey/surface.rs`, and call `emery_sdk::survey::seams`. The `documentation` adapter parses Markdown outlines and calls `emery_sdk::survey::surfaces`.
@@ -61,7 +61,7 @@ Located under `adapters/{documentation,intent,typescript,python}` (crate name `e
 
 ### Target adapters
 
-Located under `adapters/{node,omnia}` (crate name `emery-<kind>`):
+Located under `adapters/{node,react-mui,omnia}` (crate name `emery-<kind>`):
 
 - `src/lib.rs`: Declares `pub struct Adapter` implementing `emery_sdk::target::TargetAdapter` (`metadata` returning the owned `Grant`s the build and verify turns' worker reaches, and `run` over `Task::Init`, `Task::Build`, and `Task::Verify`, each build and verification carrying the proposal's `Assignment`), `pub static PROSE`, and `emery_sdk::export_target!(Adapter)` on `wasm32`.
 - Scaffolding and syntax checks (`omnia`): `adapters/omnia` scaffolds the workspace template from [`omnia-template`](https://github.com/augentic/omnia-exemplar) during `Task::Init`, lays the Rust skeleton of each assigned requirement the tree's code does not hold yet (`src/scaffold.rs`) before `Task::Build`, and validates the resulting syntax tree with `syn` (`src/tree.rs`) on every build and verify turn.
@@ -92,7 +92,7 @@ Adapter prompts are Markdown documents compiled into the Wasm component via `eme
 
 ### Build and verify prompts
 
-- **`prose/build.md` and `prose/verify.md`:** Required for every target adapter (`node` and `omnia`), each capped at 800 non-blank lines.
+- **`prose/build.md` and `prose/verify.md`:** Required for every target adapter (`node`, `react-mui`, and `omnia`), each capped at 800 non-blank lines.
 - **Worked examples:** `build.md` must carry a `## Worked example` JSON block that parses as `emery_sdk::target::Report` (with valid root-relative `written` paths), and `verify.md` must carry the model's answer: a `checks` array of `emery_sdk::target::Judgement`, with no `provenance` or `example`, which `tests/prose.rs` holds to an assignment written from the example's own description, one check of each obligation it judges and nothing else.
 
 ### Reference documents and worked examples
@@ -127,7 +127,7 @@ make ci
 make check
 
 # Lint the wasm32 guest code alone (matches the first step of make lint-wasm)
-cargo clippy -p emery-documentation -p emery-intent -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
+cargo clippy -p emery-documentation -p emery-intent -p emery-recording -p emery-typescript -p emery-python -p emery-node -p emery-react-mui -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
 
 # Build a single Wasm adapter component (outputs target/wasm32-wasip3/release/emery_<kind>.wasm)
 cargo build -p emery-<kind> --target wasm32-wasip3 --release

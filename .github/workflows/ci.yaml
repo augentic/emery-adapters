@@ -16,4 +16,4 @@ jobs:
     secrets: inherit
     with:
       targets: wasm32-wasip3
-      wasm-packages: emery-documentation emery-intent emery-python emery-typescript emery-node emery-omnia test-programs
+      wasm-packages: emery-documentation emery-intent emery-recording emery-python emery-typescript emery-node emery-react-mui emery-omnia test-programs

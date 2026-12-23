@@ -1,0 +1,8 @@
+[[source]]
+name = "screens"
+adapter = "emery:recording@0.12.0"
+path = "recordings/"
+
+[target]
+name = "recording"
+adapter = "emery:react-mui@0.12.0"

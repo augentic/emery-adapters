@@ -23,6 +23,7 @@ const CLAIM: &str =
     r#"{"claims":[{"kind":"requirement","id":"orders.create","statement":"Creates an order."}]}"#;
 
 const REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
+const REACT_MUI_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["src/orders/index.ts", "src/index.ts", "test/orders.test.tsx", "README.md"]}"#;
 const OMNIA_REPORT: &str = r#"{"covered": ["REQ-001", "ADR-001"], "written": ["crates/orders/src/orders.rs", "crates/orders/tests/orders.rs"]}"#;
 // The handler and test markers the omnia adapter scaffolds for the assignment
 // the driver hands it, and the bodies the scripted turn puts in their place.
@@ -229,6 +230,58 @@ async fn emery_intent() {
     assert!(seen[0].messages[0].contains(BRIEF), "the brief read through the mount is the seam");
 }
 
+// The recording read through the mount is the seam: its brief names the
+// anchor of the step that sent a request, and the routes the recorder saw
+// join the answer as the adapter's own `endpoint` claims.
+#[tokio::test]
+async fn emery_recording() {
+    const ITEMS: &str = r#"{"claims":[{"kind":"requirement","id":"items.add-item","statement":"Adds an item.","path":"items/behaviour.json#L282-L416"}]}"#;
+    let project = scratch();
+    project.write(
+        "items/behaviour.json",
+        include_str!("../examples/recording/recordings/items/behaviour.json"),
+    );
+    let model = ScriptedModel::answering([ITEMS]);
+
+    let stdout = support::run_captured(
+        test_programs::ADAPTER_EMERY_RECORDING,
+        &project,
+        &["evidence"],
+        model.clone(),
+    )
+    .await
+    .expect("the recording is accepted");
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 1, "one recording within the inline budget is one turn");
+    assert!(model.lent()[0].is_some(), "the mount is lent to the turn");
+    leads(&seen[0], emery_recording::PROSE, "extract.md");
+    assert!(
+        seen[0].messages[0].contains("— anchor `items/behaviour.json#L282-L416`"),
+        "read from the lent tree: {}",
+        seen[0].messages[0]
+    );
+    let evidence: emery_sdk::Evidence =
+        serde_json::from_str(&stdout).unwrap_or_else(|err| panic!("evidence JSON: {err}"));
+    assert!(
+        evidence
+            .claims
+            .iter()
+            .any(|claim| claim.extra(emery_sdk::Claim::ROUTE) == Some("POST /api/items")),
+        "the recorded route is an endpoint: {stdout}"
+    );
+    let contract = evidence
+        .claims
+        .iter()
+        .find(|claim| claim.kind == emery_sdk::ClaimKind::Contract)
+        .unwrap_or_else(|| panic!("the operation's request is a contract: {stdout}"));
+    assert_eq!(contract.requirements(), Some(vec!["items.add-item"]), "{stdout}");
+    assert!(
+        contract.content().is_some_and(|content| content.contains("POST /api/items\n")),
+        "the contract defines the request: {stdout}"
+    );
+}
+
 // The survey turn opens first under `survey.md`, and the surface the code
 // derives at the anchor the answer named reaches the seam: the parser and
 // the recogniser ran as a guest over the lent tree.
@@ -333,6 +386,42 @@ async fn emery_node() {
         project.read("package.json").as_deref(),
         Some(include_bytes!("../adapters/node/seed/package.json").as_slice()),
         "the root manifest reached the host's tree through the init"
+    );
+}
+
+// The init scaffolds the root manifests and the shell in the lent tree with
+// no turn, the build writes a stem's screen, its test, and the README
+// through `write_files`, its turns carry the worker grant, and its report and
+// the verdict lift back to the driver.
+#[tokio::test]
+async fn emery_react_mui() {
+    let project = scratch();
+    let written = write_files([
+        File::new("src/orders/index.ts", "export const screens = [];\n"),
+        File::new("src/index.ts", "export * as orders from \"./orders/index.ts\";\n"),
+        File::new(
+            "test/orders.test.tsx",
+            "test(\"REQ-001 SCN-001: an order placed with an item is answered\", () => {});\n",
+        ),
+        File::new("README.md", "## Run\n\n    npm run dev\n"),
+    ]);
+    let model = ScriptedModel::answering([REACT_MUI_REPORT, PASSED]).calling(0, [written]);
+
+    built::<emery_react_mui::Adapter>(
+        test_programs::TARGET_EMERY_REACT_MUI,
+        emery_react_mui::PROSE,
+        &project,
+        model,
+    )
+    .await;
+
+    for path in ["src/orders/index.ts", "src/index.ts", "test/orders.test.tsx", "README.md"] {
+        assert!(project.read(path).is_some(), "the tree holds `{path}` written through the lend");
+    }
+    assert_eq!(
+        project.read("src/main.tsx").as_deref(),
+        Some(include_bytes!("../adapters/react-mui/seed/src/main.tsx").as_slice()),
+        "the entry reached the host's tree through the init"
     );
 }
 

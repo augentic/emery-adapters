@@ -19,9 +19,11 @@ opentelemetry-proto.workspace = true
 serde_json.workspace = true
 emery-documentation = { path = "adapters/documentation" }
 emery-intent = { path = "adapters/intent" }
+emery-recording = { path = "adapters/recording" }
 emery-python = { path = "adapters/python" }
 emery-typescript = { path = "adapters/typescript" }
 emery-node = { path = "adapters/node" }
+emery-react-mui = { path = "adapters/react-mui" }
 emery-omnia = { path = "adapters/omnia" }
 omnia-template.workspace = true
 syn.workspace = true
@@ -107,9 +109,11 @@ strip = true
 "*" = { debug = "line-tables-only" }
 emery-documentation = { opt-level = 2 }
 emery-intent = { opt-level = 2 }
+emery-recording = { opt-level = 2 }
 emery-python = { opt-level = 2 }
 emery-typescript = { opt-level = 2 }
 emery-node = { opt-level = 2 }
+emery-react-mui = { opt-level = 2 }
 emery-omnia = { opt-level = 2 }
 test-programs = { opt-level = 2 }
 
