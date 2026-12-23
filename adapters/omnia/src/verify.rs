@@ -5,6 +5,7 @@
 mod replay;
 mod scenario;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -26,6 +27,24 @@ const TAIL_LINES: usize = 20;
 // Where each step's transcript is kept for a model's reading, ignored by the
 // tree.
 const TRANSCRIPTS: &str = "target/emery-verify";
+// What leads a lent tree's absolute path, ahead of its own directory.
+const WORKTREES: &str = "/.emery/vcs/worktrees/";
+// The lines that open a compiler or cargo diagnostic.
+const HEADINGS: [&str; 5] = ["error:", "error[", "warning:", "warning[", "note:"];
+// The error lines cargo and rustc close a failed build with, which name no
+// fault of their own.
+const SUMMARIES: [&str; 2] = ["error: could not compile `", "error: aborting due to"];
+
+// The stem directory `path` lies in, from a diagnostic's `<path>:<line>`
+// relative to the tree or absolute through its lend, or `None` outside
+// `crates/<dir>/`.
+fn stem_of(path: &str) -> Option<String> {
+    let path = path.split(':').next().unwrap_or(path);
+    let path = path
+        .split_once(WORKTREES)
+        .map_or(path, |(_, rest)| rest.split_once('/').map_or(rest, |(_, relative)| relative));
+    path.strip_prefix("crates/")?.split_once('/').map(|(dir, _)| dir.to_owned())
+}
 
 pub async fn verify(ctx: &VerifyContext) -> Result<Verdict, Error> {
     let root = Path::new(&ctx.workspace);
@@ -67,11 +86,38 @@ impl Ran {
         self.outcome.as_ref().map_or("", |exit| exit.stdout.as_str())
     }
 
-    // Whether either whole stream holds `needle`.
-    fn mentions(&self, needle: &str) -> bool {
-        self.outcome
-            .as_ref()
-            .is_ok_and(|exit| exit.stdout.contains(needle) || exit.stderr.contains(needle))
+    // The stem directories a failed run's errors are located in, or `None`
+    // where they do not attribute it to stems alone: the run was refused or
+    // cut, it shows no error, an error carries no location, or one is located
+    // outside `crates/<dir>/`. An error's location is the first `--> <path>`
+    // under its `error` heading, and each rustfmt `Diff in <path>` is an error
+    // at its path. A warning's or note's span narrows nothing, and cargo's
+    // progress lines and its closing `could not compile` name no fault.
+    fn located(&self) -> Option<BTreeSet<String>> {
+        let exit = self.outcome.as_ref().ok().filter(|exit| !exit.truncated)?;
+        let mut dirs = BTreeSet::new();
+        let mut errors = 0_usize;
+        // an error heading whose location has not been read yet
+        let mut unlocated = false;
+        for line in exit.stderr.lines().chain(exit.stdout.lines()).map(str::trim) {
+            if HEADINGS.iter().any(|heading| line.starts_with(heading)) {
+                if unlocated {
+                    return None;
+                }
+                let summary = SUMMARIES.iter().any(|summary| line.starts_with(summary));
+                unlocated = line.starts_with("error") && !summary;
+                errors += usize::from(unlocated);
+            } else if let Some(path) = line.strip_prefix("--> ") {
+                if unlocated {
+                    dirs.insert(stem_of(path)?);
+                    unlocated = false;
+                }
+            } else if let Some(path) = line.strip_prefix("Diff in ") {
+                errors += 1;
+                dirs.insert(stem_of(path)?);
+            }
+        }
+        (!unlocated && errors > 0).then_some(dirs)
     }
 
     pub fn truncated(&self) -> bool {
@@ -189,18 +235,17 @@ impl Steps {
     }
 
     // The failed step a passing test of the crate at `crates/<dir>/` does not
-    // stand against: a lint, guest build, or formatter whose whole output
-    // names that crate or names no crate, the workspace's test run, or a guest
-    // build that left no component. The workspace's run reports its tests'
+    // stand against: a lint, guest build, or formatter whose diagnostics are
+    // located in that crate or not in stems alone, the workspace's test run,
+    // or a guest build that left no component. The workspace's run reports its tests'
     // results apart from the target each ran in, so a failure there is never
     // attributed to one scenario's test: it stands against every one.
     fn blocking(&self, dir: &str) -> Option<Blocked> {
-        let named = format!("crates/{dir}/");
         let failed = [Some(&self.lint), Some(&self.guest), self.format.as_ref()]
             .into_iter()
             .flatten()
             .filter(|ran| !ran.passed())
-            .find(|ran| ran.mentions(&named) || !ran.mentions("crates/"));
+            .find(|ran| ran.located().is_none_or(|dirs| dirs.contains(dir)));
         if let Some(ran) = failed {
             return Some(Blocked {
                 command: ran.command.clone(),

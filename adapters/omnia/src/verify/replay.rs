@@ -130,13 +130,13 @@ async fn observe(
         REPLAY,
     )
     .await;
-    let answer = answered(&ran);
+    let answer = answered(&ran, example);
     tracing::info!(command = %ran.command, observed = answer.is_ok(), "replayed an example");
     (ran.command, answer)
 }
 
 // What the driver's run answered, or why it answered nothing usable.
-fn answered(ran: &Ran) -> Result<Observed, String> {
+fn answered(ran: &Ran, example: &Example) -> Result<Observed, String> {
     if !ran.passed() {
         return Err(format!("the replay did not run: {}", ran.output()));
     }
@@ -151,9 +151,39 @@ fn answered(ran: &Ran) -> Result<Observed, String> {
     };
     match (answer.remove("observed"), answer.remove("unavailable"), answer.is_empty()) {
         (Some(observed), None, true) => {
+            let observed = single_headers(observed, example)?;
             serde_json::from_value(observed).map_err(|error| refused(error.to_string()))
         }
         (None, Some(Value::String(why)), true) => Err(why),
         _ => Err(refused("neither one observation nor one reason".to_owned())),
     }
+}
+
+// The observation without its `repeated-headers`: the names of headers that
+// came back more than once and so have no one value to compare. A repeated
+// header the example names leaves the replay unobserved; one it does not
+// name is no part of what it judges.
+fn single_headers(mut observed: Value, example: &Example) -> Result<Value, String> {
+    let Some(response) = observed.get_mut("response").and_then(Value::as_object_mut) else {
+        return Ok(observed);
+    };
+    let Some(repeated) = response.remove("repeated-headers") else {
+        return Ok(observed);
+    };
+    let Value::Array(repeated) = repeated else {
+        return Err(format!("the replay answered repeated headers that are no list: {repeated}"));
+    };
+    let named = example.then.response.as_ref().map(|response| &response.headers);
+    for name in &repeated {
+        let Value::String(name) = name else {
+            return Err(format!("the replay answered a repeated header that is no name: {name}"));
+        };
+        if named.is_some_and(|named| named.keys().any(|held| held.eq_ignore_ascii_case(name))) {
+            return Err(format!(
+                "the response sent the `{name}` header more than once, so it has no one value \
+                 to compare with the example's"
+            ));
+        }
+    }
+    Ok(observed)
 }

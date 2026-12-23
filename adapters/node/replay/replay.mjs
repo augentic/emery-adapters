@@ -13,6 +13,12 @@
 // under `body-text`, or `{"unavailable": "<why>"}`. A request `fetch`
 // would not send as recorded is refused before anything is served. JSON is
 // never parsed here, so no number is rounded and no text passes for JSON.
+//
+// The bootstrap under `src/start/` is not run, so neither its middleware nor
+// its fallback and error handlers stand. Under Express and Fastify a request
+// no module's route answers, or an error no module's handler answers, is
+// reported unavailable rather than compared; under a bare `node:http` server
+// it is not detected, and the response the server gives is compared.
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -85,22 +91,68 @@ async function serve(root) {
     const app = express();
     app.use(express.json());
     for (const module of wired) module.register(app);
+    // after every registration: a request no route answered, and an error no
+    // handler of the modules' answered, reach the bootstrap's own handlers,
+    // which the replay does not run
+    let missed;
+    app.use((request, response) => {
+      missed = fellThrough(request.method, request.originalUrl);
+      response.status(404).end();
+    });
+    app.use((error, request, response, next) => {
+      missed = unhandled(error);
+      response.status(500).end();
+    });
     const server = app.listen(0, '127.0.0.1');
     await new Promise((done, failed) => server.once('listening', done).once('error', failed));
-    return { port: server.address().port, close: () => server.close() };
+    return { port: server.address().port, close: () => server.close(), missed: () => missed };
   }
   if (framework === 'fastify') {
     const fastify = (await import(pathToFileURL(require.resolve('fastify')).href)).default;
     const app = fastify();
+    // as for Express, but a handler a module set on the application itself
+    // stands: its error handler is seen through `errorHandler`, and its
+    // not-found handler through the setter it calls on the application
+    const defaultErrors = app.errorHandler;
+    const setNotFound = app.setNotFoundHandler;
+    let ownNotFound = false;
+    app.setNotFoundHandler = function (...args) {
+      if (this === app) ownNotFound = true;
+      return setNotFound.apply(this, args);
+    };
     for (const module of wired) await module.register(app);
+    app.setNotFoundHandler = setNotFound;
+    let missed;
+    if (!ownNotFound) {
+      app.setNotFoundHandler((request, reply) => {
+        missed = fellThrough(request.method, request.url);
+        reply.code(404).send();
+      });
+    }
+    if (app.errorHandler === defaultErrors) {
+      app.setErrorHandler((error, request, reply) => {
+        missed = unhandled(error);
+        reply.code(500).send();
+      });
+    }
     await app.listen({ port: 0, host: '127.0.0.1' });
-    return { port: app.server.address().port, close: () => app.close() };
+    return { port: app.server.address().port, close: () => app.close(), missed: () => missed };
   }
   const server = createServer();
   for (const module of wired) module.register(server);
   server.listen(0, '127.0.0.1');
   await new Promise((done, failed) => server.once('listening', done).once('error', failed));
-  return { port: server.address().port, close: () => server.close() };
+  return { port: server.address().port, close: () => server.close(), missed: () => undefined };
+}
+
+function fellThrough(method, url) {
+  return `no route the modules register answered ${method} ${url}, so the bootstrap's own `
+    + 'fallback would, and a replay does not run the bootstrap';
+}
+
+function unhandled(error) {
+  return `a handler the modules register raised an error none of theirs answered (${error?.message ?? error}), `
+    + "so the bootstrap's error handlers would, and a replay does not run the bootstrap";
 }
 
 async function replay() {
@@ -111,7 +163,10 @@ async function replay() {
   const root = resolve('.');
   const app = await serve(root);
   try {
-    return { response: await exchange(app.port, request) };
+    const response = await exchange(app.port, request);
+    const missed = app.missed();
+    if (missed) unavailable(missed);
+    return { response };
   } finally {
     await app.close();
   }

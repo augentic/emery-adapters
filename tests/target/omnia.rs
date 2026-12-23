@@ -686,6 +686,53 @@ async fn message_capture() {
     }
 }
 
+// A header the guest sent more than once has no one value: an example
+// naming it is skipped, one naming other headers alone still compares, and
+// the same header sent once compares as usual.
+#[tokio::test]
+async fn repeated_headers() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    for (id, example) in [("CON-006", COOKIED_EXAMPLE), ("CON-007", TYPED_EXAMPLE)] {
+        assignment.specification.contracts.push(recorded_example(id, "REQ-001", example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    let repeated = r#"{"observed": {"response": {"status": 200, "headers": {"content-type": "application/json"}, "repeated-headers": ["set-cookie"], "body": {}}}}"#;
+    let single = r#"{"observed": {"response": {"status": 200, "headers": {"content-type": "application/json", "set-cookie": "b=2"}, "body": {}}}}"#;
+
+    for (answer, cookied) in [(repeated, Status::Skipped), (single, Status::Passed)] {
+        let toolchain = replayed(&project, &assignment, &[answer.to_owned(), answer.to_owned()]);
+        let model = ScriptedModel::default();
+        let verdict = OMNIA
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("the verdict is an answer");
+
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        let replayed = replays(&verdict);
+        assert_eq!(
+            replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+            [("CON-006", cookied, Provenance::Code), ("CON-007", Status::Passed, Provenance::Code)],
+            "{replayed:?}"
+        );
+        if cookied == Status::Skipped {
+            assert!(
+                replayed[0].3.contains("sent the `set-cookie` header more than once"),
+                "the skip names the repeated header: {}",
+                replayed[0].3
+            );
+        }
+    }
+}
+
+// An order read setting one cookie.
+const COOKIED_EXAMPLE: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/42"}},
+ "then": {"response": {"status": 200, "headers": {"Set-Cookie": "b=2"}, "body": {}}}}"#;
+
+// An order read naming its content type alone.
+const TYPED_EXAMPLE: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/42"}},
+ "then": {"response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {}}}}"#;
+
 // What the runs cannot show unambiguously fails in code: a workspace test
 // run failing though the scenario's own file passes, its failed test an
 // unjudged namesake of the scenario's in another target or another test
@@ -766,6 +813,111 @@ async fn decided_failure() {
         "the check names the shared name: {}",
         check.output
     );
+}
+
+// A failed step stands against a scenario only where its errors are located
+// in stems alone and one is in the scenario's: a root-only, mixed root and
+// stem, unlocated, or own-stem error fails it, and so does an unlocated error
+// after another stem's warning, since a warning's span narrows nothing.
+// Another stem's error or formatter diff alone leaves it passing. Cargo's
+// progress lines and closing summary name no fault.
+#[tokio::test]
+async fn located_failures() {
+    let project = replay_tree().await;
+    let assignment = uncontracted(omnia_work().assignment());
+    let own = || Toolchain::new().test_file("orders", "orders", &["get_orders_42_is_called"]);
+    let progress = "    Checking common v0.1.0 (/ws/crates/common)\n    Checking orders v0.1.0 \
+                    (/ws/crates/orders)\n";
+    let error =
+        |heading: &str, at: &str| format!("{heading}\n  --> {at}\n   |\n3  | use x;\n   |\n");
+    let closing = "error: could not compile `orders` (lib) due to 1 previous error\n";
+    let fmt =
+        "Diff in /p/.emery/vcs/worktrees/fixture.1/crates/other/src/lib.rs:3:\n-use  x;\n+use x;\n";
+    let linted = |stderr: String| {
+        Toolchain::new()
+            .answering(&OMNIA_LINT, exit(101, "", &stderr))
+            .answering(&OMNIA_TEST, exit(0, "", ""))
+            .answering(&toolchain::OMNIA_GUEST, exit(0, "", ""))
+            .answering(&OMNIA_NIGHTLY, exit(1, "", ""))
+            .chain(&own())
+    };
+    let formatted = |stdout: &str| {
+        Toolchain::new()
+            .answering(&OMNIA_LINT, exit(0, "", ""))
+            .answering(&OMNIA_TEST, exit(0, "", ""))
+            .answering(&toolchain::OMNIA_GUEST, exit(0, "", ""))
+            .answering(&OMNIA_NIGHTLY, exit(0, "rustfmt 1.9.0-nightly", ""))
+            .answering(
+                &["env", "cargo", "+nightly", "fmt", "--all", "--", "--check"],
+                exit(1, stdout, ""),
+            )
+            .chain(&own())
+    };
+    let unused = "error[E0432]: unresolved import `x`";
+    for (toolchain, status) in [
+        // root-only
+        (linted(format!("{progress}{}{closing}", error(unused, "src/lib.rs:3:5"))), Status::Failed),
+        // a stem's error beside the root's
+        (
+            linted(format!(
+                "{progress}{}{}{closing}",
+                error(unused, "crates/other/src/lib.rs:1:1"),
+                error(unused, "tests/routes.rs:2:1")
+            )),
+            Status::Failed,
+        ),
+        // this stem's own
+        (
+            linted(format!(
+                "{progress}{}{closing}",
+                error(unused, "crates/orders/src/orders.rs:3:5")
+            )),
+            Status::Failed,
+        ),
+        // an error with no location
+        (
+            linted(format!(
+                "{progress}error: linking with `cc` failed: exit status: 1\n  = note: ld: \
+                            symbol not found\n{closing}"
+            )),
+            Status::Failed,
+        ),
+        // another stem's warning, then an error with no location
+        (
+            linted(format!(
+                "{progress}{}error: linking with `cc` failed: exit status: 1\n{closing}",
+                error("warning: unused variable: `y`", "crates/other/src/lib.rs:3:5")
+            )),
+            Status::Failed,
+        ),
+        // a formatter diff at the root
+        (
+            formatted("Diff in /p/.emery/vcs/worktrees/fixture.1/src/lib.rs:3:\n-a\n+b\n"),
+            Status::Failed,
+        ),
+        // another stem's error alone, and another stem's formatter diff alone
+        (
+            linted(format!("{progress}{}{closing}", error(unused, "crates/other/src/lib.rs:3:5"))),
+            Status::Passed,
+        ),
+        (formatted(fmt), Status::Passed),
+    ] {
+        let model = ScriptedModel::default();
+        let verdict = OMNIA
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("the verdict is an answer");
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        let [check] = verdict.checks.as_slice() else {
+            panic!("one check: {:?}", verdict.checks);
+        };
+        assert_eq!(
+            (check.status, check.provenance),
+            (status, Provenance::Code),
+            "a failed step decides it: {}",
+            check.output
+        );
+    }
 }
 
 // How long the adapter gives a command: a minute for the formatter probe,
