@@ -13,12 +13,81 @@ mod shapes;
 #[path = "omnia/topics.rs"]
 mod topics;
 
+use std::fmt::Write as _;
+
 use emery_sdk::target::{Item, Operation};
 
+use super::support::toolchain::{self as toolchain, OMNIA_LINT, OMNIA_NIGHTLY, OMNIA_TEST};
 use super::{
-    Edit, OMNIA, Requirement, Scenario, Scratch, ScriptedModel, Work, recorded_example, scratch,
-    text, work_for,
+    Assignment, Edit, OMNIA, Provenance, Requirement, Scenario, Scratch, ScriptedModel, Status,
+    Toolchain, Work, exit, recorded_example, replays, scratch, stimulus, text, work_for,
 };
+
+// The loop passing, with no nightly formatter installed, then each test file
+// of `project` holding a scenario marker run alone, reporting every marked
+// test `ok`. The guest build leaves its component, as a passing one does.
+pub fn passing(project: &Scratch) -> Toolchain {
+    project.write(GUEST_WASM, "\0asm");
+    marked_files(project).into_iter().fold(
+        Toolchain::omnia_loop(),
+        |toolchain, (package, target, tests)| {
+            let tests: Vec<&str> = tests.iter().map(String::as_str).collect();
+            toolchain.test_file(&package, &target, &tests)
+        },
+    )
+}
+
+// Each stem's test file holding a scenario marker, in crate and file order:
+// its package, its target, and the tests the markers name.
+pub fn marked_files(project: &Scratch) -> Vec<(String, String, Vec<String>)> {
+    let sorted = |dir: &std::path::Path| {
+        let mut paths: Vec<_> = std::fs::read_dir(dir).map_or_else(
+            |_| Vec::new(),
+            |entries| entries.flatten().map(|entry| entry.path()).collect(),
+        );
+        paths.sort();
+        paths
+    };
+    let mut found = Vec::new();
+    for crate_dir in sorted(&project.path().join("crates")) {
+        if crate_dir.file_name().is_some_and(|name| name == "common") {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap_or_default();
+        let Some(package) =
+            manifest.lines().find_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
+        else {
+            continue;
+        };
+        for file in sorted(&crate_dir.join("tests")) {
+            if file.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let mut tests = Vec::new();
+            let mut pending = false;
+            for line in text.lines().map(str::trim) {
+                if (line.starts_with("// REQ-") && line.contains(": SCN-"))
+                    || line.starts_with("#[ignore = \"REQ-")
+                {
+                    pending = true;
+                } else if pending && let Some(at) = line.find("fn ") {
+                    let name: String = line[at + 3..]
+                        .chars()
+                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                        .collect();
+                    tests.push(name);
+                    pending = false;
+                }
+            }
+            if !tests.is_empty() {
+                let target = file.file_stem().expect("a file stem").to_string_lossy().into_owned();
+                found.push((package.to_owned(), target, tests));
+            }
+        }
+    }
+    found
+}
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
 const OMNIA_FUNCTION_MARKER: &str =
@@ -330,6 +399,10 @@ async fn contract_checks() {
         assert!(tests.contains(laid), "the scaffold lays `{laid}`:\n{tests}");
     }
 
+    // the handler and the scenarios' tests filled and run, since an ignored
+    // test shows nothing
+    fill(&project);
+
     let old = assignment.specification.contracts[0].clone();
     assignment.specification.contracts[0]
         .content
@@ -341,18 +414,543 @@ async fn contract_checks() {
     OMNIA.contract_checked(&project, assignment, "CON-001").await;
 }
 
-// An added requirement with a recorded example: a model reads its scenario,
-// and the replay its code does not run yet is reported skipped.
+// A scenario whose test is still ignored never ran, so the adapter's code
+// fails it, and decides everything with no model turn.
 #[tokio::test]
-async fn unreplayed_example() {
+async fn ignored_scenario() {
     let project = omnia_tree().await;
-    let mut assignment = omnia_work().assignment();
-    assignment.specification.contracts.push(recorded_example("CON-002", "REQ-001"));
-    assignment.operations.push(Operation::Add {
-        id: "CON-002".to_owned(),
-    });
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
+    OMNIA.build_work(&project, &model, &omnia_work()).await.expect("a turn filling nothing");
+    let assignment = uncontracted(omnia_work().assignment());
 
-    OMNIA.unreplayed(&project, assignment, "CON-002").await;
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_assignment(&project, &model, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    let [check] = verdict.checks.as_slice() else {
+        panic!("one check: {:?}", verdict.checks);
+    };
+    assert_eq!(
+        (check.obligation.as_str(), check.scenario.as_deref(), check.status, check.provenance),
+        ("REQ-001", Some("SCN-001"), Status::Failed, Provenance::Code)
+    );
+    assert!(
+        check.output.contains("`get_orders_42_is_called`") && check.output.contains("is ignored"),
+        "the check names the ignored test: {}",
+        check.output
+    );
+    assert_eq!(verdict.unmet(&assignment).len(), 1, "the ignored scenario is unmet");
+}
+
+// Two recorded examples of the requirement replayed over the built guest
+// beside its scenario's passing test: the adapter's code decides all three,
+// so no model turn opens. A wrong count fails its own replay alone, though
+// the candidate's test still passes.
+#[tokio::test]
+async fn recorded_examples() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    for (id, example) in [("CON-002", READ_EXAMPLE), ("CON-003", MISSING_EXAMPLE)] {
+        assignment.specification.contracts.push(recorded_example(id, "REQ-001", example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    let observed = |count: u32| {
+        [
+            format!(
+                r#"{{"observed": {{"response": {{"status": 200, "headers": {{"content-type": "application/json"}}, "body": {{"id": "42", "itemCount": {count}}}}}, "records": [{{"store": "orders", "key": "42", "value": {{"id": "42", "items": 2}}}}]}}}}"#
+            ),
+            r#"{"observed": {"response": {"status": 404, "headers": {"content-type": "application/json", "content-length": "4"}, "body": null}}}"#.to_owned(),
+        ]
+    };
+
+    // the candidate counts the order's two items
+    let toolchain = replayed(&project, &assignment, &observed(2));
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("the verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    assert_eq!(verdict.unmet(&assignment), Vec::<String>::new(), "the verdict passes");
+    assert_eq!(
+        replays(&verdict),
+        [
+            ("CON-002", Status::Passed, Provenance::Code, "observed as recorded"),
+            ("CON-003", Status::Passed, Provenance::Code, "observed as recorded"),
+        ]
+    );
+    let ordinary = &verdict.checks[0];
+    assert_eq!(
+        (
+            ordinary.obligation.as_str(),
+            ordinary.scenario.as_deref(),
+            ordinary.example.as_deref(),
+            ordinary.status,
+            ordinary.provenance,
+            ordinary.command.as_str(),
+            ordinary.output.as_str(),
+        ),
+        (
+            "REQ-001",
+            Some("SCN-001"),
+            None,
+            Status::Passed,
+            Provenance::Code,
+            "cargo test -p orders --test orders",
+            "test get_orders_42_is_called ... ok",
+        ),
+        "the scenario's test decides it"
+    );
+    for check in verdict.checks.iter().filter(|check| check.example.is_some()) {
+        assert!(
+            check.command.starts_with(
+                "cargo run --quiet --manifest-path target/emery-replay/Cargo.toml --target-dir \
+                 target -- target/wasm32-wasip3/debug/guest.wasm {"
+            ),
+            "the replay names the driver's command: {}",
+            check.command
+        );
+    }
+    for (path, body) in [
+        (
+            "target/emery-replay/Cargo.toml",
+            include_str!("../../adapters/omnia/replay/manifest.toml"),
+        ),
+        ("target/emery-replay/main.rs", include_str!("../../adapters/omnia/replay/main.rs")),
+    ] {
+        assert_eq!(project.read(path).as_deref(), Some(body.as_bytes()), "the driver's `{path}`");
+    }
+
+    // the candidate counts one item too many, and its test still passes
+    let toolchain = replayed(&project, &assignment, &observed(3));
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    assert_eq!(
+        replays(&verdict),
+        [
+            (
+                "CON-002",
+                Status::Failed,
+                Provenance::Code,
+                r#"response body: expected {"id":"42","itemCount":2}, observed {"id":"42","itemCount":3}"#
+            ),
+            ("CON-003", Status::Passed, Provenance::Code, "observed as recorded"),
+        ]
+    );
+    assert_eq!(verdict.checks[0].status, Status::Passed, "the candidate's test still passes");
+    let unmet = verdict.unmet(&assignment);
+    assert!(
+        matches!(unmet.as_slice(), [line] if line.contains("CON-002")),
+        "the wrong count's replay alone is unmet: {unmet:?}"
+    );
+}
+
+// A kept requirement's request and message examples whose replay cannot
+// run: no guest was built, the driver did not build, the request's run
+// failed and the message was not handled, or the driver answered no
+// observation. Each replay is skipped with its reason, the verdict stays
+// unmet, and no model turn opens, since code decides the kept requirement:
+// failed where the guest build left no component, else passed by its test.
+#[tokio::test]
+async fn replay_unavailable() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    assignment.operations.clear();
+    assignment.keep = vec!["REQ-001".to_owned()];
+    for (id, example) in [("CON-002", READ_EXAMPLE), ("CON-004", CANCELLED_EXAMPLE)] {
+        assignment.specification.contracts.push(recorded_example(id, "REQ-001", example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    let refused = r#"{"unavailable": "the delivery was not handled: rejected: no route for topic `order-cancelled`"}"#;
+    let unbuilt = "error[E0432]: unresolved import `omnia_test::host::deliver`";
+    let garbled = r#"{"observed": {"response": {"status": "two hundred"}}}"#;
+    let cases = [
+        // no component under `target/`, so the driver is never built
+        (
+            false,
+            passing(&project),
+            ["the guest build left no component under `target/wasm32-wasip3/debug/`"; 2],
+        ),
+        // the driver does not compile
+        (true, passing(&project).answering(&DRIVER_BUILD, exit(101, "", unbuilt)), [unbuilt; 2]),
+        // the request's run panics, and the message is refused
+        (
+            true,
+            replayed_exits(&project, &assignment, &[(101, ""), (0, refused)]),
+            [
+                "the replay did not run: exited 101",
+                "the delivery was not handled: rejected: no route for topic `order-cancelled`",
+            ],
+        ),
+        // the driver answers no observation, then nothing at all
+        (
+            true,
+            replayed_exits(&project, &assignment, &[(0, garbled), (0, "replay: booted")]),
+            ["the replay answered no observation"; 2],
+        ),
+    ];
+    for (built, toolchain, reasons) in cases {
+        if built {
+            project.write(GUEST_WASM, "\0asm");
+        } else {
+            std::fs::remove_file(project.path().join(GUEST_WASM)).expect("the guest stands");
+        }
+        let model = ScriptedModel::default();
+        let verdict = OMNIA
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("an unmet verdict is an answer");
+
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        let kept = &verdict.checks[0];
+        let status = if built { Status::Passed } else { Status::Failed };
+        assert_eq!(
+            (kept.obligation.as_str(), kept.scenario.as_deref(), kept.status, kept.provenance),
+            ("REQ-001", None, status, Provenance::Code),
+            "code decides the kept requirement: {}",
+            kept.output
+        );
+        assert_eq!(
+            kept.output.contains("left no component"),
+            !built,
+            "a guest build leaving no component fails it: {}",
+            kept.output
+        );
+        let replayed = replays(&verdict);
+        assert_eq!(
+            replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+            [
+                ("CON-002", Status::Skipped, Provenance::Code),
+                ("CON-004", Status::Skipped, Provenance::Code),
+            ]
+        );
+        for ((_, _, _, output), reason) in replayed.iter().zip(reasons) {
+            assert!(output.contains(reason), "the skip says `{reason}`: {output}");
+        }
+        assert_eq!(
+            verdict.unmet(&assignment).len(),
+            if built { 2 } else { 3 },
+            "each unrun replay is unmet"
+        );
+    }
+}
+
+// A message example whose replay captures what the candidate sent: the
+// exact ordered messages pass, and the same messages in another order fail
+// that replay alone. An example expecting no message passes over an empty
+// capture and fails over one holding a message.
+#[tokio::test]
+async fn message_capture() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    assignment.specification.contracts.push(recorded_example("CON-005", "REQ-001", VOIDED_EXAMPLE));
+    assignment.operations.push(Operation::Add {
+        id: "CON-005".to_owned(),
+    });
+    let voided = r#"{"topic": "order-voided", "payload": {"id": "42"}}"#;
+    let audited = r#"{"topic": "order-audited", "payload": {"id": "42"}}"#;
+
+    for (example, sent, status) in [
+        (VOIDED_EXAMPLE, format!("[{voided}, {audited}]"), Status::Passed),
+        (VOIDED_EXAMPLE, format!("[{audited}, {voided}]"), Status::Failed),
+        (CANCELLED_EXAMPLE, "[]".to_owned(), Status::Passed),
+        (CANCELLED_EXAMPLE, format!("[{voided}]"), Status::Failed),
+    ] {
+        assignment.specification.contracts.pop();
+        assignment.specification.contracts.push(recorded_example("CON-005", "REQ-001", example));
+        let observed = format!(r#"{{"observed": {{"messages": {sent}}}}}"#);
+        let toolchain = replayed(&project, &assignment, &[observed]);
+        let model = ScriptedModel::default();
+        let verdict = OMNIA
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("the verdict is an answer");
+
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        let replayed = replays(&verdict);
+        assert_eq!(
+            replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+            [("CON-005", status, Provenance::Code)],
+            "{replayed:?}"
+        );
+        assert_eq!(verdict.checks[0].status, Status::Passed, "the scenario's test still passes");
+    }
+}
+
+// What the runs cannot show unambiguously fails in code: a workspace test
+// run failing though the scenario's own file passes, its failed test an
+// unjudged namesake of the scenario's in another target or another test
+// altogether, a command the host refuses, a cut run though it shows the
+// test passing, and a test whose name another function in its file shares.
+#[tokio::test]
+async fn decided_failure() {
+    let project = replay_tree().await;
+    let assignment = uncontracted(omnia_work().assignment());
+    let own = || Toolchain::new().test_file("orders", "orders", &["get_orders_42_is_called"]);
+    let workspace_failing = |stdout: &str| {
+        Toolchain::new()
+            .answering(&OMNIA_LINT, exit(0, "", ""))
+            .answering(&OMNIA_TEST, exit(101, stdout, ""))
+            .answering(&toolchain::OMNIA_GUEST, exit(0, "", ""))
+            .answering(&OMNIA_NIGHTLY, exit(1, "", ""))
+            .chain(&own())
+    };
+    let cut = Toolchain::new().answering(
+        &["env", "cargo", "test", "-p", "orders", "--test", "orders"],
+        toolchain::truncated(exit(0, "test get_orders_42_is_called ... ok", "")),
+    );
+    let cases = [
+        (
+            workspace_failing("test merges ... FAILED\n\nfailures:\n    merges"),
+            "the workspace's tests failed",
+        ),
+        (
+            workspace_failing(
+                "test get_orders_42_is_called ... ok\ntest get_orders_42_is_called ... FAILED",
+            ),
+            "the workspace's tests failed",
+        ),
+        (
+            Toolchain::new()
+                .refusing(&OMNIA_LINT, "egress to example.test is not granted")
+                .answering(&OMNIA_TEST, exit(0, "", ""))
+                .answering(&toolchain::OMNIA_GUEST, exit(0, "", ""))
+                .answering(&OMNIA_NIGHTLY, exit(1, "", ""))
+                .chain(&own()),
+            "the host did not run it",
+        ),
+        (Toolchain::omnia_loop().chain(&cut), "the run's output was cut"),
+    ];
+    for (toolchain, reason) in cases {
+        let model = ScriptedModel::default();
+        let verdict = OMNIA
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("a failed verdict is an answer");
+
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        let [check] = verdict.checks.as_slice() else {
+            panic!("one check: {:?}", verdict.checks);
+        };
+        assert_eq!((check.status, check.provenance), (Status::Failed, Provenance::Code));
+        assert!(check.output.contains(reason), "the check says `{reason}`: {}", check.output);
+    }
+
+    // another function in the test file shares the scenario test's name
+    let tests = text(&project, "crates/orders/tests/orders.rs");
+    project.write(
+        "crates/orders/tests/orders.rs",
+        format!("{tests}\nmod other {{\n    #[tokio::test]\n    async fn get_orders_42_is_called() {{}}\n}}\n"),
+    );
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_assignment(&project, &model, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    let [check] = verdict.checks.as_slice() else {
+        panic!("one check: {:?}", verdict.checks);
+    };
+    assert_eq!((check.status, check.provenance), (Status::Failed, Provenance::Code));
+    assert!(
+        check.output.contains("2 functions in `crates/orders/tests/orders.rs` are named"),
+        "the check names the shared name: {}",
+        check.output
+    );
+}
+
+// How long the adapter gives a command: a minute for the formatter probe,
+// five for one replay, and thirty for any other step.
+pub fn timeout_ms(argv: &[String]) -> u32 {
+    match argv.get(1..3) {
+        Some([program, _]) if program == "rustup" => 60_000,
+        Some([program, verb]) if program == "cargo" && verb == "run" => 300_000,
+        _ => 1_800_000,
+    }
+}
+
+// The built guest the adapter replays over, as `cargo build --target
+// wasm32-wasip3` leaves the root package's component.
+const GUEST_WASM: &str = "target/wasm32-wasip3/debug/guest.wasm";
+
+const DRIVER_BUILD: [&str; 8] = [
+    "env",
+    "cargo",
+    "build",
+    "--quiet",
+    "--manifest-path",
+    "target/emery-replay/Cargo.toml",
+    "--target-dir",
+    "target",
+];
+
+// An order read whose response counts its items, with the record it reads
+// named after it.
+const READ_EXAMPLE: &str = r#"{"given": {"records": [{"store": "orders", "key": "42", "value": {"id": "42", "items": 2}}]},
+ "when": {"request": {"method": "GET", "path": "/orders/42"}},
+ "then": {"response": {"status": 200, "body": {"id": "42", "itemCount": 2}},
+          "records": [{"store": "orders", "key": "42", "value": {"id": "42", "items": 2}}]}}"#;
+
+// A missing order: an explicit `null` body under a header named in another
+// case.
+const MISSING_EXAMPLE: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/7", "headers": {"Accept": "application/json"}}},
+ "then": {"response": {"status": 404, "headers": {"Content-Type": "application/json"}, "body": null}}}"#;
+
+// A cancellation delivered, after which the order is voided and audited, in
+// that order.
+const VOIDED_EXAMPLE: &str = r#"{"when": {"message": {"topic": "order-cancelled", "payload": {"id": "42"}}},
+ "then": {"messages": [{"topic": "order-voided", "payload": {"id": "42"}}, {"topic": "order-audited", "payload": {"id": "42"}}]}}"#;
+
+// A cancellation delivered, after which no message is sent.
+const CANCELLED_EXAMPLE: &str = r#"{"when": {"message": {"topic": "order-cancelled", "payload": {"id": "42"}}},
+ "then": {"messages": []}}"#;
+
+// The tree `omnia_work` builds, its scenario's test filled and run, and the
+// guest built where the adapter replays it.
+async fn replay_tree() -> Scratch {
+    let project = omnia_tree().await;
+    let model = ScriptedModel::answering([EMPTY_REPORT]);
+    OMNIA.build_work(&project, &model, &omnia_work()).await.expect("a turn filling nothing");
+    fill(&project);
+    project.write(GUEST_WASM, "\0asm");
+    project
+}
+
+// `assignment` with its route contract standing but not edited, so its
+// scenarios are judged against no contract.
+fn uncontracted(mut assignment: Assignment) -> Assignment {
+    assignment
+        .operations
+        .retain(|operation| !matches!(operation, Operation::Add { id } if id == "CON-001"));
+    assignment
+}
+
+// The handler `omnia_work`'s scaffold lays, answering order 42 and no other.
+const OMNIA_HANDLER_ANSWERS: &str = r#"    if id == "42" {
+        Ok(Json(ReadOutput {}))
+    } else {
+        Err(omnia_sdk::not_found!("no order {id}"))
+    }
+"#;
+
+// Fills the scaffold's handler and its scenario tests as a build would: each
+// test unignored, requesting the path its `When` names and asserting the
+// status its `Then` states, `404` for a missing order and else `200` with the
+// empty order.
+fn fill(project: &Scratch) {
+    let module = text(project, "crates/orders/src/orders.rs");
+    assert!(module.contains(OMNIA_HANDLER_MARKER), "the scaffold lays the handler:\n{module}");
+    project.write(
+        "crates/orders/src/orders.rs",
+        module.replace(OMNIA_HANDLER_MARKER, OMNIA_HANDLER_ANSWERS),
+    );
+
+    let tests = text(project, "crates/orders/tests/orders.rs");
+    let mut filled = String::new();
+    let (mut path, mut missing, mut unfilled) = (None, false, false);
+    for line in tests.lines() {
+        let trimmed = line.trim();
+        if let Some(when) = trimmed.strip_prefix("//   When GET ") {
+            path = when.strip_suffix(" is called").map(str::to_owned);
+        }
+        if let Some(then) = trimmed.strip_prefix("//   Then ") {
+            missing = then.contains("no order");
+        }
+        if trimmed.starts_with("#[ignore") {
+            continue;
+        }
+        if trimmed == r#"let id = "<id>";"# {
+            let path = path.take().expect("each scenario's `When` names its path");
+            let assertion = if missing {
+                "    assert_eq!(status, StatusCode::NOT_FOUND);\n    let _ = body;\n".to_owned()
+            } else {
+                "    assert_eq!(status, StatusCode::OK);\n    assert_eq!(body, serde_json::json!({}));\n"
+                    .to_owned()
+            };
+            write!(
+                filled,
+                "    let runtime = boot(backends().await).await;\n    let request = \
+                 Request::get(\"{path}\").body(Bytes::new()).expect(\"request\");\n    let \
+                 (status, body) = call(&runtime, request).await;\n    \
+                 runtime.shutdown();\n{assertion}"
+            )
+            .expect("writing to a string");
+            unfilled = true;
+            continue;
+        }
+        if unfilled {
+            unfilled = !trimmed.starts_with("todo!(");
+            continue;
+        }
+        filled.push_str(line);
+        filled.push('\n');
+    }
+    assert!(!filled.contains("todo!") && !filled.contains("<id>"), "every test filled:\n{filled}");
+    syn::parse_file(&filled)
+        .unwrap_or_else(|err| panic!("the filled tests parse: {err}\n{filled}"));
+    project.write("crates/orders/tests/orders.rs", filled);
+}
+
+// The command replaying `contract`'s example: its state, its stimulus, the
+// records it names, and whether it names messages.
+fn replay_argv(contract: &emery_sdk::spec::Contract) -> Vec<String> {
+    let example = stimulus(contract);
+    let read: Vec<_> = example
+        .then
+        .records
+        .iter()
+        .map(|record| serde_json::json!({ "store": record.store, "key": record.key }))
+        .collect();
+    let stimulus = serde_json::json!({
+        "given": example.given,
+        "when": example.when,
+        "read": read,
+        "messages": example.then.messages.is_some(),
+    });
+    [
+        "env",
+        "cargo",
+        "run",
+        "--quiet",
+        "--manifest-path",
+        "target/emery-replay/Cargo.toml",
+        "--target-dir",
+        "target",
+        "--",
+        GUEST_WASM,
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain([stimulus.to_string()])
+    .collect()
+}
+
+// The loop over `project` passing and the driver building, then each of
+// `assignment`'s examples replayed exiting with `stdouts` in turn.
+fn replayed(project: &Scratch, assignment: &Assignment, stdouts: &[String]) -> Toolchain {
+    let exits: Vec<(i32, &str)> = stdouts.iter().map(|stdout| (0, stdout.as_str())).collect();
+    replayed_exits(project, assignment, &exits)
+}
+
+fn replayed_exits(project: &Scratch, assignment: &Assignment, exits: &[(i32, &str)]) -> Toolchain {
+    let mut toolchain = passing(project).answering(&DRIVER_BUILD, exit(0, "", ""));
+    let examples =
+        assignment.specification.contracts.iter().filter(|contract| contract.is_example());
+    for (contract, (code, stdout)) in examples.zip(exits) {
+        let argv = replay_argv(contract);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        toolchain = toolchain.answering(&argv, exit(*code, stdout, "thread 'main' panicked"));
+    }
+    toolchain
 }
 
 // A retired requirement whose route the tree still serves fails on the

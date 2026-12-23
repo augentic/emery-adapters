@@ -10,6 +10,7 @@ publish.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 emery-sdk.workspace = true
+emery-toolchain-host.workspace = true
 omnia.workspace = true
 omnia-sdk.workspace = true
 omnia-test = { workspace = true, features = ["host"] }
@@ -86,6 +87,9 @@ wasip3 = "0.12.0"
 test-programs = { path = "crates/test-programs" }
 
 emery-sdk = "0.39.0"
+# The engine's `emery:toolchain` host, from the engine revision the SDK patch
+# pins: the suites link it, or a scripted stand-in over its bindings.
+emery-toolchain-host = { git = "https://github.com/augentic/emery" }
 
 omnia = { version = "0.40.0", default-features = false, features = ["jit"] }
 omnia-sdk = { version = "0.40.0", default-features = false }

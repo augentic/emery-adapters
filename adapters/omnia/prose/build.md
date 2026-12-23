@@ -8,10 +8,11 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 
 - `$WORKSPACE` — the project tree, lent writable. It sits on the commit the brief names.
 - **The operations** — each requirement, decision, and contract the proposal adds, changes, or retires, by id, with the record as the base held it beside a change or a retirement.
-- **The kept records** — the records the proposal leaves as they were, which must stand in the tree too: on the target's first build, every one; on a build that edits a contract, each requirement the contract applies to and every decision.
+- **The kept records** — the records the proposal leaves as they were, which must stand in the tree too: on the target's first build, every one; on a build that edits a definition, each requirement the definition applies to and every decision.
 - **The proposed specification, design, and contracts** — the whole specification the proposal makes current, for reference.
   The design is its decisions: each names the technology the system runs against and stands alone, so read each one against every requirement its words reach.
   A contract is an exact definition the requirements it applies to honour. Where its definition holds one `Route: <METHOD> <path>` or one `Message: <name>` line, it fixes the entry point of each of them, and the adapter scaffolded it.
+  A contract whose content is one `emery-example/1` fence is a recorded example, not a definition: one request or delivered message, the stored records before it, and what must follow, of the one requirement it names. It fixes no entry point, the adapter scaffolds nothing from it, and adding or changing one keeps no decision. The verification replays it over the built guest and compares what follows exactly.
 - **What the adapter scaffolded for this build before this turn** — per stem it laid a requirement under:
   - the files it wrote or found held, with their text;
   - the lines it added to the lists;
@@ -26,6 +27,7 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 - **A retired requirement**: remove its handler, consumer, or function, its registration in `handlers()`, its tests, and the constants and types only it used. Keep what another requirement still uses. A part left with nothing loses its file, its `pub mod` line, and its `<part>::handlers()` entry; a stem left with nothing loses its crate and its two root lines.
 - **A decision** added or changed: build the requirements its words reach over the technology it names. Retired: move them off it.
 - **A contract** added or changed: make the requirements it applies to honour its definition exactly, kept ones among them, and bring each of their scenario tests to assert the definition the proposed contract holds. Retired: drop what only it fixed.
+- **A recorded example** added or changed: make the requirement it names answer its request, or handle its message, exactly as it records: the status, each header it names, the JSON body, each record it names under its store and key, and the exact messages sent where it lists them, none where the list is empty. Take each expected value from the example, never from what the code does now. It needs no test of its own, and the adapter lays nothing from it: where no contract fixes the route or topic its request or message reaches, register it yourself, as for a requirement no contract fixes.
 
 ## How to work
 
