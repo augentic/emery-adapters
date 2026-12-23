@@ -8,6 +8,7 @@ use std::{fs, io};
 pub const HARNESS: &str = "reference_oracle";
 pub const HARNESS_PATH: &str = "tests/reference_oracle.rs";
 
+const HARNESS_GUEST: &str = include_str!("../../harness/guest.rs");
 const HARNESS_SUPPORT: &str = include_str!("../../harness/support.rs");
 const FIXTURE_HARNESS: &str = include_str!("../../harness/fixtures.rs");
 const SCENARIO_HARNESS: &str = include_str!("../../harness/scenarios.rs");
@@ -75,6 +76,7 @@ impl Manifest {
         }
         let crate_name = self.package.replace('-', "_");
         fs::create_dir_all(export.join("oracle"))?;
+        fs::write(export.join("oracle/guest.rs"), HARNESS_GUEST)?;
         fs::write(
             export.join("oracle/support.rs"),
             HARNESS_SUPPORT.replace("__CRATE__", &crate_name),

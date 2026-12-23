@@ -1116,6 +1116,7 @@ name = "evals"
 version = "0.12.0"
 dependencies = [
  "emery-sdk",
+ "omnia",
  "omnia-template",
  "serde",
  "serde_json",

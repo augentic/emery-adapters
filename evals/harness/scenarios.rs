@@ -2,6 +2,9 @@
 
 #![expect(clippy::print_stdout, reason = "prints oracle lines read by the eval runner")]
 
+#[path = "../oracle/guest.rs"]
+#[expect(dead_code, reason = "the fixture harness alone boots under `fixtures`")]
+mod guest;
 #[path = "../oracle/support.rs"]
 mod support;
 
@@ -615,7 +618,7 @@ async fn drive(guest: &SourceSpec, settings: &Settings, scenario: &Value) -> Dri
         .messaging(sink.clone())
         .websocket(sink)
         .sql(tables.clone());
-    let booted = boot(guest, backends).await;
+    let booted = boot(guest::scenarios(guest.clone()), backends).await;
     let mut captures: BTreeMap<String, String> = BTreeMap::new();
     let mut reasons = Vec::new();
     let mut stderr_offset = 0usize;
