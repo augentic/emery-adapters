@@ -1,6 +1,6 @@
 use super::{
     ClaimKind, DOCUMENTATION, Input, ScriptedModel, answer, check_evidence, checked, claim,
-    inventory, modules, padded, scratch, tree,
+    inventory, modules, padded, scratch, tree, withdrawals,
 };
 
 const INLINE: &str = "Ship the orders API with idempotent retries.";
@@ -334,6 +334,131 @@ async fn retire() {
     );
     assert_eq!(retire.statement(), WITHDRAWAL, "the statement carries the withdrawal");
     assert_eq!(retire.path.as_deref(), Some("docs/password-reset.md#L5"), "anchored at the line");
+}
+
+// The engine's own reader judges the withdrawals, since an engine before
+// augentic/emery#650 kept the same statement and read it as withdrawing the
+// whole requirement.
+#[tokio::test]
+async fn scenario_withdrawal() {
+    const SCENARIO: &str = "Withdraw REQ-017/SCN-004.";
+    const DECISION: &str = "Withdraw ADR-009; see REQ-017/SCN-004.";
+    let project = scratch();
+    project.write("docs/orders.md", format!("# Orders\n\n{SCENARIO}\n\n{DECISION}\n"));
+    let survey = inventory(&[("Orders", "docs/orders.md#L1", "orders")], &[]);
+    let claims = |anchors: [Option<&str>; 2]| {
+        let mut claims = [
+            serde_json::json!({ "kind": "retire", "id": "orders.export-csv", "statement": SCENARIO }),
+            serde_json::json!({
+                "kind": "retire",
+                "id": "orders.export-csv-layout",
+                "statement": DECISION,
+            }),
+        ];
+        for (claim, anchor) in claims.iter_mut().zip(anchors) {
+            if let Some(anchor) = anchor {
+                claim["path"] = anchor.into();
+            }
+        }
+        serde_json::json!({ "claims": claims }).to_string()
+    };
+    let lines = [Some("docs/orders.md#L3"), Some("docs/orders.md#L5")];
+    let anchored = claims(lines);
+    let unanchored = claims([None; 2]);
+    let model = ScriptedModel::answering([&survey, &anchored, &unanchored]);
+
+    let evidence = DOCUMENTATION.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    let inline =
+        DOCUMENTATION.accepted(Input::Value(&format!("{SCENARIO}\n\n{DECISION}")), &model).await;
+    check_evidence(&inline);
+    model.assert_exhausted();
+
+    DOCUMENTATION.surveyed(&model, 1);
+    let expected = [
+        ("orders.export-csv", SCENARIO.to_owned(), vec!["REQ-017/SCN-004".to_owned()]),
+        ("orders.export-csv-layout", DECISION.to_owned(), vec!["ADR-009".to_owned()]),
+    ];
+    for (evidence, paths) in [(&evidence, lines), (&inline, [None; 2])] {
+        assert_eq!(
+            withdrawals(evidence),
+            expected,
+            "each withdrawal names its one record, the cited scenario no second target"
+        );
+        let anchors: Vec<Option<&str>> =
+            evidence.claims.iter().map(|claim| claim.path.as_deref()).collect();
+        assert_eq!(anchors, paths, "each passage anchors at its own line, a value at none");
+    }
+}
+
+#[tokio::test]
+async fn route_replacement() {
+    const ROUTES: &str = "Replace ADR-006: the only order export route is GET /orders/export/json.";
+    const REVISED: &str = "An authorized operator can download their visible orders as JSON only.";
+    const KEPT: &str = "Keep the existing authorization rules for order export.";
+    let project = scratch();
+    project
+        .write("docs/orders.md", format!("# Orders export\n\n{ROUTES}\n\n{REVISED}\n\n{KEPT}\n"));
+    let survey = inventory(&[("Orders export", "docs/orders.md#L1", "orders")], &[]);
+    let claims = |anchors: [Option<&str>; 3]| {
+        let mut claims = [
+            serde_json::json!({ "kind": "decision", "decision": ROUTES }),
+            serde_json::json!({ "kind": "requirement", "id": "orders.export", "statement": REVISED }),
+            serde_json::json!({
+                "kind": "requirement",
+                "id": "orders.export-authorization",
+                "statement": "The authorization rules for order export stay as they are.",
+                "keep-only": true,
+            }),
+        ];
+        for (claim, anchor) in claims.iter_mut().zip(anchors) {
+            if let Some(anchor) = anchor {
+                claim["path"] = anchor.into();
+            }
+        }
+        serde_json::json!({ "claims": claims }).to_string()
+    };
+    let lines = [Some("docs/orders.md#L3"), Some("docs/orders.md#L5"), Some("docs/orders.md#L7")];
+    let anchored = claims(lines);
+    let unanchored = claims([None; 3]);
+    let model = ScriptedModel::answering([&survey, &anchored, &unanchored]);
+
+    let evidence = DOCUMENTATION.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    let inline = DOCUMENTATION
+        .accepted(Input::Value(&format!("{ROUTES}\n\n{REVISED}\n\n{KEPT}")), &model)
+        .await;
+    check_evidence(&inline);
+    model.assert_exhausted();
+
+    DOCUMENTATION.surveyed(&model, 1);
+    for (evidence, paths) in [(&evidence, lines), (&inline, [None; 3])] {
+        let kinds: Vec<ClaimKind> = evidence.claims.iter().map(|claim| claim.kind).collect();
+        assert_eq!(
+            kinds,
+            [ClaimKind::Decision, ClaimKind::Requirement, ClaimKind::Requirement],
+            "no endpoint, contract, or retirement is inferred from the replacement"
+        );
+        let decision = &evidence.claims[0];
+        assert_eq!(decision.decision(), Some(ROUTES), "the replacement is carried verbatim");
+        assert_eq!(decision.id, None, "a decision carries no id");
+        assert!(!decision.extras.contains_key("route"), "the route is no extra");
+        let marks: Vec<(Option<&str>, Option<&serde_json::Value>)> = evidence.claims[1..]
+            .iter()
+            .map(|claim| (claim.id.as_deref(), claim.extras.get("keep-only")))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                (Some("orders.export"), None),
+                (Some("orders.export-authorization"), Some(&serde_json::Value::Bool(true))),
+            ],
+            "the revised behaviour is unmarked and the keep marked"
+        );
+        let anchors: Vec<Option<&str>> =
+            evidence.claims.iter().map(|claim| claim.path.as_deref()).collect();
+        assert_eq!(anchors, paths, "each passage anchors at its own line, a value at none");
+    }
 }
 
 // A tree past the inline budget is one seam per stem, each over the documents

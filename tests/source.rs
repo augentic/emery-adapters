@@ -257,6 +257,23 @@ fn triggers(evidence: &Evidence) -> Vec<(&str, &str, &str, &str)> {
     triggers
 }
 
+// Each `retire` claim's id and statement, with the records the engine's own
+// reader takes it to withdraw, in claim order.
+fn withdrawals(evidence: &Evidence) -> Vec<(&str, String, Vec<String>)> {
+    evidence
+        .claims
+        .iter()
+        .filter(|claim| claim.kind == ClaimKind::Retire)
+        .map(|claim| {
+            let id = claim.id.as_deref().expect("a retire carries its id");
+            let records = claim
+                .withdrawn_records()
+                .unwrap_or_else(|unclear| panic!("`{id}` withdraws plainly: {unclear}"));
+            (id, claim.statement(), records)
+        })
+        .collect()
+}
+
 // The `requirement` claims' ids, sorted.
 fn required(evidence: &Evidence) -> Vec<&str> {
     let mut ids: Vec<&str> = evidence
