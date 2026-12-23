@@ -12,6 +12,7 @@ Run all commands from the `emery-adapters` repository root (which `emery` mounts
 | [`typescript/emery.toml`](typescript/emery.toml) | `emery:typescript`, `emery:node` | `evals/cases/train/fixture/` |
 | [`python/emery.toml`](python/emery.toml) | `emery:python`, `emery:node` | `evals/cases/fastapi-routers/fixture/` |
 | [`documentation/emery.toml`](documentation/emery.toml) | `emery:documentation`, `emery:node` | [`documentation/docs/orders-api.md`](documentation/docs/orders-api.md) |
+| [`recording/emery.toml`](recording/emery.toml) | `emery:recording`, `emery:node` | [`recording/recordings/`](recording/recordings/), three synthetic `behaviour-recorder/behaviour@1` recordings ([format](../adapters/recording/README.md)): `items`, a `sign-in` over several steps, and `notes` behind it, with background requests and the user's name in a path |
 | [`intent/emery.toml`](intent/emery.toml) | `emery:intent`, `emery:node` | Inline `description` |
 | [`amend/emery.toml`](amend/emery.toml) | `emery:typescript` (`scope = "whole"`), `emery:omnia` | `evals/cases/orders/fixture/` |
 

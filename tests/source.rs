@@ -8,6 +8,8 @@ mod documentation;
 mod intent;
 #[path = "source/python.rs"]
 mod python;
+#[path = "source/recording.rs"]
+mod recording;
 mod support;
 #[path = "source/typescript.rs"]
 mod typescript;
@@ -200,6 +202,11 @@ const TYPESCRIPT: Shipped = Shipped(Adapter::new(
 ));
 const PYTHON: Shipped =
     Shipped(Adapter::new("python", test_programs::ADAPTER_EMERY_PYTHON, emery_python::PROSE));
+const RECORDING: Shipped = Shipped(Adapter::new(
+    "recording",
+    test_programs::ADAPTER_EMERY_RECORDING,
+    emery_recording::PROSE,
+));
 
 fn check_evidence(evidence: &Evidence) {
     assert!(!evidence.claims.is_empty(), "evidence carries no claims");

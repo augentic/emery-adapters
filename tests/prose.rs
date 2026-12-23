@@ -297,6 +297,11 @@ fn emery_intent() {
     corpus(emery_intent::PROSE, "intent", &["extract.md"]);
 }
 
+#[test]
+fn emery_recording() {
+    corpus(emery_recording::PROSE, "recording", &["extract.md"]);
+}
+
 // `survey.md` is the prompt of the one survey turn a workspace opens, so its
 // worked example is held to the SDK's survey answer the same way
 // `extract.md`'s is held to its Evidence.

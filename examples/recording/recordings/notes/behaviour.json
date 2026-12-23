@@ -1,0 +1,1658 @@
+{
+  "schema": "behaviour-recorder/behaviour@1",
+  "screen": "notes",
+  "inputs": [
+    {
+      "ref": "b1",
+      "adapter": "live",
+      "path": "fixtures/notes/scenarios/add-note.json",
+      "records": 1
+    },
+    {
+      "ref": "b2",
+      "adapter": "live",
+      "path": "fixtures/notes/scenarios/remove-note.json",
+      "records": 1
+    }
+  ],
+  "scenarios": [
+    {
+      "ref": "b1/s01",
+      "input": "b1",
+      "adapter": "live",
+      "title_masked": "Add a note",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "goto",
+            "path": "/login"
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 401,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 401"
+            },
+            {
+              "method": "GET",
+              "path": "/api/providers",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/providers 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Username"
+            },
+            "value": {
+              "kind": "literal",
+              "hash": "e17b2dd037a5e7d5",
+              "exact_hash": "c79aa74a99d9fa5e",
+              "shape": "aaa9"
+            }
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "password"
+            }
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 4,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Sign in"
+            }
+          },
+          "route": "/",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Home",
+              "states": [],
+              "level": 1
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/session",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/session 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/avatar/lee4",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": []
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            }
+          ]
+        },
+        {
+          "n": 5,
+          "action": {
+            "kind": "goto",
+            "path": "/notes"
+          },
+          "route": "/notes",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Notes",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add note",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Created",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Notes",
+              "headers": [
+                "Title",
+                "Created",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Title",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Created",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Your notes."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "POST",
+              "path": "/api/token/refresh",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/token/refresh 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/avatar/lee4",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": []
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/inbox/count",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/inbox/count 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/users/lee4/notes",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/users/lee4/notes 200"
+            }
+          ]
+        },
+        {
+          "n": 6,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Title"
+            },
+            "value": {
+              "kind": "literal",
+              "hash": "20f4c294fa1861d6",
+              "exact_hash": "2309434e8df7f8dd",
+              "shape": "Aaa aaaa"
+            }
+          },
+          "route": "/notes",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Notes",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add note",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Created",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Notes",
+              "headers": [
+                "Title",
+                "Created",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Title",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Created",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Your notes."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/inbox/count",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/inbox/count 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            }
+          ]
+        },
+        {
+          "n": 7,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Add note"
+            }
+          },
+          "route": "/notes",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Notes",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add note",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Created",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Notes",
+              "headers": [
+                "Title",
+                "Created",
+                ""
+              ],
+              "row_count": 3,
+              "columns": [
+                {
+                  "header": "Title",
+                  "kind": "text",
+                  "distinct": 3,
+                  "empty": 0
+                },
+                {
+                  "header": "Created",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 3,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Your notes.",
+            "Note added."
+          ],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/users/lee4/notes",
+              "query": [],
+              "status": 201,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/users/lee4/notes 201"
+            },
+            {
+              "method": "GET",
+              "path": "/api/users/lee4/notes",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/users/lee4/notes 200"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ref": "b2/s01",
+      "input": "b2",
+      "adapter": "live",
+      "title_masked": "Remove a note",
+      "steps": [
+        {
+          "n": 1,
+          "action": {
+            "kind": "goto",
+            "path": "/login"
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 401,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 401"
+            },
+            {
+              "method": "GET",
+              "path": "/api/providers",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/providers 200"
+            }
+          ]
+        },
+        {
+          "n": 2,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Username"
+            },
+            "value": {
+              "kind": "literal",
+              "hash": "e17b2dd037a5e7d5",
+              "exact_hash": "c79aa74a99d9fa5e",
+              "shape": "aaa9"
+            }
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 3,
+          "action": {
+            "kind": "fill",
+            "target": {
+              "role": "textbox",
+              "name": "Password"
+            },
+            "value": {
+              "kind": "placeholder",
+              "placeholder": "password"
+            }
+          },
+          "route": "/login",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "heading",
+              "name": "Sign in",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Username",
+              "states": []
+            },
+            {
+              "role": "textbox",
+              "name": "Password",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Sign in",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Forgot password?",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": []
+        },
+        {
+          "n": 4,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Sign in"
+            }
+          },
+          "route": "/",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Home",
+              "states": [],
+              "level": 1
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/api/session",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/session 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/avatar/lee4",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": []
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            }
+          ]
+        },
+        {
+          "n": 5,
+          "action": {
+            "kind": "goto",
+            "path": "/notes"
+          },
+          "route": "/notes",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Notes",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add note",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Created",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Notes",
+              "headers": [
+                "Title",
+                "Created",
+                ""
+              ],
+              "row_count": 2,
+              "columns": [
+                {
+                  "header": "Title",
+                  "kind": "text",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "Created",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 2,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Your notes."
+          ],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/config",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/config 200"
+            },
+            {
+              "method": "POST",
+              "path": "/api/token/refresh",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "POST /api/token/refresh 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/avatar/lee4",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": []
+            },
+            {
+              "method": "GET",
+              "path": "/api/notifications",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/notifications 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/inbox/count",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/inbox/count 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/users/lee4/notes",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/users/lee4/notes 200"
+            }
+          ]
+        },
+        {
+          "n": 6,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "button",
+              "name": "Remove"
+            }
+          },
+          "route": "/notes",
+          "in_scope": true,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Notes",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "textbox",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Add note",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Title",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "Created",
+              "states": []
+            },
+            {
+              "role": "columnheader",
+              "name": "",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "Remove",
+              "states": []
+            }
+          ],
+          "tables": [
+            {
+              "name": "Notes",
+              "headers": [
+                "Title",
+                "Created",
+                ""
+              ],
+              "row_count": 1,
+              "columns": [
+                {
+                  "header": "Title",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                },
+                {
+                  "header": "Created",
+                  "kind": "date",
+                  "pattern": "dd Mon dddd",
+                  "distinct": 1,
+                  "empty": 0
+                },
+                {
+                  "header": "",
+                  "kind": "text",
+                  "distinct": 1,
+                  "empty": 0
+                }
+              ]
+            }
+          ],
+          "texts": [
+            "Your notes.",
+            "Note removed."
+          ],
+          "calls": [
+            {
+              "method": "DELETE",
+              "path": "/api/notes/{id}",
+              "query": [],
+              "status": 204,
+              "request_headers": [],
+              "response_headers": [],
+              "shape": "DELETE /api/notes/{id} 204"
+            },
+            {
+              "method": "GET",
+              "path": "/api/users/lee4/notes",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/users/lee4/notes 200"
+            }
+          ]
+        },
+        {
+          "n": 7,
+          "action": {
+            "kind": "click",
+            "target": {
+              "role": "link",
+              "name": "Settings"
+            }
+          },
+          "route": "/settings",
+          "in_scope": false,
+          "controls": [
+            {
+              "role": "navigation",
+              "name": "Main",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Notes",
+              "states": []
+            },
+            {
+              "role": "link",
+              "name": "Settings",
+              "states": []
+            },
+            {
+              "role": "button",
+              "name": "{value}",
+              "name_hash": "c79aa74a99d9fa5e",
+              "states": []
+            },
+            {
+              "role": "heading",
+              "name": "Settings",
+              "states": [],
+              "level": 1
+            },
+            {
+              "role": "combobox",
+              "name": "Theme",
+              "states": []
+            }
+          ],
+          "tables": [],
+          "texts": [],
+          "calls": [
+            {
+              "method": "GET",
+              "path": "/api/settings",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/settings 200"
+            },
+            {
+              "method": "GET",
+              "path": "/api/me",
+              "query": [],
+              "status": 200,
+              "request_headers": [],
+              "response_headers": [
+                "content-type"
+              ],
+              "shape": "GET /api/me 200"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "shapes": [
+    {
+      "key": "DELETE /api/notes/{id} 204",
+      "method": "DELETE",
+      "path": "/api/notes/{id}",
+      "status": 204,
+      "root": "unknown",
+      "fields": [],
+      "enums": [],
+      "samples": 0
+    },
+    {
+      "key": "GET /api/config 200",
+      "method": "GET",
+      "path": "/api/config",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/theme",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "GET /api/inbox/count 200",
+      "method": "GET",
+      "path": "/api/inbox/count",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/count",
+          "type": "number",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 3
+    },
+    {
+      "key": "GET /api/me 200",
+      "method": "GET",
+      "path": "/api/me",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/login",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/name",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 4
+    },
+    {
+      "key": "GET /api/me 401",
+      "method": "GET",
+      "path": "/api/me",
+      "status": 401,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/message",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "GET /api/notifications 200",
+      "method": "GET",
+      "path": "/api/notifications",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/read",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "/*/text",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 5
+    },
+    {
+      "key": "GET /api/providers 200",
+      "method": "GET",
+      "path": "/api/providers",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/name",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "GET /api/settings 200",
+      "method": "GET",
+      "path": "/api/settings",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/theme",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    },
+    {
+      "key": "GET /api/users/lee4/notes 200",
+      "method": "GET",
+      "path": "/api/users/lee4/notes",
+      "status": 200,
+      "root": "array",
+      "fields": [
+        {
+          "path": "/*",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "/*/created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/*/title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 4
+    },
+    {
+      "key": "POST /api/session 200",
+      "method": "POST",
+      "path": "/api/session",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/expires_at",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "POST /api/token/refresh 200",
+      "method": "POST",
+      "path": "/api/token/refresh",
+      "status": 200,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/expires_at",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 2
+    },
+    {
+      "key": "POST /api/users/lee4/notes 201",
+      "method": "POST",
+      "path": "/api/users/lee4/notes",
+      "status": 201,
+      "root": "object",
+      "fields": [
+        {
+          "path": "/created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "/title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "enums": [],
+      "samples": 1
+    }
+  ],
+  "value_hashes": [
+    "0898271803bbf593",
+    "09d47ee27355244e",
+    "0f847d7ab2116e9f",
+    "20f4c294fa1861d6",
+    "2804b6d38888d1fc",
+    "29a595df9bca8e56",
+    "2eba600a76546717",
+    "3887404f9f5917f7",
+    "71c76c3fa86f9542",
+    "75fd7fad216813f9",
+    "bf9e2ae4b92e5fb4",
+    "d2c84d612254b4ae",
+    "e17b2dd037a5e7d5",
+    "f6e9fcd61d22248a"
+  ]
+}

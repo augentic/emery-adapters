@@ -53,7 +53,7 @@ All adapters share a consistent crate structure and publish under the workspace'
 
 ### Source adapters
 
-Located under `adapters/{documentation,intent,typescript,python}` (crate name `emery-<kind>`):
+Located under `adapters/{documentation,intent,recording,typescript,python}` (crate name `emery-<kind>`):
 
 - `src/lib.rs`: Declares `mod survey`, `pub struct Adapter` implementing `emery_sdk::SourceAdapter` (`metadata` and `extract`), `pub static PROSE` embedding all files under `prose/`, and `emery_sdk::export_source!(Adapter)` (gated on `cfg(target_arch = "wasm32")`).
 - `src/survey.rs` and `src/survey/*`: Inspects the input and splits it into extraction `Seam`s. Code adapters (`typescript` and `python`) parse files into `emery_sdk::survey::code::Tree` using a pure-Rust parser (`oxc` or `ruff_python_parser`), implement the SDK's `Recogniser` trait in `survey/surface.rs`, and call `emery_sdk::survey::seams`. The `documentation` adapter parses Markdown outlines and calls `emery_sdk::survey::surfaces`.
@@ -127,7 +127,7 @@ make ci
 make check
 
 # Lint the wasm32 guest code alone (matches the first step of make lint-wasm)
-cargo clippy -p emery-documentation -p emery-intent -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
+cargo clippy -p emery-documentation -p emery-intent -p emery-recording -p emery-typescript -p emery-python -p emery-node -p emery-omnia -p test-programs --lib --bins --examples --all-features --target wasm32-wasip3 -- -D warnings
 
 # Build a single Wasm adapter component (outputs target/wasm32-wasip3/release/emery_<kind>.wasm)
 cargo build -p emery-<kind> --target wasm32-wasip3 --release

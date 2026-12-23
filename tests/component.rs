@@ -229,6 +229,58 @@ async fn emery_intent() {
     assert!(seen[0].messages[0].contains(BRIEF), "the brief read through the mount is the seam");
 }
 
+// The recording read through the mount is the seam: its brief names the
+// anchor of the step that sent a request, and the routes the recorder saw
+// join the answer as the adapter's own `endpoint` claims.
+#[tokio::test]
+async fn emery_recording() {
+    const ITEMS: &str = r#"{"claims":[{"kind":"requirement","id":"items.add-item","statement":"Adds an item.","path":"items/behaviour.json#L282-L416"}]}"#;
+    let project = scratch();
+    project.write(
+        "items/behaviour.json",
+        include_str!("../examples/recording/recordings/items/behaviour.json"),
+    );
+    let model = ScriptedModel::answering([ITEMS]);
+
+    let stdout = support::run_captured(
+        test_programs::ADAPTER_EMERY_RECORDING,
+        &project,
+        &["evidence"],
+        model.clone(),
+    )
+    .await
+    .expect("the recording is accepted");
+
+    let seen = model.seen();
+    assert_eq!(seen.len(), 1, "one recording within the inline budget is one turn");
+    assert!(model.lent()[0].is_some(), "the mount is lent to the turn");
+    leads(&seen[0], emery_recording::PROSE, "extract.md");
+    assert!(
+        seen[0].messages[0].contains("— anchor `items/behaviour.json#L282-L416`"),
+        "read from the lent tree: {}",
+        seen[0].messages[0]
+    );
+    let evidence: emery_sdk::Evidence =
+        serde_json::from_str(&stdout).unwrap_or_else(|err| panic!("evidence JSON: {err}"));
+    assert!(
+        evidence
+            .claims
+            .iter()
+            .any(|claim| claim.extra(emery_sdk::Claim::ROUTE) == Some("POST /api/items")),
+        "the recorded route is an endpoint: {stdout}"
+    );
+    let contract = evidence
+        .claims
+        .iter()
+        .find(|claim| claim.kind == emery_sdk::ClaimKind::Contract)
+        .unwrap_or_else(|| panic!("the operation's request is a contract: {stdout}"));
+    assert_eq!(contract.requirements(), Some(vec!["items.add-item"]), "{stdout}");
+    assert!(
+        contract.content().is_some_and(|content| content.contains("POST /api/items\n")),
+        "the contract defines the request: {stdout}"
+    );
+}
+
 // The survey turn opens first under `survey.md`, and the surface the code
 // derives at the anchor the answer named reaches the seam: the parser and
 // the recogniser ran as a guest over the lent tree.

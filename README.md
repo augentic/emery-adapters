@@ -40,6 +40,9 @@ A source adapter implements the `source-adapter` world (`metadata` and `extract`
 | `adapters/documentation` | `documentation` | `2` | Written specifications, guides, and Architecture Decision Records (ADRs) as `requirement`, `criterion`, `decision`, and `retire` claims, and a `contract` where a document requires a definition it spells out. |
 | `adapters/typescript` | `behaviour` | `3` | TypeScript and JavaScript codebases as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
 | `adapters/python` | `behaviour` | `3` | Python codebases (FastAPI, Flask, Django, Click, Celery, and libraries) as `requirement` and `criterion` claims, plus `type`, `endpoint`, `call`, and `excerpt` claims. |
+| `adapters/recording` | `behaviour` | `3` | Recorded UI behaviour passes (`behaviour-recorder/behaviour@1` recordings, in the [format it reads](adapters/recording/README.md)) as `requirement` claims named for each operation and `criterion` claims in Given/When/Then form, plus an `endpoint` claim per recorded request and a `type` claim per response body's field names. |
+
+`adapters/recording` reads recordings written by behaviour-recorder, a separate tool that drives a running web app through scripted steps in a browser. The tool is not public, and nothing here fetches or builds it. A recording can also be written by hand: [`adapters/recording/README.md`](adapters/recording/README.md) describes the format, `behaviour-recorder/behaviour@1`.
 
 The intent and documentation adapters never see the standing specification, so they never choose which record a withdrawal removes. A withdrawal named only in words (`Retire CSV order export.`) withdraws the requirement that states that behaviour. To withdraw one scenario and keep the rest of its requirement, supply its address:
 
@@ -86,6 +89,7 @@ cargo build --workspace --target wasm32-wasip3 --release
 # 2. Copy the built component into the local adapter cache
 mkdir -p ~/.emery/adapters
 cp target/wasm32-wasip3/release/emery_documentation.wasm ~/.emery/adapters/emery_documentation@0.12.0.wasm
+cp target/wasm32-wasip3/release/emery_recording.wasm ~/.emery/adapters/emery_recording@0.12.0.wasm
 
 # 3. Extract claims into a numbered change, then review it
 emery change --config examples/documentation/emery.toml

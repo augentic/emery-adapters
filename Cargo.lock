@@ -974,6 +974,7 @@ dependencies = [
  "emery-node",
  "emery-omnia",
  "emery-python",
+ "emery-recording",
  "emery-sdk",
  "emery-typescript",
  "omnia",
@@ -1039,6 +1040,13 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
+]
+
+[[package]]
+name = "emery-recording"
+version = "0.12.0"
+dependencies = [
+ "emery-sdk",
 ]
 
 [[package]]
