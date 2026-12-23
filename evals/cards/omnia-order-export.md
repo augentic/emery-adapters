@@ -495,7 +495,7 @@ The project's `emery.toml` is [the one above](#the-project), with these three di
 
 **Run root and launcher.**
 
-- **Run root.** `R=target/pilot-262/r5-2026-12-23T08-24-37Z-22704e/` in an `emery-adapters` checkout. It is gitignored and outside any user store. Its `home/` is built as [the private home](#a-private-home-for-the-run) describes.
+- **Run root.** Round 5 ran under `R=target/pilot-262/r5-2026-12-23T08-24-37Z-22704e/` in an `emery-adapters` checkout, recorded here as it happened. It is gitignored and outside any user store, but `cargo clean` deletes `target/` and `make sweep` prunes it. [Reproducing round 5](#reproducing-round-5) therefore uses `.emery/pilot-262/` instead. Its `home/` is built as [the private home](#a-private-home-for-the-run) describes.
 - **Launcher.** A private script, `p5.py` (`6631310d…77e`), ran each command in place of the `pilot` function. It sets the same environment variables as `pilot` and passes them straight to `os.execve`, never through a shell, `env` or an argument list. The key goes only into the Emery process. [Reproducing round 5](#reproducing-round-5) uses the published `pilot` function instead.
 - **Logging and the key.** The launcher logged each command's arguments and exit code to `logs/commands.txt`. It refused to overwrite an existing log and searched every log for the key value afterwards. No search found it.
 - **Loading the key.** A wrapper read the key from the operator's authorised secret file using shell builtins alone. No utility process saw it.
@@ -595,12 +595,14 @@ These are round 5's commands, rewritten for the published `pilot` function in pl
 
 **The key.** Steps 1 to 3 run without the key, and the session starts with it unset. Export it from the operator's secret store only at step 4. Never type it or pass it as an argument.
 
+**Where the run lives.** The run root is `.emery/pilot-262/r5-<UTC stamp>/` in the checkout. Like the base recipe's root, it is gitignored, and neither `cargo clean` nor `make sweep` touches it. Round 5 itself ran under `target/`, as [above](#what-round-5-changed). Nothing removes the run root by design, but it is one local folder. Copy it somewhere durable once the round ends, as round 5's evidence bundle was, and before the checkout is removed.
+
 **1. Sources and builds** (no key). Round 5's evidence records the build outputs but not the exact build command lines. These are the documented builds:
 
 ```sh
 set -e
 unset CURSOR_API_KEY
-R="$PWD/target/pilot-262/r5-$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+R="$PWD/.emery/pilot-262/r5-$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 mkdir -p "$R/src/emery" "$R/src/adapters" "$R/logs" "$R/probe" "$R/equipment" "$R/home/.emery/adapters"
 git -C /absolute/path/to/emery archive f78171194e75dddb2de75aefa9a52c489b4fed65 | tar -x -C "$R/src/emery"
 git archive 77445484d556ce5e0263051e6251c0efd74e22bc | tar -x -C "$R/src/adapters"
