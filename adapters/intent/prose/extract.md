@@ -17,7 +17,7 @@ Nothing outside the bound seam is reachable; extract works only from this value.
 | `requirement` | `statement` | One per behaviour the brief adds, changes or keeps, by the role each thing it names plays. |
 | `criterion` | `criterion` | Only when the brief itself states an acceptance criterion. |
 | `decision` | `decision` | Quote each directive that prescribes a technology, platform, or product, fixes an interface's shape (field name or type, route, wire or file format, encoding), or replaces a design choice, verbatim. |
-| `retire` | `statement` | One per directive that withdraws a behaviour — stop, drop, remove, no longer — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as one present-tense sentence. A directive that names what it withdraws by its ID keeps its own words. |
+| `retire` | `statement` | One per directive that withdraws a behaviour — stop, drop, remove, no longer — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as one present-tense sentence. A directive that names what it withdraws by its ID follows the **Named** rule below. |
 | `contract` | `content`, `requirements` | Only where the brief spells out a definition whole and requires a replacement to honour it exactly: the definition copied verbatim into `content`, with the ids of the `requirement` claims it applies to. |
 
 The verbatim `intent` claim preserves the operator's words for the reviewer. A directive left solely inside it never reaches [reconciliation](reconciliation.md). Emit the claims for it separately.
@@ -65,7 +65,7 @@ Return one JSON object matching the claims schema the request carries:
     { "kind": "intent", "id": "<source-name>", "statement": "<brief, verbatim>" },
     { "kind": "requirement", "id": "<dotted-kebab-id>", "statement": "<one directive, present tense>" },
     { "kind": "decision", "decision": "<one technology, shape or replacement directive, verbatim>" },
-    { "kind": "retire", "id": "<dotted-kebab-id>", "statement": "<one withdrawal, present tense, or the named directive verbatim>" },
+    { "kind": "retire", "id": "<dotted-kebab-id>", "statement": "<one withdrawal, present tense, or a named one as the Named rule says>" },
     { "kind": "requirement", "id": "<dotted-kebab-id>", "statement": "<the behaviour kept, present tense>", "keep-only": true },
     { "kind": "contract", "id": "<dotted-kebab-id>", "content": "<the definition, verbatim>", "requirements": ["<requirement-id>"] }
   ]
@@ -77,7 +77,7 @@ Rules:
 - Exactly one `kind: intent` claim, first, carrying the brief verbatim in `statement` — no summarising, no splitting, no grammatical cleanup. The reviewer must see exactly what the operator wrote.
 - One `requirement` claim per behaviour the brief adds, changes or keeps, in brief order. Quote the operator's wording as one present-tense sentence; do not merge directives or invent ones the brief does not state. The one substitution is a technology's name for its role (`the outbound stream` for `Kafka`, `the secret store` for `Key Vault`), with the technology carried in a `decision` beside it. A brief that is pure context with no directive yields the `intent` echo claim alone.
 - One `decision` claim per directive that prescribes a technology, fixes an interface's shape or replaces a design choice, in brief order after the requirement it governs (or alone where the directive states no behaviour of its own), carrying the operator's words verbatim.
-- One `retire` claim per withdrawal directive, in brief order, its `statement` the withdrawal as one present-tense sentence under the same substitution, or the directive verbatim where it names its record by ID.
+- One `retire` claim per withdrawal directive, in brief order, its `statement` the withdrawal as one present-tense sentence under the same substitution, or, where it names its record by ID, as the **Named** rule says.
 - A `contract` claim only where the brief requires a definition it spells out whole, after the requirements it applies to.
 - Do not emit a `path:` on any claim but a `contract`, and on a `contract` only where the brief is the one file of a bound tree: there its `path` cites that file at the lines its `content` is copied from. An inline brief has no file, so no claim of it carries a `path`.
 
