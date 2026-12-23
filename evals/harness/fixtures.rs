@@ -3,7 +3,6 @@
 #![expect(clippy::print_stdout, reason = "prints oracle lines read by the eval runner")]
 
 #[path = "../oracle/guest.rs"]
-#[expect(dead_code, reason = "the scenario harness alone boots under `scenarios`")]
 mod guest;
 #[path = "../oracle/support.rs"]
 mod support;
@@ -109,8 +108,9 @@ async fn run() {
         .await
         .http(MatchedHttp::default())
         .config(config.iter().cloned())
-        .identity(FixedIdentity::new("test-token"));
-    let probe = boot(guest::fixtures(guest.clone()), probe_backends).await;
+        .identity(FixedIdentity::new("test-token"))
+        .websocket(Sink::default());
+    let probe = boot(guest::manifest(guest.clone()), probe_backends).await;
     let mut inbound = None;
     for topic in &candidates {
         let outcome = deliver(&probe.runtime, topic, Vec::new()).await;
@@ -209,7 +209,7 @@ async fn drive(
         .identity(FixedIdentity::new("test-token"))
         .messaging(sink.clone())
         .websocket(sink.clone());
-    let booted = boot(guest::fixtures(guest.clone()), backends).await;
+    let booted = boot(guest::manifest(guest.clone()), backends).await;
     let result = deliver(&booted.runtime, inbound, xml.into_bytes()).await;
     let stderr = booted.stderr();
     booted.shutdown();

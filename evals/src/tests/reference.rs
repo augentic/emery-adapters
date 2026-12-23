@@ -368,38 +368,42 @@ fn comparison_summary() {
 #[path = "../../harness/guest.rs"]
 mod guest;
 
-// What both oracle policies grant: the packages an omnia guest imports for its
-// handlers and the doubles serve.
-const HANDLER_PACKAGES: [&str; 9] = [
+// What the oracle's policy grants: the WASI interfaces an omnia guest imports,
+// and the omnia interfaces the harness serves in memory or with scripted
+// doubles.
+const HANDLER_PACKAGES: [&str; 11] = [
     "wasi:cli",
     "wasi:clocks",
     "wasi:http",
     "wasi:random",
     "omnia:config",
+    "omnia:identity",
     "omnia:keyvalue",
     "omnia:messaging",
     "omnia:otel",
     "omnia:sql",
+    "omnia:websocket",
 ];
 
-// What neither policy grants: real capabilities and packages no double serves.
-const REFUSED_PACKAGES: [&str; 10] = [
+// What it does not grant: real capabilities and packages the harness does not serve.
+const REFUSED_PACKAGES: [&str; 9] = [
     "wasi:sockets",
     "wasi:filesystem",
     "omnia:blobstore",
     "omnia:docstore",
     "omnia:vault",
-    "omnia:websocket",
     "omnia:vcs",
     "omnia:model",
     "omnia:plugins",
     "emery:toolchain",
 ];
 
-// The harness boots each built guest under one of these manifests. The
-// deployment refuses a guest with no policy, and the policy is all the guest
-// reaches: the oracle's own doubles, never the host.
-fn oracle_grants(manifest: &omnia::Manifest) -> &omnia::Grants {
+// The harness boots each built guest under this manifest. The deployment
+// refuses a guest with no policy, and the policy is all the guest reaches: the
+// oracle's own doubles, never the host.
+#[test]
+fn oracle_guest_grants() {
+    let manifest = guest::manifest(SourceSpec::Path("guest.wasm".into()));
     let [entry] = manifest.guests.as_slice() else {
         panic!("one guest in the oracle's manifest");
     };
@@ -419,16 +423,6 @@ fn oracle_grants(manifest: &omnia::Manifest) -> &omnia::Grants {
     assert!(!grants.allows_env("HOME"));
     assert!(!grants.allows_mount("data"));
     assert!(!grants.allows_guest("guest"));
-    grants
-}
-
-#[test]
-fn oracle_guest_grants() {
-    let scenarios = guest::scenarios(SourceSpec::Path("guest.wasm".into()));
-    assert!(!oracle_grants(&scenarios).allows_interface("omnia:identity"));
-
-    let fixtures = guest::fixtures(SourceSpec::Path("guest.wasm".into()));
-    assert!(oracle_grants(&fixtures).allows_interface("omnia:identity"));
 
     assert_eq!(guest::BASE_URL, "http://api.test");
     assert_eq!(guest::BASE_URL, BASE_URL);

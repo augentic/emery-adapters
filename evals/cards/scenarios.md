@@ -393,13 +393,16 @@ The corrected invocation is card `2026-12-23T06-08-21Z` (06:08:21–08:06:20 UTC
 
 **The oracle as the run recorded it: not run, on both candidates.** The runner's harness panicked before any scenario: "guest `guest` is missing grants". Since Omnia 0.40, a deployment refuses a guest without a grant policy, and the harness built its guest with none. This is the runner condition the issue names, recorded on the issue with the first failing command. The fix gives the harness's guest an explicit policy, in `evals/harness/guest.rs`:
 
-- the nine packages these guests import with functions (`wasi:{cli,clocks,http,random}`, `omnia:{config,keyvalue,messaging,otel,sql}`), read from both candidates' imports;
-- the one upstream host the harness doubles, `api.test`;
+- the WASI interfaces an omnia guest imports, `wasi:{cli,clocks,http,random}`;
+- the omnia interfaces its handlers import, which the harness serves in memory or with scripted doubles: `omnia:{config,identity,keyvalue,messaging,otel,sql,websocket}`, the identity and the websocket among the scripted;
+- the one upstream host the harness's scripted HTTP double answers, `api.test`;
 - no host variable, mount, other guest, or other package.
 
-A fixture harness's guest also reaches `omnia:identity`, the identity that harness scripts; a scenario harness's does not. The fixture probe's outbound HTTP is the scripted double as well. `oracle_guest_grants` under `evals/src/tests/` held the old constructor red, and holds both policies and their refusals.
+Both harnesses boot under this one policy. The fixture probe's outbound HTTP and its websocket sink are scripted doubles as well. `oracle_guest_grants` under `evals/src/tests/` held the old constructor red, and holds the policy and its refusals.
 
-**The oracle read again offline, with the fixed runner.** No model calls were made. Each candidate was read from a fresh directory holding copies of its run's build output, its repository linked read-only, and dependencies offline. The recorded card is unchanged. Both readings answered all 57 original scenarios with no grant refused.
+The readings below ran first under a narrower policy: the nine packages both candidates import with functions, without `omnia:identity` and `omnia:websocket`. A review of the pull request found that a guest importing a package the harness doubles would then be refused, and its reading would show as not run. So the policy also grants the two packages the harness serves with scripted doubles that no candidate imported, `omnia:identity` and `omnia:websocket`. Neither candidate imports `omnia:identity` or `omnia:websocket`, and a confirmation reading under the final policy repeats both readings exactly.
+
+**The oracle read again offline, with the fixed runner.** No model calls were made. Each candidate was read from a fresh directory holding copies of its run's build output, its repository linked read-only, and dependencies offline. The recorded card is unchanged. Both readings answered all 57 original scenarios with no grant refused. The confirmation readings under the final policy answered the same 57 with identical outcomes.
 
 Two deviations from the issue's wording are recorded here.
 
