@@ -2,6 +2,8 @@
 
 #![expect(clippy::print_stdout, reason = "prints oracle lines read by the eval runner")]
 
+#[path = "../oracle/guest.rs"]
+mod guest;
 #[path = "../oracle/support.rs"]
 mod support;
 
@@ -104,9 +106,11 @@ async fn run() {
     // probe for the first inbound topic the guest component consumes
     let probe_backends = Backends::defaults()
         .await
+        .http(MatchedHttp::default())
         .config(config.iter().cloned())
-        .identity(FixedIdentity::new("test-token"));
-    let probe = boot(&guest, probe_backends).await;
+        .identity(FixedIdentity::new("test-token"))
+        .websocket(Sink::default());
+    let probe = boot(guest::manifest(guest.clone()), probe_backends).await;
     let mut inbound = None;
     for topic in &candidates {
         let outcome = deliver(&probe.runtime, topic, Vec::new()).await;
@@ -205,7 +209,7 @@ async fn drive(
         .identity(FixedIdentity::new("test-token"))
         .messaging(sink.clone())
         .websocket(sink.clone());
-    let booted = boot(guest, backends).await;
+    let booted = boot(guest::manifest(guest.clone()), backends).await;
     let result = deliver(&booted.runtime, inbound, xml.into_bytes()).await;
     let stderr = booted.stderr();
     booted.shutdown();

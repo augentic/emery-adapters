@@ -6,8 +6,8 @@ use bytes::Bytes;
 use http::{Method, Response};
 use omnia::wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use omnia::{
-    Backends as RuntimeBackends, DeploymentBuilder, GuestEntry, LevelFilter, Manifest, Mode,
-    Provides, Runtime, SourceSpec, Stdio,
+    Backends as RuntimeBackends, DeploymentBuilder, LevelFilter, Manifest, Mode, Provides,
+    Runtime, SourceSpec, Stdio,
 };
 use omnia_test::host::precompiled;
 use omnia_wasi_blobstore::WasiBlobStore;
@@ -23,7 +23,7 @@ use omnia_wasi_vault::WasiVault;
 use omnia_wasi_websocket::WasiWebSocket;
 use serde_json::Value;
 
-pub const BASE_URL: &str = "http://api.test";
+pub use crate::guest::BASE_URL;
 
 const CAPTURE_BYTES: usize = 4 << 20;
 const QUOTED_CHARS: usize = 240;
@@ -167,7 +167,7 @@ where
     Ok(())
 }
 
-pub async fn boot<B>(guest: &SourceSpec, backends: B) -> Booted<B>
+pub async fn boot<B>(manifest: Manifest, backends: B) -> Booted<B>
 where
     B: RuntimeBackends
         + Provides<WasiBlobStore>
@@ -184,7 +184,6 @@ where
 {
     let stdout = MemoryOutputPipe::new(CAPTURE_BYTES);
     let stderr = MemoryOutputPipe::new(CAPTURE_BYTES);
-    let manifest = Manifest::default().guest(GuestEntry::new("guest", guest.clone()));
     let mut deployment = DeploymentBuilder::new()
         .manifest(manifest)
         .mode(Mode::Command)

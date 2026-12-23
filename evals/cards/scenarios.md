@@ -267,4 +267,221 @@ CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run -p evals -- --build --target omn
 
 ##### Results
 
-Not yet run.
+Not yet run, and superseded by the round below: at its revision the scaffold lays no data table, so its file shape has nothing to measure.
+
+### The whole assignment
+
+The first express-orders build graded since the engine began building one assignment rather than a plan of slices ([the protocol](README.md#protocol)), [#269](https://github.com/augentic/emery-adapters/issues/269). The record so far is all slice builds: the baseline 10 of 57 against its own 102 of 102 host checks; then 29, 28, 29; 31, 31, 26; 16, 28, 26; and 10, 27, 51 over the two data-table fixes. Now every requirement reaches `emery-omnia` as one assignment: the adapter's `Init`, its scaffold, one build turn, one verify turn, and one repair build where the first verdict fails ([augentic/emery#480](https://github.com/augentic/emery/issues/480)). The result is the baseline for [augentic/emery#544](https://github.com/augentic/emery/issues/544) and the small-model rungs of [augentic/emery#432](https://github.com/augentic/emery/issues/432).
+
+The round is a baseline, not an arm: nothing in either repository changes for it. Two things the slice rounds relied on are gone at this revision, which the predictions below read against:
+
+- **No data table laid by code.** The scaffold at `853f2ad9` lays no `zones` table, file or module, so the 321 `ZONES` rows reach the tree only as far as the specification carries them and the build turn copies them.
+- **One turn for the whole service.** The slice rounds' build walls (1059–2044 s) were spent over 6 to 8 turns. One turn now holds them all, under the backend's per-turn caps.
+
+Pins, held for all three runs:
+
+| Piece | Revision | SHA-256 |
+| --- | --- | --- |
+| this repository | `853f2ad93cf5f0e1e47015761a2abec6ded71f04`, the runner unchanged | — |
+| `emery` 0.39.0 release binary | augentic/emery `cd676538777580788551c76c82eaf1698f591970` | `a3ca9c01a0eb5fca0b50072df40bd094fd82871f7d699b6d58141a38a7730b4e` |
+| `emery_typescript.wasm` | `853f2ad9`, rebuilt for this round with `cargo build --locked --release -p emery-typescript --target wasm32-wasip3` | `a9e1b49a4e921fbca49bbb636f95fec4c56c8669b995e4a61b810ec9659feb9f` |
+| `emery_omnia.wasm` | `853f2ad9`, the build #262's pilot ran | `ccd5dcd705ba915016c788d5005fb8f17d6c8cef407701513f6fbe7ca98b7320` |
+| `emery-sdk` in both components | augentic/emery `cd676538777580788551c76c82eaf1698f591970` (`Cargo.lock`), the engine's revision | — |
+| `omnia-template` | augentic/omnia-exemplar `c0e94a44a1d178444cc61d02ba23322c3dabe59d` (`Cargo.lock`) | — |
+
+The model is `composer-2.5`. `CURSOR_MAX_TOOL_CALLS` is unset (the backend's 128), and the build rung is the runner's `1200/240`. The runs use a private `HOME` laid as #262's pilot laid one ([the pilot's recipe](https://github.com/augentic/emery-adapters/issues/262)): APFS clones of the `stable` and `nightly` toolchains under `~/.rustup`, the `rustup` proxies alone under `~/.cargo/bin`, and the adapter store under `~/.emery/adapters`. The backend key is in the environment only. The fixture is the checked-in `evals/cases/express-orders/fixture`. The one command:
+
+```bash
+CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run -p evals -- --build --target omnia express-orders
+```
+
+The oracle is read from each run's `run-N.fidelity.md` under `## Reference comparison`. A run with no candidate standing has no oracle reading, which is recorded as not run, never as 0.
+
+#### Predictions
+
+- **W1, the budget.** The build turn finishes inside its budget on at least two of three runs: no `timeout` or `inactive` cut, and neither its tool calls nor its correction rounds exhausted. Each run that finishes leaves a candidate for the host checks and the oracle, published or named by its failure.
+- **W2, the oracle by group**, on each run with a candidate:
+  - `start` 4/4 on at least two of three, since the scaffold lays the `/api` gate;
+  - `health` 2–3/3;
+  - `customers` 6–10/10;
+  - `orders` 0–20/40.
+  
+  Total 10–35 of 57, read as a band. No run passes the slice record's best, 51.
+- **W3, the zone class returns.** With no table laid, the placement path fails on the zone on at least two of three runs: an unseeded `GET /rates` under an invented zone, or postcode `1000` zoned. That masks at least 20 `orders` scenarios on each such run.
+- **W4, the slice era's classes recur.** Each of these is seen on at least one run of three: the default code (a `bad_request!`-family macro where the mapping spells a code), the store's shape against the schema (an invented or missing column), and the extractor's `422` over a Rust enum.
+- **W5, the self-report gap stands.** Every run whose verdict passes reports every check passed, while its oracle is under 57.
+
+#### Decision rule
+
+The pass rule for the round is that it stands as the baseline when all three runs ran under the pins above, and each records its outcome: the oracle by group from `## Reference comparison`, or the reason none stands (no candidate, a turn cut or exhausted). The totals do not decide whether it passes.
+
+- **No `## Reference comparison` on a run with a candidate:** the runner no longer reads the oracle on a `--build` card. The first failing command is recorded, and the fix carries a unit test under `evals/src/tests/`. Only then does the runner change.
+- **W1 fails on two of three:** the turn's budget is the first lever for #544 and #432. The classes behind it are recorded, not proposed.
+- **A failing class on two of three runs** is proposed as exactly one of:
+  - a rule the adapter can lay or check in Rust;
+  - a fault on the specify side;
+  - the model's judgement.
+  
+  One occurrence is recorded, not proposed.
+- **W3 fails**, with no zone class on two of three: the specification's carriage of the table is read from each run's review before the tree. The slice rounds' data-table lever is closed for this revision.
+- **No discretionary repeat.** An access or configuration blocker stops the round. The runner's own retry of a backend refusal before any claim is the protocol's, not a repeat.
+
+#### Results
+
+**No build ran.** On all three runs the engine refused `emery change` with `proposal-unresolved` and saved nothing. The runner graded the accepted claims and recorded `spec-draft` as the last turn. It had no proposal to review or build.
+
+Card `2026-12-22T20-52-55Z` came from one invocation, 20:52:53–21:04:30 UTC. The command used `--locked` in addition to the flags above:
+
+```bash
+CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run --locked -p evals -- --build --target omnia express-orders
+```
+
+All three runs used the pins above and Omnia `0.40.0`. The preflight found `cursor-sdk-bridge` on `PATH` and checked the toolchain in the private `HOME`: `rustc 1.100.1` for `aarch64-apple-darwin`, Clippy `0.1.100` and `rustfmt 1.13.0-nightly`. The run's environment held only what it needed:
+
+- `EMERY_BIN`, `EMERY_TYPESCRIPT_WASM` and `EMERY_OMNIA_WASM`, pointing at private copies of the pinned binary and components;
+- `CARGO_TARGET_DIR` set to the round's own target directory, so no other build's output was shared;
+- the private `HOME`, whose adapter store the runner created when it staged the components;
+- the backend key, through the environment alone.
+
+| run | `change` | wall | completions | claims (req · crit) | recall req · crit | surfaces | what refused it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | exit 1, `proposal-unresolved` | 240 s | 10 | 145 (63 · 27) | 21/23 · 5/6 | 4/4 by entry | two readiness conflicts (`start.health-ready.store-ok` against `health.get-ready.store-up`, `start.health-ready.store-fail` against `health.get-ready.store-down`); `start.json-body-limit` `SCN-001` unevidenced |
+| 2 | exit 1, `proposal-unresolved` | 194 s | 10 | 129 (61 · 21) | 23/23 · 5/6 | 4/4 by entry, no `/api` prefix | one readiness conflict (`start.health-ready` against `health.get-ready.probe-bound`); `start.json-body-limit` `SCN-001` unevidenced |
+| 3 | exit 1, `proposal-unresolved` | 259 s | 10 | 150 (72 · 29) | 23/23 · 6/6 | 4/4 by entry | one readiness conflict (`start.health-ready-probes` against `health.get-ready.report-probe-outcomes`); `start.json-body-limit` `SCN-001` unevidenced |
+
+Each survey found 13 surfaces: the `start` bootstrap and 12 HTTP routes. The score counts distinct entry and stem pairs, not route paths. Each run stayed on the first budget rung (`600/120`) for one survey, four extractions, one `grouping` turn and four `spec-draft` turns.
+
+**W1–W5 remain untested.** The walls measure `change` alone. No run started a build turn or produced a `covered` report. Tests, host checks and the oracle for all four groups were **not run**, not zero. No candidate existed to test whether `--build` reads the oracle, so the runner is unchanged.
+
+The failures, classified as the earlier rounds classified theirs:
+
+- **Readiness conflicts: 3 of 3, specify side.** Both `start` and `health` claimed behaviour for `GET /health/ready`. The engine grouped each pair above as one new requirement and reported a conflict between claims from `typescript` at rank 3. In run 2 one claim described the response and the other the probe timeout. The earlier slice builds passed all three `health` scenarios on every run.
+- **Unsupported scenario outcome: 3 of 3, specify side.** Each `start.json-body-limit` claim states a 256 KB limit. The engine reported that no source supported the outcome of `SCN-001` for `REQ-NEW-2`. The refusal does not give the drafted outcome.
+- **Missing `/api` prefix: 1 of 3, specify side, recorded only.** Run 2's survey omitted the mount on all ten `customers` and `orders` routes. The refusal did not cite it.
+
+**Decision.** The round meets the preregistered rule for recording a baseline: three pinned runs, no repeat and a reason for each missing candidate. It establishes where specification stopped, not the build baseline #544 and #432 need. Neither refusal tests the `omnia` adapter.
+
+The next action is the maintainer's: the two recurring failures go to their own issue, with these runs as the reproduction. After a fix, the command in Results runs again with the same build predictions.
+
+#### The fresh round
+
+The same measurement again, after the two refusals' fixes: augentic/emery#683 with [#288](https://github.com/augentic/emery-adapters/issues/288) for startup claims that cite a route's handler, and augentic/emery#682 for an explicit limit read as a missing outcome. The 57 scenarios, the predictions W1–W5 and the decision rule above stand unchanged. Only the pins move, to one matching engine and component set:
+
+| Piece | Revision | SHA-256 |
+| --- | --- | --- |
+| this repository | `ad18b3e732df5677f58e7c60bb0a74d2a36cf595`, the commit that lands #288, the runner unchanged | — |
+| `emery` 0.39.0 release binary | augentic/emery `129d28654a0f0e03f10e05359c05a5ae645cf8e5`, the revision that commit's `Cargo.lock` pins for `emery-sdk` (Wasmtime 52.0.1) | `24a100fdf69bfda34b1957fa48946d85aeb9cb53a2d96dba31d9c13f6a18216e` |
+| `emery_typescript.wasm` | that commit, built `--locked --release` for `wasm32-wasip3` | `41a6ae1bd576cf1e5149cee043f2ee9421939fa6609eb0930381ca1f588e9ae6` |
+| `emery_omnia.wasm` | that commit, built the same way | `58916cf2e90048596b1318da38ce1d9b2c90031af5b7080f0146c5a26c9a9a63` |
+| `omnia-template` | augentic/omnia-exemplar `c0e94a44a1d178444cc61d02ba23322c3dabe59d` (`Cargo.lock`) | — |
+
+The pins were read from the built artefacts before any turn was spent. The oracle tree stays the one this round was predicted over (`92a030cf…`, 57 scenarios), and the runner stays unchanged. The model is `composer-2.5`, the budget variables stay unset, and the private `HOME` is laid as above. The command is the one in Results. Its binary is built first with no backend key in the environment, then run directly, so no build script sees the key.
+
+##### Results
+
+The first invocation, card `2026-12-23T06-05-18Z` (06:05:17–06:05:19 UTC), stopped on a configuration error before any turn: every run exited `3` (`server_error`) in 0 s, with 0 completions, so no claim, proposal, build or oracle exists. The engine could not read the target repository's configuration, because Git was refused `Operation not permitted` on `~/.config/git/config` under the private `HOME`. That `HOME` was spelled through a symbolic link in the checkout's path. A keyless `--facts` run under the same binaries passes that step once `HOME` and the checkout are spelled by their canonical paths. That is the harness's spelling, not a result of the engine, the adapters or the model. Under the stop rule it was not repeated without the maintainer's clearance.
+
+The maintainer cleared one corrected invocation. It runs through the same wrapper with two lines changed: the private run directory and the checkout spelled by their canonical paths (`…/emery-adapters/target/i269b/…`). Every other input stays as pinned above, so attempt 1 stays recorded as not run.
+
+The corrected invocation is card `2026-12-23T06-08-21Z` (06:08:21–08:06:20 UTC). Every run specified a proposal, and no build passed its verification. Every build ended at the 1200 s completion cap: run 2 on its build turn, runs 1 and 3 on the repair turn after a failed verification.
+
+| run | `change` | proposal (changes) | build | first build turn | verification | repair turn | candidate | host checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | ok, 266 s, 11 completions, 163 claims | `f862fcc1…` (81) | `bad_request` after 2278 s | finished in 763 s, one correction; reported `covered` 15, `uncovered` 66, 9 files written | 106 checks, 106 unmet | timed out at 1200 s | `a7cc423d` | clippy 0, test 0 (4 passed; 92 test names, the scaffold's scenario tests left `#[ignore]`), wasm build 0 |
+| 2 | ok, 239 s, 10 completions, 141 claims | `af29d3a6…` (62) | `bad_request` after 1209 s | timed out at 1200 s | — | — | none | not run |
+| 3 | ok, 206 s, 10 completions, 153 claims | `48d8f18f…` (68) | `bad_request` after 2262 s | finished in 781 s, one correction; reported `covered` 0, `uncovered` 68, 10 files written | 94 checks, 94 unmet | timed out at 1200 s | `34afaecf` | clippy 0, test 0 (4 passed; 78 test names), wasm build 0 |
+
+**The oracle as the run recorded it: not run, on both candidates.** The runner's harness panicked before any scenario: "guest `guest` is missing grants". Since Omnia 0.40, a deployment refuses a guest without a grant policy, and the harness built its guest with none. This is the runner condition the issue names, recorded on the issue with the first failing command. The fix gives the harness's guest an explicit policy, in `evals/harness/guest.rs`:
+
+- the WASI interfaces an omnia guest imports, `wasi:{cli,clocks,http,random}`;
+- the omnia interfaces its handlers import, which the harness serves in memory or with scripted doubles: `omnia:{config,identity,keyvalue,messaging,otel,sql,websocket}`, the identity and the websocket among the scripted;
+- the one upstream host the harness's scripted HTTP double answers, `api.test`;
+- no host variable, mount, other guest, or other package.
+
+Both harnesses boot under this one policy. The fixture probe's outbound HTTP and its websocket sink are scripted doubles as well. `oracle_guest_grants` under `evals/src/tests/` held the old constructor red, and holds the policy and its refusals.
+
+The readings below ran first under a narrower policy: the nine packages both candidates import with functions, without `omnia:identity` and `omnia:websocket`. A review of the pull request found that a guest importing a package the harness doubles would then be refused, and its reading would show as not run. So the policy also grants the two packages the harness serves with scripted doubles that no candidate imported, `omnia:identity` and `omnia:websocket`. Neither candidate imports `omnia:identity` or `omnia:websocket`, and a confirmation reading under the final policy repeats both readings exactly.
+
+**The oracle read again offline, with the fixed runner.** No model calls were made. Each candidate was read from a fresh directory holding copies of its run's build output, its repository linked read-only, and dependencies offline. The recorded card is unchanged. Both readings answered all 57 original scenarios with no grant refused. The confirmation readings under the final policy answered the same 57 with identical outcomes.
+
+Two deviations from the issue's wording are recorded here.
+
+- **The runs used the prebuilt runner, not `cargo run`.** They are the same binary `cargo run` builds, built with no backend key in the environment and then run directly, so no build script saw the key.
+- **These readings are not the runs' own.** Both runs with candidates record their oracle as not run in `fidelity.md` (exit 101). The readings below are a separate `--oracle` comparison over the identical candidates, with the fixed harness.
+
+The live runs and the offline readings ran from two checkouts.
+
+- **The live runs** ran from this repository at `ad18b3e7`, the pinned revision above. Their runner embeds the unfixed harness and writes its cards under that checkout's `target/eval/`.
+- **The offline readings** ran from a second checkout holding the fixed harness. The runner embeds `evals/harness/` through `include_str!`, so it is built again there with no backend key before any reading. It resolves `--oracle <card>` under the compiled-in repository root's `target/eval/`, so each scratch card sits under the second checkout. The recorded card and its candidates stay where the live run left them.
+
+```bash
+# the live runs, from the checkout at ad18b3e7
+# components and runner, with no backend key
+cargo build --locked --release -p emery-typescript -p emery-omnia --target wasm32-wasip3
+cargo build --locked -p evals                  # <live-runner>/debug/evals
+
+# the engine, with no backend key, at augentic/emery 129d2865
+cargo build --locked --release --bin emery
+
+# the three runs: the runner run directly, the key in the environment alone
+CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 \
+  EMERY_BIN=<emery> EMERY_TYPESCRIPT_WASM=<typescript> EMERY_OMNIA_WASM=<omnia> \
+  <live-runner>/debug/evals --build --target omnia express-orders
+
+# the offline readings, from the checkout holding the fixed harness
+# the runner again, with no backend key, into a target of its own,
+# so it embeds the fixed harness
+CARGO_TARGET_DIR=<fixed-runner> cargo build --locked -p evals
+
+# per run tag holding a candidate (run-1 a7cc423d, run-3 34afaecf): a scratch
+# card under this checkout's target/eval, whose run-1 is that run's build output
+# and repository in the live checkout
+card=<live-checkout>/target/eval/2026-12-23T06-08-21Z/express-orders
+scratch=target/eval/<scratch>/express-orders
+mkdir -p "$scratch/.emery/vcs/repos"
+cp "$card/<tag>.build.stdout" "$scratch/run-1.build.stdout"
+cp "$card/<tag>.build.stderr" "$scratch/run-1.build.stderr"
+ln -s "$card/.emery/vcs/repos/<tag>" "$scratch/.emery/vcs/repos/<tag>"
+CARGO_NET_OFFLINE=true <fixed-runner>/debug/evals --oracle <scratch> express-orders
+```
+
+`--oracle` reads a card's `run-1` alone, so each tag gets its own scratch card, never the recorded one.
+
+| run | oracle | customers · health · orders · start |
+| --- | --- | --- |
+| 1 (`a7cc423d`) | 11/57 | 3 · 3 · 1 · 4 |
+| 2 | no candidate: not scored | — |
+| 3 (`34afaecf`) | 12/57 | 1 · 3 · 4 · 4 |
+
+The failures, classified:
+
+- **A required field the source defaults: 38 scenarios on each reading, specify side.** The customer create body requires `tier`, which the source defaults. Each of the 38 stops at a create that omits it, with `422`. Scenarios whose create sends a tier get past it: `customers/create-vip` passes on both readings, and `orders/place-trade` and `orders/place-vip-beats-bulk` reach their placement step.
+- **The store's shape against the schema: both readings, specify side.**
+  - Run 1 reads an invented `data` column from `orders` (4 scenarios: `get-unknown`, `list-bad-customer`, `list-bad-state`, `list-page-0`).
+  - Run 3 reads an invented `body` column (2: `amend-unknown`, `get-unknown`) and the catalogue's `price_cents` (2: the two placements past the create).
+- **The default code: run 3 alone (3 scenarios), an adapter rule.** `not_found` where the mapping spells `not-found`.
+- **A body's wire keys and fields: run 1 alone (4 scenarios), the model's judgement.**
+  - The placement body requires `customer_id` where the source spells `customerId` (3: `place-trade`, `place-unknown-customer`, `place-vip-beats-bulk`).
+  - The amend body requires a `version` (1: `amend-unknown`).
+
+That accounts for run 1's 46 failures (38 + 4 + 4) and run 3's 45 (38 + 4 + 3).
+
+**Reading under the rule.**
+
+- **W1 holds, 2 of 3.** The build turn finished on runs 1 and 3, each after one correction round, with its tool calls and rounds not exhausted, and each left a candidate. Run 2's build turn was cut at the 1200 s cap. W1 names the build turn alone. The repair turns are recorded beside it: both runs that reached one hit the same cap. So does what the finished turns did: they covered 15 of 81 and 0 of 68 records, and their verifications failed every check (106, 94).
+- **W2 fails on `customers` alone.** `start` 4/4 and `health` 3/3 on both readings, `orders` 1 and 4 (in 0–20), and totals 11 and 12 (in 10–35, none past 51). `customers` 3 and 1 miss the predicted 6–10.
+- **W3 fails.** No zone failure was observed on either scored run, and run 2 left no candidate. Under the rule, the slice rounds' data-table lever is closed for this revision.
+
+  The rule's inspection is recorded as evidence, not as a measured class.
+  - None of the three proposals carries the table's rows: no `ZONES` fence, no contract, no row. The requirements state zones only as inclusive postcode ranges.
+  - Both built trees substitute a two-row `zones.json` (postcodes `1000`–`1999` and `6000`–`6999`) for the source's 321 rows.
+  - The zone behaviour went untested, because earlier failures stop every placement first. The missing rows are a possible specify-side risk for a later round. They are not a failing class here and do not change the decision.
+- **W4 fails on its third class.** The default code (run 3) and the store's shape (both) are seen. The extractor's `422` over a Rust enum is not: `customers/set-tier-invalid` stops at its create on both readings, and a missing field is not that class.
+- **W5 is not read.** No verdict passed. The candidates' own tests still pass (4 of 4), while the oracle fails 46 and 45 of 57.
+
+Under the decision rule, a class on two of three runs is proposed. Run 2 left nothing to read, so both classes seen on runs 1 and 3 are:
+
+- the required field the source defaults, specify side: the default a validation schema declares belongs in the body's `type` claim (a recurrence of [the data table](#the-data-table)'s class);
+- the store's shape against the schema, specify side: the column list the source's SQL spells, carried into the design by code.
+
+The default code and the body's wire keys are seen once each and recorded, not proposed.

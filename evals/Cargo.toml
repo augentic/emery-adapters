@@ -17,3 +17,6 @@ omnia-template.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 toml.workspace = true
+
+[dev-dependencies]
+omnia.workspace = true
