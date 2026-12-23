@@ -163,6 +163,59 @@ async fn retire() {
     }
 }
 
+// A brief that keeps behaviours: each kept behaviour reaches the evidence
+// as a `requirement` still marked `keep-only`, over the tree and the value
+// alike, so the engine reads the keep rather than a statement to adopt.
+#[tokio::test]
+async fn keep() {
+    const DIRECTIVE: &str = "Keep JSON export and its authorization.";
+    let project = scratch();
+    project.write("intent.md", DIRECTIVE);
+    let kept = serde_json::json!({
+        "claims": [
+            { "kind": "intent", "id": KEY, "statement": DIRECTIVE },
+            {
+                "kind": "requirement",
+                "id": "orders.json-export",
+                "statement": "The JSON order export stays as it is.",
+                "keep-only": true,
+            },
+            {
+                "kind": "requirement",
+                "id": "orders.json-export-authorization",
+                "statement": "The authorization of the JSON order export stays as it is.",
+                "keep-only": true,
+            },
+        ]
+    })
+    .to_string();
+    let model = ScriptedModel::answering([&kept, &kept]);
+
+    let evidence = INTENT.accepted(Input::Workspace(&project), &model).await;
+    check_evidence(&evidence);
+    let inline = INTENT.accepted(Input::Value(DIRECTIVE), &model).await;
+    check_evidence(&inline);
+    model.assert_exhausted();
+
+    for evidence in [&evidence, &inline] {
+        let kept: Vec<(Option<&str>, Option<&serde_json::Value>)> = evidence
+            .claims
+            .iter()
+            .filter(|claim| claim.kind == ClaimKind::Requirement)
+            .map(|claim| (claim.id.as_deref(), claim.extras.get("keep-only")))
+            .collect();
+        let marked = Some(&serde_json::Value::Bool(true));
+        assert_eq!(
+            kept,
+            [
+                (Some("orders.json-export"), marked),
+                (Some("orders.json-export-authorization"), marked),
+            ],
+            "each keep crosses the boundary marked"
+        );
+    }
+}
+
 // An intent source is never legitimately empty.
 #[tokio::test]
 async fn empty_brief() {

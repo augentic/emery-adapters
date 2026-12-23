@@ -954,7 +954,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 [[package]]
 name = "emery-adapter"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#cd676538777580788551c76c82eaf1698f591970"
+source = "git+https://github.com/augentic/emery#94a037808f7618974c468fa9bb448bb1a7fbbffe"
 dependencies = [
  "fluent-uri",
  "omnia-sdk",
@@ -1007,7 +1007,7 @@ dependencies = [
 [[package]]
 name = "emery-lexicon"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#cd676538777580788551c76c82eaf1698f591970"
+source = "git+https://github.com/augentic/emery#94a037808f7618974c468fa9bb448bb1a7fbbffe"
 
 [[package]]
 name = "emery-node"
@@ -1029,7 +1029,7 @@ dependencies = [
 [[package]]
 name = "emery-prose"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#cd676538777580788551c76c82eaf1698f591970"
+source = "git+https://github.com/augentic/emery#94a037808f7618974c468fa9bb448bb1a7fbbffe"
 
 [[package]]
 name = "emery-python"
@@ -1044,7 +1044,7 @@ dependencies = [
 [[package]]
 name = "emery-sdk"
 version = "0.39.0"
-source = "git+https://github.com/augentic/emery#cd676538777580788551c76c82eaf1698f591970"
+source = "git+https://github.com/augentic/emery#94a037808f7618974c468fa9bb448bb1a7fbbffe"
 dependencies = [
  "anyhow",
  "emery-adapter",
