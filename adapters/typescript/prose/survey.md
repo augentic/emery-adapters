@@ -96,7 +96,7 @@ Four surfaces, each at the registration the message lists, each stem by the conv
 
 ## Anti-patterns
 
-- **Naming `start`.** The bootstrap is the caller's. What it constructs, mounts, and awaits is `start`'s behaviour by the caller's rule; you name what it registers, not the bootstrap itself.
+- **Naming `start`.** The bootstrap is the caller's. What it constructs, mounts, and awaits is `start`'s behaviour by the caller's rule, but a handler it registers or mounts answers for itself; you name what it registers, not the bootstrap itself.
 - **Naming a module.** A repository, a mapper, a helper is not a surface; it is reached through the surfaces whose anchors import it. Nor is an upstream client, a secret retriever, or a broker or store gateway the bootstrap constructs and hands on: it is a mechanism reached through the surface or the bootstrap that uses it, held by the design and never by a surface or a slice.
 - **Cutting by directory or layer.** `src/routes/*` is not a surface, nor is `src/services/*`. A surface is what a caller reaches, wherever the code sits.
 - **Inventing a stem.** The stem is derived by the convention from the literal, the type, or the export — not chosen for elegance: `invoice-worker` for a worker on the queue `invoices` is wrong; `invoices` is right.

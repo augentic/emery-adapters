@@ -257,6 +257,23 @@ fn triggers(evidence: &Evidence) -> Vec<(&str, &str, &str, &str)> {
     triggers
 }
 
+// The `requirement` claims' ids, sorted.
+fn required(evidence: &Evidence) -> Vec<&str> {
+    let mut ids: Vec<&str> = evidence
+        .claims
+        .iter()
+        .filter(|claim| claim.kind == ClaimKind::Requirement)
+        .map(|claim| claim.id.as_deref().expect("a requirement carries its id"))
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+// A `requirement` the model answers, anchored at `path`.
+fn requirement(id: &str, statement: &str, path: &str) -> serde_json::Value {
+    serde_json::json!({ "kind": "requirement", "id": id, "statement": statement, "path": path })
+}
+
 // The survey answer a surveying workspace's first turn is scripted with:
 // the SDK's inventory as the model would answer it — each surface named at
 // the anchor that registers or declares it, under the stem its ids lead
