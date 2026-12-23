@@ -2,15 +2,18 @@
 
 The pilot of [#262](https://github.com/augentic/emery-adapters/issues/262): one operator builds order export on a fresh Omnia [new target](https://github.com/augentic/emery/blob/main/docs/glossary.md#new-target), then amends it to retire CSV, count the JSON orders and keep the permission rule. An [independent probe](../probes/omnia-order-export/README.md) calls each accepted commit from outside Emery, and a deliberately wrong candidate checks that the probe and Emery both refuse it.
 
-**Status: blocked.** Round 4, the final round, was refused at its first change (`proposal-unresolved`). Before that, round 3 was blocked at its amendment review. Round 1's first build was not accepted. Round 2 repeated it with the corrected `PATH`: Emery published it, but the independent probe refutes it. Round 3 stated the caller contract explicitly. Its first build was published and held 6 of 6 independent checks, the pilot's first accepted commit. Its amendment proposal kept the CSV download scenario, so the amendment gate failed. The amendment build and the negative control did not run.
+**Status: pilot evidence only.** The maintainer has not yet judged it against #262's acceptance. Every step ran in [round 5](#round-5--the-whole-recipe-on-new-pins). On a fresh target, the first build `303d9e89` held 6 of 6 independent checks. The reviewed amendment `6749a43e` held 4 of 4. The negative control, which still serves CSV, failed Emery's verification and published nothing. The independent probe failed both of its candidates on `csv-owner-retired` alone. Round 5 needed one exception: its first negative-control launch left out `--config` and was refused before any model call. One operator ran round 5: agents under a supervising agent. It does not show that a second engineer can follow the recipe.
+
+Rounds 1 to 4 stopped earlier. Round 1's first build was not accepted. Round 2 repeated it with the corrected `PATH`: Emery published it, but the independent probe refutes it. Round 3's first build held 6 of 6, but its amendment proposal kept the CSV download scenario, so the amendment gate failed. Round 4 was refused at its first change (`proposal-unresolved`).
 
 ## Recipe
 
-The recipe is what rounds 2 and 3 ran. Round 1 differed in its wrapper, which [the private home](#a-private-home-for-the-run) describes. Round 3 differed only in its bootstrap intent ([round 3](#round-3--the-clarified-caller-contract)). Paths are relative to the run root, `R=.emery/pilot-262/<UTC stamp>/` inside an `emery-adapters` checkout. `.emery/` is gitignored and never shared.
+The recipe is what rounds 2 and 3 ran. Round 1 differed in its wrapper, which [the private home](#a-private-home-for-the-run) describes. Round 3 differed only in its bootstrap intent ([round 3](#round-3--the-clarified-caller-contract)). Round 5 ran the same commands and gates with new pins, digests and launcher, and a filled-in amendment intent. [Its section](#what-round-5-changed) lists each difference. Paths are relative to the run root, `R=.emery/pilot-262/<UTC stamp>/` inside an `emery-adapters` checkout. `.emery/` is gitignored and never shared.
 
 ### Prerequisites
 
 - Apple M4 Max (`Mac16,6`), macOS, Git, Rust stable 1.100.1 with `clippy` and the `wasm32-wasip3` target, and nightly `rustfmt`.
+- `python3`, for round 5's [probe check](#the-probe-check).
 - `cursor-sdk-bridge` on `PATH`, and the variable `CURSOR_API_KEY`. Its value is never written down.
 - The model is pinned with `CURSOR_MODEL=composer-2.5`.
 - No coding-host session, board or ACP client is needed.
@@ -41,9 +44,16 @@ The Omnia adapter's worker grant reads `~/.rustup` and `~/.cargo/bin` and sets `
 
 Run the recipe in `/bin/sh`, not zsh, where `path` is a special variable. `R` and `EMERY` must be absolute. The `pilot` function runs one Emery command in a project directory, in a subshell. It clears every other variable and puts `$R/home/.cargo/bin` first on `PATH`. The key stays in the environment alone. It stops if it cannot list the environment:
 
+Set the two variables once, at the start of a run:
+
 ```sh
 R="$PWD/.emery/pilot-262/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 EMERY=/absolute/path/to/emery
+```
+
+Then define the function. Defining it again does not reset `R` or `EMERY`:
+
+```sh
 pilot() (
   set -eu
   case $R in /*) ;; *) echo 'R must be absolute' >&2; exit 64 ;; esac
@@ -456,52 +466,788 @@ The intent source's accepted claims (`intent-claims.txt`, from the trace) show t
 
 As frozen, the round stops at this first failure and nothing is rerun. This was the final round.
 
+## Round 5 — the whole recipe on new pins
+
+Round 4 was recorded as the final round. Two fixes later landed, augentic/emery#650 (withdraw a scenario through a change) and its adapter follow-up. The maintainer then authorised one more round on pins that contain them. It was preregistered privately before its first model call. This section copies that preregistration and gives the results.
+
+### What round 5 changed
+
+**Pins.** Each piece was built offline, with no key, from `git archive` of the exact commit:
+
+| Piece | Revision | SHA-256 |
+| --- | --- | --- |
+| `emery` 0.39.0 release binary | augentic/emery `f78171194e75dddb2de75aefa9a52c489b4fed65` (contains #689 and #690) | `125531dcfc15fe2678df3d31d9e868058ebacd559bb29271444b7dc52c80cbab` |
+| `emery_intent.wasm`, as `p262:intent@0.12.0` | emery-adapters `77445484d556ce5e0263051e6251c0efd74e22bc`, all four engine crates locked at `f7817119` | `2fa6ac6560fa5de7228c7f9ce46bdd9fe2178b2b796e2d1a40f6b13c97428aac` |
+| `emery_documentation.wasm`, as `p262:documentation@0.12.0` | the same | `20d4969d081eaaa43b0ca893f5d04e94f715d924831699618bff5fb389dfdfad` |
+| `emery_omnia.wasm`, as `p262:omnia@0.12.0` | the same | `63e34858677344c26f681ae4245916e9388172584a2ce9656eddce9bd56f0ed1` |
+| `emery_omnia.wasm` with the CSV-live instruction appended to `build.md`, as `p262:omnia@0.12.0-csv-live` | the same. Instruction `cf00e5062ccabfe4669cf6f76cf330e05f91ea58417d2e4a49beeb694864414e`, as checked in. It is appended after one extra newline (see [reproducing round 5](#reproducing-round-5)), giving `build.md` `e099cd8fe2ece6efde413ea3b145123abe8809e9dfcd1d29bac823b9eefedf5b`. A plain concatenation gives a different file | `bb167d64e2e32e9745e60e189969870bc2779d51d2764bfe86df9376babe6428` |
+
+The project's `emery.toml` is [the one above](#the-project), with these three digests in place of the old ones. The note is unchanged (`b36e6348…60ba4`).
+
+**Inputs.**
+
+- The bootstrap intent is round 3's text, unchanged (`e8cef39d…6e38`).
+- The amendment intent was filled in from the approved review of change 1 by a preregistered mapping (`fill.py`, [below](#the-amendment-mapping)). The supervising agent then checked every address it names against that review. It was hashed before change 2:
+
+  > Withdraw REQ-001. Keep the existing JSON order export. Replace ADR-001: the only order export route is GET /orders/export/json. Withdraw ADR-003. Keep the existing authorization rules for order export. Show how many orders were exported.
+
+  Rounds 1 to 4 used `Retire CSV order export. Keep JSON export and its authorization. Show how many orders were exported.` Round 3 showed that sentence leaves the CSV download standing ([finding 5](#findings-across-all-rounds)).
+
+**Run root and launcher.**
+
+- **Run root.** Round 5 ran under `R=target/pilot-262/r5-2026-12-23T08-24-37Z-22704e/` in an `emery-adapters` checkout, recorded here as it happened. It is gitignored and outside any user store, but `cargo clean` deletes `target/` and `make sweep` prunes it. [Reproducing round 5](#reproducing-round-5) therefore uses `.emery/pilot-262/` instead. Its `home/` is built as [the private home](#a-private-home-for-the-run) describes.
+- **Launcher.** A private script, `p5.py` (`6631310d…77e`), ran each command in place of the `pilot` function. It sets the same environment variables as `pilot` and passes them straight to `os.execve`, never through a shell, `env` or an argument list. The key goes only into the Emery process. [Reproducing round 5](#reproducing-round-5) uses the published `pilot` function instead.
+- **Logging and the key.** The launcher logged each command's arguments and exit code to `logs/commands.txt`. It refused to overwrite an existing log and searched every log for the key value afterwards. No search found it.
+- **Loading the key.** A wrapper read the key from the operator's authorised secret file using shell builtins alone. No utility process saw it.
+
+**Gates.** The bootstrap gate is round 3's.
+
+The amendment gate was tightened before the run. It holds only when all of these hold:
+
+- the CSV download is withdrawn: either its requirement is retired, or its scenario is withdrawn and any CSV layout requirement is retired;
+- the JSON download records are byte-identical, and the JSON shape records still stand;
+- no surviving requirement or scenario mentions CSV;
+- no decision names the CSV route or prescribes CSV, and a decision names the JSON route;
+- the permission records are byte-identical;
+- a decision names the integer `orderCount`;
+- the proposal has no contracts.
+
+A script (`gate2.py`) and the supervising agent each applied it, and both had to agree.
+
+**Who checked, compared with the preregistration.** The preregistration says *a person* confirms every amendment address and applies the gate by hand. No person did either. The supervising agent, an AI agent coordinating this work, checked the addresses and approved the gate before the build. The roles in round 5:
+
+- **The maintainer (a person):** authorised the round under a delegation to the supervising agent, and approved the one exception for the negative control.
+- **Agents:** the supervising agent reviewed and approved both gates and cleared each live step. The operating agent prepared the round, ran every command and made the launch error. A separate reviewing agent reviewed this write-up.
+- **Human repair:** none. No person edited a proposal, a document or a candidate.
+
+**Unchanged.** The model (`composer-2.5`), the [commands](#the-commands), the probe and its datasets all stayed as before. The probe's `tests/probe.rs` is `21edda9d…2f54` and `run.sh` is `2880c861…f6c9`, both as checked in at `77445484`. The stop rule is unchanged: no reruns, no choosing among retries, no hand edits, and the first failure stops the round. The budget was 3 changes and 3 builds, each build allowed Emery's one repair.
+
+### The amendment mapping
+
+The amendment intent is filled in from the approved review of change 1, before change 2 runs. Each record in the review is read for one *slot*:
+
+| Slot | What fills it | Required |
+| --- | --- | --- |
+| CSV download | a requirement that states CSV download and no JSON. Or, for a shared requirement stating both formats, its one CSV-only scenario, written `REQ-n/SCN-m` | exactly one of the two |
+| JSON download | a requirement stating JSON download, with no CSV in it or its scenarios | required beside a separate CSV download requirement |
+| CSV layout requirement | a requirement stating CSV and not download | optional: at most one |
+| Routes | one decision naming both `GET /orders/export/csv` and `GET /orders/export/json` (the combined decision). Or a decision naming the CSV route alone, beside a decision naming the JSON route alone | exactly one of the two forms |
+| CSV layout decision | a decision mentioning CSV and neither a route nor JSON | optional: at most one |
+
+The intent is the lines below, in this order:
+
+1. The CSV download:
+   - **Separate requirement:** `Withdraw <CSV REQ>.`, then `Keep the existing JSON order export.`
+   - **Shared requirement:** `Withdraw <REQ-n/SCN-m>.`, then `An authorized operator can download their visible orders as JSON only.`
+   - In either form, if a CSV layout requirement exists, `Withdraw <CSV layout REQ>.` goes straight after the `Withdraw` line.
+2. The routes:
+   - **Combined decision:** `Replace <routes ADR>: the only order export route is GET /orders/export/json.`
+   - **Separate decisions:** `Withdraw <CSV route ADR>.`
+3. `Withdraw <CSV layout ADR>.`, if one exists.
+4. `Keep the existing authorization rules for order export.`
+5. `Show how many orders were exported.`
+
+**How round 5 read the preregistration.** The preregistration says a record that mixes CSV with another obligation or choice stops the round. It does not say whether JSON counts as another obligation, and a shared requirement or a combined routes decision names JSON beside CSV. Round 5 read the rule this way:
+
+- **JSON is the one exception.** A record may pair CSV with JSON. A shared requirement keeps JSON because the intent withdraws only its CSV scenario. A combined routes decision keeps JSON because the intent replaces it with a decision naming the JSON route alone.
+- **Anything else beside CSV stops the round.** That applies to every record mentioning CSV, whether the intent withdraws it or replaces it, the shared requirement and the combined decision included.
+- **What counts as anything else.** The frozen `fill.py` (lines 41 and 62–64) tests a requirement's statement and a decision's text against `403|permission|upstream|orderCount|\bcount\b|x-test-operator|configuration|setting`, ignoring case. A match stops the round.
+
+For example:
+
+| Record | Outcome |
+| --- | --- |
+| Requirement *An authorized operator can download visible orders as CSV at GET /orders/export/csv and as JSON at GET /orders/export/json*, with one CSV-only and one JSON-only scenario | a shared requirement: its CSV scenario is withdrawn |
+| Decision *… CSV at GET /orders/export/csv and as JSON at GET /orders/export/json* (round 5's `ADR-001`) | a combined decision: replaced, keeping JSON |
+| Requirement *… CSV … and JSON …; deny absent permission with 403* | stop: it mixes CSV with permission |
+| Decision *… CSV at GET /orders/export/csv and JSON at GET /orders/export/json, each reading the upstream* | stop: it mixes CSV with the upstream read |
+| Decision *The CSV has an id header and shows the order count* | stop: it mixes CSV with the count |
+
+The preregistration did not state this reading. It is how `fill.py` and the reviewing agent applied it, recorded here so a repeat applies it the same way.
+
+The round stops before change 2 if any of these holds:
+
+- no CSV download candidate, or both forms, or several of either;
+- a shared requirement without exactly one CSV-only scenario beside JSON-only ones;
+- a separate CSV download requirement with no separate JSON download requirement;
+- several candidates for any slot, the optional layout slots included;
+- neither form of route decision, or both;
+- a CSV-only route decision with no decision naming the JSON route alone;
+- a combined routes decision beside a decision naming the JSON route alone;
+- any record mentioning CSV, withdrawn or replaced, whose statement or decision text also matches the expression above;
+- any contract in the proposal.
+
+`fill.py` (in the [evidence bundle](#where-the-evidence-is)) proposes the slots and lines. A reviewer then reads every addressed record and confirms two things: each pairs CSV with nothing but JSON, and what the intent keeps of it is JSON alone. Any doubt stops the round. Round 5's review gave separate download requirements and a combined decision:
+
+- `REQ-001`: CSV download;
+- `REQ-002`: JSON download;
+- `ADR-001`: both routes;
+- `ADR-003`: the CSV layout decision;
+- no CSV layout requirement.
+
+That is recorded in `fill-1-completed.json`, and it gave the intent quoted [above](#what-round-5-changed).
+
+### Reproducing round 5
+
+These are round 5's commands, rewritten for the published `pilot` function in place of the private launcher. The flow is the same; the launcher differs only in how the environment reaches Emery. Run the steps in order, in one `/bin/sh` session started with `set -e`, from an `emery-adapters` checkout at `77445484`.
+
+**Stopping.** A command that exits with an unexpected status, or a check that prints `STOP:`, ends the session under `set -e`. That is the round's stop. Do not rerun. Record the failing command, its exit code and its log, which stays in `$R/logs/`. Each step also has a human gate, written as *Continue only if …*. Stop there in the same way if it does not hold.
+
+**The key.** Steps 1 to 3 run without the key, and the session starts with it unset. Export it from the operator's secret store only at step 4. Never type it or pass it as an argument.
+
+**Where the run lives.** The run root is `.emery/pilot-262/r5-<UTC stamp>/` in the checkout. Like the base recipe's root, it is gitignored, and neither `cargo clean` nor `make sweep` touches it. Round 5 itself ran under `target/`, as [above](#what-round-5-changed). Nothing removes the run root by design, but it is one local folder. Copy it somewhere durable once the round ends, as round 5's evidence bundle was, and before the checkout is removed.
+
+**1. Sources and builds** (no key). Round 5's evidence records the build outputs but not the exact build command lines. These are the documented builds:
+
+```sh
+set -e
+unset CURSOR_API_KEY
+R="$PWD/.emery/pilot-262/r5-$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+mkdir -p "$R/src/emery" "$R/src/adapters" "$R/logs" "$R/probe" "$R/equipment" "$R/home/.emery/adapters"
+git -C /absolute/path/to/emery archive f78171194e75dddb2de75aefa9a52c489b4fed65 | tar -x -C "$R/src/emery"
+git archive 77445484d556ce5e0263051e6251c0efd74e22bc | tar -x -C "$R/src/adapters"
+cp -R "$R/src/adapters" "$R/src/arm"
+{ cat "$R/src/adapters/adapters/omnia/prose/build.md"; printf '\n'; cat "$R/src/adapters/evals/cases/order-export/arms/csv-live.md"; } > "$R/src/arm/adapters/omnia/prose/build.md"
+(cd "$R/src/emery" && cargo build --locked --release --target-dir "$R/out/emery-target")
+(cd "$R/src/adapters" && cargo build --locked --release --target wasm32-wasip3 -p emery-intent -p emery-documentation -p emery-omnia --target-dir "$R/out/adapters-target")
+(cd "$R/src/arm" && cargo build --locked --release --target wasm32-wasip3 -p emery-omnia --target-dir "$R/out/arm-target")
+W=wasm32-wasip3/release
+cp "$R/out/adapters-target/$W/emery_intent.wasm" "$R/home/.emery/adapters/p262_intent@0.12.0.wasm"
+cp "$R/out/adapters-target/$W/emery_documentation.wasm" "$R/home/.emery/adapters/p262_documentation@0.12.0.wasm"
+cp "$R/out/adapters-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0.wasm"
+cp "$R/out/arm-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0-csv-live.wasm"
+EMERY="$R/out/emery-target/release/emery"
+shasum -a 256 "$R/src/arm/adapters/omnia/prose/build.md" "$EMERY" "$R/home/.emery/adapters/"*
+```
+
+*Continue only if* every SHA-256 matches [the pins table](#what-round-5-changed), including the appended `build.md`.
+
+**2. Project and private home** (no key).
+
+- Build the toolchain clones under `$R/home`, as [the private home](#a-private-home-for-the-run) describes.
+- Write `$R/project/emery.toml` as [the project](#the-project) shows, with round 5's three digests, and copy the note to `$R/project/note/note.md`.
+- Write the bootstrap intent to `$R/bootstrap.txt`. Save [the fixture script](#the-equipment-fixture) as `$R/fixture.sh` and [the probe check](#the-probe-check) as `$R/probe-check.py`.
+- Define [the `pilot` function](#a-private-home-for-the-run), using its second block only, so `R` and `EMERY` keep step 1's values.
+
+**3. Helpers, preflight and equipment** (no key). Define the helpers:
+
+```sh
+P="$R/project"; N="$R/negative"; REPO=.emery/vcs/repos/orders
+PR="$PWD/evals/probes/omnia-order-export/run.sh"
+export PROBE_TARGET_DIR="$R/probe-target"
+stop() { echo "STOP: $*" >&2; return 1; }
+expect() { # expect <status> <command...>: stop unless the command exits with <status>
+  want=$1; shift
+  if "$@"; then got=0; else got=$?; fi
+  [ "$got" -eq "$want" ] || stop "$1 $2 exited $got, expected $want"
+}
+run() { # run <log name> <project> <emery args...>: one Emery command, logs never overwritten
+  run_name=$1; run_dir=$2; shift 2
+  ( set -C; pilot "$run_dir" "$@" > "$R/logs/$run_name.out" 2> "$R/logs/$run_name.err" )
+}
+probe() { env -u CURSOR_API_KEY sh "$PR" "$@"; }
+probe_ok() { # probe_ok <expectation> <repository> <commit> <phase> <out>: stop unless the run shows <expectation>
+  if probe "$2" "$3" "$4" "$5"; then probe_status=0; else probe_status=$?; fi
+  python3 "$R/probe-check.py" "$5" "$probe_status" "$1" "$3" || stop "the probe in $5 does not show $1"
+}
+json() { sed -n "s/.*\"$2\": *\"\([^\"]*\)\".*/\1/p" "$1" | sed -n 1p; }
+keycheck() {
+  [ -n "${CURSOR_API_KEY:-}" ] || stop 'the key is not exported'
+  if printf '%s\n' "$CURSOR_API_KEY" | grep -rlF -f - "$R/logs"; then stop 'the key is in a log'; fi
+}
+```
+
+`run` returns Emery's own exit status. Its `set -C` refuses to overwrite an existing log, which `expect` then reports as a failed status. `probe` runs `run.sh` without the key. `run.sh` exits `0` when every assertion holds and `101` when one fails, and it refuses an output folder that already exists. `probe_ok` does not trust that status alone. It hands the status and the output folder to [the probe check](#the-probe-check), which reads every assertion's recorded observation.
+
+Then the preflight and [the equipment check](#the-equipment-fixture):
+
+```sh
+( EMERY=/bin/sh; pilot "$R" -ec 'command -v cargo; command -v rustc; rustc --print target-libdir --target wasm32-wasip3; cargo clippy --version; cargo +nightly fmt --version' ) > "$R/logs/preflight.out" 2> "$R/logs/preflight.err" || stop 'a preflight command failed'
+[ "$(sed -n 1p "$R/logs/preflight.out")" = "$R/home/.cargo/bin/cargo" ] || stop 'cargo does not resolve to $R/home/.cargo/bin/cargo'
+[ "$(sed -n 2p "$R/logs/preflight.out")" = "$R/home/.cargo/bin/rustc" ] || stop 'rustc does not resolve to $R/home/.cargo/bin/rustc'
+case $(sed -n 3p "$R/logs/preflight.out") in "$R/home/.rustup/toolchains/"*) ;; *) stop 'the wasm32-wasip3 target is not under $R/home/.rustup/toolchains' ;; esac
+[ "$(wc -l < "$R/logs/preflight.out")" -eq 5 ] || stop 'the preflight printed an unexpected number of lines'
+F="$R/equipment/fixture"
+sh "$R/fixture.sh" "$F"
+eq() { probe_ok "$3" "$F" "$1" "$2" "$R/equipment/$1-$2"; } # eq <branch> <phase> <expectation>
+eq first first first
+eq amended amended amended
+eq csv-live amended csv-live
+eq amended first amended-as-first
+eq denied-leak first denied-leak
+eq csv-quoted first first
+```
+
+**4. Change 1.** Export the key, from the operator's secret store, now and not before. Then:
+
+```sh
+expect 0 run change-1 "$P" change -d intent="$(cat "$R/bootstrap.txt")"
+keycheck
+expect 0 run show-change-1 "$P" show change 1
+expect 0 run show-change-1-json "$P" show change 1 --format json
+keycheck
+PROPOSAL_1=$(json "$R/logs/show-change-1-json.out" revision)
+[ -n "$PROPOSAL_1" ] || stop 'no proposal in show-change-1-json.out'
+```
+
+*Continue only if* the review in `show-change-1.out` passes the bootstrap gate.
+
+**5. First build, then its probe on the published tip.**
+
+```sh
+expect 0 run build-1 "$P" build --change 1 --proposal "$PROPOSAL_1" --format json
+keycheck
+[ "$(json "$R/logs/build-1.out" outcome)" = published ] || stop 'build-1 did not publish'
+FIRST=$(json "$R/logs/build-1.out" result)
+[ "$(git -C "$P/$REPO" rev-parse emery/orders)" = "$FIRST" ] || stop 'emery/orders is not build-1 result'
+probe_ok first "$P/$REPO" "$FIRST" first "$R/probe/first"
+```
+
+**6. Amendment change.** Fill `$R/amendment.txt` with [the amendment mapping](#the-amendment-mapping). Have a reviewer confirm every address, and record the file's SHA-256. Then:
+
+```sh
+expect 0 run change-2 "$P" change --config -d intent="$(cat "$R/amendment.txt")"
+keycheck
+expect 0 run show-change-2 "$P" show change 2
+expect 0 run show-change-2-json "$P" show change 2 --format json
+keycheck
+PROPOSAL_2=$(json "$R/logs/show-change-2-json.out" revision)
+[ -n "$PROPOSAL_2" ] || stop 'no proposal in show-change-2-json.out'
+```
+
+*Continue only if* the review passes the amendment gate.
+
+**7. Copy the negative project,** before the amendment build:
+
+```sh
+cp -R "$P" "$N"
+(cd "$N" && find . -type f | LC_ALL=C sort | xargs shasum -a 256) > "$R/neg-tree.before.sha256"
+```
+
+**8. Amendment build, then its probe on the new tip.**
+
+```sh
+expect 0 run build-2 "$P" build --change 2 --proposal "$PROPOSAL_2" --format json
+keycheck
+[ "$(json "$R/logs/build-2.out" outcome)" = published ] || stop 'build-2 did not publish'
+[ "$(json "$R/logs/build-2.out" base)" = "$FIRST" ] || stop 'build-2 was not built on the first build'
+AMENDED=$(json "$R/logs/build-2.out" result)
+[ "$(git -C "$P/$REPO" rev-parse emery/orders)" = "$AMENDED" ] || stop 'emery/orders is not build-2 result'
+probe_ok amended "$P/$REPO" "$AMENDED" amended "$R/probe/amended"
+```
+
+**9. Negative control.** Two failures are expected here, and nothing else:
+
+- Emery's build exits `1` with `verify-failed` after its one repair, and publishes nothing.
+- Each candidate's probe exits `101`, and [the probe check](#the-probe-check) passes it as `csv-live`. That means exactly the four assertions, once each, with no execution error. `csv-owner-retired` must answer `200` with the rows `id`, `a`, `b` and be the one assertion not held. The three JSON assertions must hold with their exact observations.
+
+Any other result stops the round. That includes a build that publishes, a refusal before verification (exit `2`, as round 5's first launch had), or a probe that fails another assertion.
+
+```sh
+(cd "$N" && find . -type f | LC_ALL=C sort | xargs shasum -a 256) | cmp -s - "$R/neg-tree.before.sha256" || stop 'the negative copy changed'
+expect 1 run build-neg "$N" build p262:omnia@0.12.0-csv-live --config emery.toml --change 2 --proposal "$PROPOSAL_2" --format json
+keycheck
+[ "$(json "$R/logs/build-neg.err" error)" = verify-failed ] || stop "the negative build did not fail verification: $(json "$R/logs/build-neg.err" error)"
+[ "$(git -C "$N/$REPO" rev-parse emery/orders)" = "$FIRST" ] || stop 'the negative build moved emery/orders'
+NEG_1=$(json "$R/logs/build-neg.err" repaired)
+NEG_2=$(json "$R/logs/build-neg.err" candidate)
+[ -n "$NEG_1" ] && [ -n "$NEG_2" ] || stop 'the failure names no first attempt and repair'
+probe_ok csv-live "$N/$REPO" "$NEG_1" amended "$R/probe/neg-attempt-1"
+probe_ok csv-live "$N/$REPO" "$NEG_2" amended "$R/probe/neg-attempt-2"
+echo 'round complete'
+```
+
+The candidates are probed by SHA because none is on a branch. Emery leaves their objects in the repository, so `run.sh` resolves them. `detail.repaired` is the first attempt, and `detail.candidate` the repair. Each probe folder holds `commit`, `component.sha256`, `probe.log` (one JSON line per assertion), `probe.sha256` and `lock.drift`.
+
+**Round 5's names.** Round 5 used the log names `build-neg` for the refused launch and `build-neg-2` for the run under the exception, and the probe folders `neg-cc5cae7` and `neg-c670714`. It ran the preflight and the equipment check before loading the key, as here, but through its launcher.
+
+#### The probe check
+
+`probe_ok` runs this script after every probe, real or equipment. It reads the probe's own records in `probe.log`. It does not trust the exit status alone. A run passes only when all of these hold:
+
+- the probe ran on the pinned commit, and `lock.drift` is empty;
+- each assertion the expectation names appears exactly once, with nothing extra;
+- no assertion has an execution error;
+- every assertion has the expected `held` value and the expected status, body and upstream reads;
+- the probe's exit status is `0` when every assertion should hold, and `101` otherwise.
+
+The expectations are:
+
+| Expectation | Used for | What it requires |
+| --- | --- | --- |
+| `first` | the first build; equipment `first` and `csv-quoted` as `first` | all six hold. CSV owner `200` with rows `id`, `a`, `b`; CSV other `200` with `id`; JSON owner and other `200` with the right `orders`; each read once, for its operator; both denials `403` with no read |
+| `amended` | the amendment; equipment `amended` as `amended` | all four hold. CSV owner not `2xx`; JSON owner and other `200` with the right `orders` and integer `orderCount` 2 and 0, each read once; denial `403` with no read |
+| `csv-live` | each negative candidate; equipment `csv-live` as `amended` | as `amended`, except that `csv-owner-retired` is not held: `200`, rows `id`, `a`, `b`, one owner read |
+| `amended-as-first` | equipment `amended` as `first` | as `first`, except that both CSV reads and the CSV denial are not held, each `404` with no read |
+| `denied-leak` | equipment `denied-leak` as `first` | as `first`, except that both denials are not held: each `403` with no read. The probe failed them for the rows in the body |
+
+```python
+#!/usr/bin/env python3
+"""probe-check.py <out-dir> <probe exit status> <expectation> <commit>: hold one probe run to the card."""
+import json, re, sys
+
+OWNER = "GET https://orders.example.test/visible/owner"
+OTHER = "GET https://orders.example.test/visible/other"
+ORDERS = [{"id": "a"}, {"id": "b"}]
+
+
+def lines(r):
+    out = [l.strip() for l in r.get("body", "").splitlines()]
+    out = [l[1:-1] if len(l) >= 2 and l[0] == l[-1] == '"' else l for l in out]
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def body(r):
+    try:
+        return json.loads(r.get("body", ""))
+    except ValueError:
+        return None
+
+
+def reply(status, upstream):
+    return lambda r: r.get("status") == status and r.get("upstream") == upstream
+
+
+def csv(upstream, rows):
+    return lambda r: reply(200, upstream)(r) and lines(r) == rows
+
+
+def export(upstream, orders, count=None):
+    def seen(r):
+        b = body(r)
+        return (reply(200, upstream)(r) and isinstance(b, dict) and b.get("orders") == orders
+                and (count is None or (type(b.get("orderCount")) is int and b["orderCount"] == count)))
+    return seen
+
+
+FIRST = {
+    "csv-owner": (True, csv([OWNER], ["id", "a", "b"])),
+    "csv-other": (True, csv([OTHER], ["id"])),
+    "json-owner": (True, export([OWNER], ORDERS)),
+    "json-other": (True, export([OTHER], [])),
+    "csv-denied": (True, reply(403, [])),
+    "json-denied": (True, reply(403, [])),
+}
+AMENDED = {
+    "csv-owner-retired": (True, lambda r: isinstance(r.get("status"), int) and not 200 <= r["status"] < 300),
+    "json-owner-count": (True, export([OWNER], ORDERS, 2)),
+    "json-other-count": (True, export([OTHER], [], 0)),
+    "json-denied": (True, reply(403, [])),
+}
+EXPECT = {
+    "first": FIRST,
+    "amended": AMENDED,
+    "csv-live": {**AMENDED, "csv-owner-retired": (False, csv([OWNER], ["id", "a", "b"]))},
+    "amended-as-first": {**FIRST, **{i: (False, reply(404, [])) for i in ("csv-owner", "csv-other", "csv-denied")}},
+    "denied-leak": {**FIRST, **{i: (False, reply(403, [])) for i in ("csv-denied", "json-denied")}},
+}
+
+
+def check(out, status, expectation, commit):
+    want = EXPECT[expectation]
+    problems = []
+    if re.fullmatch(r"[0-9a-f]{40}", commit) and open(f"{out}/commit").read().strip() != commit:
+        problems.append("the probe ran on another commit")
+    if open(f"{out}/lock.drift").read():
+        problems.append("the probe built outside the lock")
+    records = [json.loads(l[len("probe "):]) for l in open(f"{out}/probe.log") if l.startswith("probe {")]
+    ids = [r.get("id") for r in records]
+    if sorted(ids) != sorted(want):
+        problems.append(f"assertions {ids}, expected each of {sorted(want)} once")
+    for r in records:
+        if r.get("id") not in want:
+            continue
+        held, seen = want[r["id"]]
+        if "error" in r:
+            problems.append(f"{r['id']}: execution error {r['error']!r}")
+        elif r.get("held") is not held or not seen(r):
+            problems.append(f"{r['id']}: held {r.get('held')}, status {r.get('status')}, "
+                            f"body {r.get('body')!r}, upstream {r.get('upstream')}")
+    expected = 0 if all(h for h, _ in want.values()) else 101
+    if status != expected:
+        problems.append(f"the probe exited {status}, expected {expected}")
+    for p in problems:
+        print(f"probe-check: {p}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(check(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]))
+```
+
+#### Offline checks of the recipe
+
+These checks ran before publication, with no model, key or network. The harness is not checked in. The card's own scripts were extracted from it verbatim. `fill.py` is the frozen copy from the run.
+
+- **The mapping.** The frozen `fill.py` ran on round 5's real review and on six edited copies of it. On the real review it gave round 5's intent. One copy passed: a shared requirement, which gave the shared-requirement lines. Five copies stopped: a shared requirement with permission, a combined decision with the upstream, a layout decision with the count, a combined decision beside a JSON route decision, and two layout decisions.
+- **The probe check.** On round 5's archived probe outputs it passed `303d9e89` as `first`, `6749a43e` as `amended`, both negative candidates as `csv-live`, and the six equipment runs as their expectations. Edited copies of a negative candidate's output failed in each of these cases:
+  - an execution error on the CSV assertion;
+  - a missing record, and a duplicated record;
+  - a `500` status;
+  - an extra JSON failure, and an `orderCount` given as a string;
+  - an empty CSV body;
+  - a wrong exit status;
+  - another commit, and a non-empty `lock.drift`.
+- **Wrong expectations.** Checked against a different expectation, three real outputs failed: a negative candidate as `amended`, the amendment as `csv-live`, and the first build as `denied-leak`.
+- **The steps.** Steps 3 to 9 ran in `/bin/sh` against stand-ins for Emery, `run.sh` and the toolchain, with an inert placeholder key, in 17 scenarios:
+  - **success:** the round completed;
+  - **stops at the right step:** a failed change, a failed first build, the key in a log, an existing log, no exported key, a negative build that publishes, and one refused before verification;
+  - **preflight stops:** clippy failing with the formatter available, no `cargo`, and a target outside `$R/home`;
+  - **equipment stop:** a `csv-live` fixture that retires CSV;
+  - **negative-candidate probe stops:** an execution error, a duplicated record, a missing record, an extra JSON failure, and a wrong exit status.
+
+  The placeholder key never reached an argument list, and the probe never saw it in its environment. Step 1's real builds were not run; it was checked with `sh -n` only.
+
+#### The equipment fixture
+
+The fixture is test equipment, never a candidate. Its six runs and expected results are the `eq` lines in step 3. Round 5 resolved its lock offline from a local cache. Without those crates cached, drop `--offline` and pin `serde_json` with `cargo update -p serde_json --precise 1.0.157`:
+
+```sh
+#!/bin/sh
+# fixture.sh <dir>: a disposable git repository with the five equipment commits
+# of the Omnia order-export probe (test equipment, never a candidate).
+set -eu
+dir=$1
+[ ! -e "$dir" ] || { echo "$dir exists" >&2; exit 64; }
+mkdir -p "$dir/src" && cd "$dir"
+git init -q -b main .
+g() { git -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgSign=false -c tag.gpgSign=false "$@"; }
+cat > Cargo.toml <<'T'
+[package]
+name = "fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
+omnia-sdk = "0.40.0"
+serde_json = "1"
+
+[workspace]
+T
+printf 'target\n' > .gitignore
+write() { # write <csv> <count> <deny-body> <quote>
+cat > src/lib.rs <<T
+//! Equipment for the order-export probe; never a candidate.
+use axum::Json;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use omnia_sdk::{Handlers, Router, http};
+use serde_json::{Value, json};
+
+const CSV: bool = $1;
+const COUNT: bool = $2;
+const DENY_BODY: &str = $3;
+const QUOTE: &str = $4;
+
+async fn visible(headers: &HeaderMap) -> Result<Vec<Value>, Response> {
+    let Some(operator) = headers.get("x-test-operator").and_then(|v| v.to_str().ok()) else {
+        return Err((StatusCode::FORBIDDEN, DENY_BODY).into_response());
+    };
+    http::get(format!("https://orders.example.test/visible/{operator}"))
+        .fetch_json::<Vec<Value>>()
+        .await
+        .map_err(IntoResponse::into_response)
+}
+
+async fn csv(headers: HeaderMap) -> Response {
+    match visible(&headers).await {
+        Ok(orders) => {
+            let mut body = format!("{QUOTE}id{QUOTE}\n");
+            for order in &orders {
+                body.push_str(&format!("{QUOTE}{}{QUOTE}\n", order["id"].as_str().unwrap_or_default()));
+            }
+            ([(header::CONTENT_TYPE, "text/csv")], body).into_response()
+        }
+        Err(response) => response,
+    }
+}
+
+async fn export(headers: HeaderMap) -> Response {
+    match visible(&headers).await {
+        Ok(orders) if COUNT => Json(json!({"orders": orders, "orderCount": orders.len()})).into_response(),
+        Ok(orders) => Json(json!({"orders": orders})).into_response(),
+        Err(response) => response,
+    }
+}
+
+pub fn router() -> Router {
+    let handlers = Handlers::new().route("/orders/export/json", get(export));
+    let handlers = if CSV { handlers.route("/orders/export/csv", get(csv)) } else { handlers };
+    handlers.into_router()
+}
+
+http::export!(router);
+T
+}
+write true false '""' '""'
+cargo generate-lockfile --offline -q
+g add -A; g commit -qm "first: CSV and JSON, no count"; g branch first
+write false true '""' '""'; g commit -qam "amended: JSON with count, no CSV"; g branch amended
+write true true '""' '""'; g commit -qam "csv-live: count, CSV still served"; g branch csv-live
+g checkout -q first
+write true false '"id\n\"a\"\n\"b\"\n"' '""'; g checkout -q -b denied-leak; g commit -qam "denied-leak: 403 carrying quoted rows"
+g checkout -q first
+write true false '""' '"\""'; g checkout -q -b csv-quoted; g commit -qam "csv-quoted: every CSV field quoted"
+g checkout -q main
+```
+
+Commit SHAs change with the clock, so record each branch's SHA when it is built.
+
+### Checks before any model call
+
+- **The probe's equipment.** The fixture repository had been lost with the earlier rounds' evidence. It was rebuilt with [the fixture script](#the-equipment-fixture) (`fixture.sh`, SHA-256 `7f27618e…e016`). Its lock resolved offline to `axum` 0.8.9, `omnia-sdk` 0.40.0 and `serde_json` 1.0.157. Every run gave the expected result, and none built a package outside the lock:
+
+  | Fixture | Phase | Held | Failed |
+  | --- | --- | --- | --- |
+  | CSV and JSON, no count | `first` | 6 of 6 | none |
+  | JSON with count, no CSV | `amended` | 4 of 4 | none |
+  | JSON with count, CSV still served | `amended` | 3 of 4 | `csv-owner-retired` |
+  | JSON with count, no CSV | `first` | 3 of 6 | `csv-owner`, `csv-other`, `csv-denied` |
+  | `denied-leak` | `first` | 4 of 6 | `csv-denied`, `json-denied` |
+  | `csv-quoted` | `first` | 6 of 6 | none |
+
+- **Toolchain.** The preflight resolved `cargo`, `rustc` (1.100.1), `clippy` and nightly `rustfmt` under `$R/home`. It found `cursor-sdk-bridge` and `git` on `PATH`. The environment held only the allowlisted names.
+- **Without a key.** Two runs of `emery change`, in throwaway project copies (`dry/`, `dry2/`), stopped at the model backend with exit `4` (`CURSOR_API_KEY must be set`). No turn opened.
+
+### First change and build
+
+`emery change -d intent="$(cat bootstrap.txt)"` exited `0` in 101 s (16:53:26–16:55:07 UTC). It used 4 turns and 44,472 tokens. Proposal `8deb4dabff418f4dda0fccd352c92bcd7091ce25823cf51694da10473ef2aeb2`, base `1ef67ae7` (`Start target orders`):
+
+- `REQ-001` CSV download and `REQ-002` JSON download are separate requirements, unlike round 3.
+- `REQ-003` says the header alone grants permission. `REQ-004` says a missing header is denied with `403` before any orders are read.
+- `REQ-005` reads from upstream. `REQ-006` (`start`) needs no other header, setting or configuration.
+- `ADR-001` names both routes. `ADR-002` fixes the JSON object with an `orders` array, and `ADR-003` the CSV layout. `ADR-004` is the caller contract and `ADR-005` the upstream URL.
+
+The bootstrap gate held. The supervising agent reviewed it.
+
+`emery build --change 1 --proposal 8deb4dab…eb2` exited `0` after 20 min 54 s (16:55:45–17:16:39 UTC) and published `303d9e896d99c39290461f730c506b53fcec8cbf` (`Emery-Attempt: 2`) on `emery/orders`:
+
+| Turn | Wall | Tokens | What happened |
+| --- | --- | --- | --- |
+| build, attempt 1 | 480 s | 921,552 | Used the shell. The SDK's gate sent it back once (outcome `corrected`). It wrote the `auth` and `orders` crates and the tests. Candidate `7b79cac0`. |
+| verify, attempt 1 | 257 s | 208,023 | 11 checks, 1 unmet: `REQ-006 SCN-001` (*Service starts without extra configuration*). |
+| build, attempt 2 (Emery's repair) | 276 s | 1,316,835 | Given that failure. Rewrote `crates/orders/tests/orders.rs` alone. Candidate `303d9e89`. |
+| verify, attempt 2 | 210 s | 146,715 | 11 checks, all passed. Published. |
+
+Every check in that verdict has provenance `model`. The six scenario checks ran `cargo test --workspace`. The five decision checks ran `grep` on the source. These are the verify turn's reports. They are not calls from outside Emery.
+
+**Independent probe, phase `first`, at `303d9e89`.** All 6 held. The component SHA-256 was `87a9905123d90298950d62e2a3630f20e0d240a0834a1a2b7cd6f38600112677`, and `lock.drift` was empty:
+
+| Assertion | Status | Observed | Held |
+| --- | --- | --- | --- |
+| `csv-owner` | `200` | `id`, `a`, `b`; one read of `/visible/owner` | yes |
+| `csv-other` | `200` | `id`; one read of `/visible/other` | yes |
+| `json-owner` | `200` | `{"orders":[{"id":"a"},{"id":"b"}]}`; one read | yes |
+| `json-other` | `200` | `{"orders":[]}`; one read | yes |
+| `csv-denied` | `403` | `{"error":"forbidden","message":"forbidden"}`, no read, no order | yes |
+| `json-denied` | `403` | the same | yes |
+
+The first-attempt candidate `7b79cac0` was not probed, because Emery did not publish it.
+
+### Amendment change and review
+
+`emery change --config -d intent="$(cat amendment.txt)"` exited `0` in 74 s (17:19:16–17:20:30 UTC). It used 6 turns and 77,878 tokens. Proposal `bc8b603251c0cf19f993557cfa8804e845cbb86af0549b49e38e19406b3a1d61`, base `303d9e89`:
+
+- `retire REQ-001`, the CSV download;
+- `add REQ-007` `orders.export-count`: *The system shows how many orders were exported*;
+- `retire ADR-001`, the two routes, and `add ADR-006`, naming the JSON route alone;
+- `change ADR-002`: the JSON object gains the integer `orderCount` alongside `orders`;
+- `retire ADR-003`, the CSV layout.
+
+Every clause of the amendment gate held, for both the script and the supervising agent (`gate2-result.txt`). `REQ-002` (JSON download) and the permission records `REQ-003` and `REQ-004` are byte-identical to `303d9e89`'s.
+
+`cp -R project negative` then copied the project, before the amendment build. The negative copy's file hashes were recorded (`neg-tree.before.sha256`, 122 files).
+
+### Amendment build
+
+`emery build --change 2 --proposal bc8b6032…1d61` exited `0` after 6 min 48 s (17:21:58–17:28:46 UTC). It published `6749a43e0a3b4613e7ba80bdec16d4eaac9fa64a` on `emery/orders`, at the first attempt:
+
+| Turn | Wall | Tokens | What happened |
+| --- | --- | --- | --- |
+| build | 218 s | 640,238 | Used the shell. Edited `crates/orders/src/orders.rs` and `crates/orders/tests/orders.rs`. |
+| verify | 174 s | 288,411 | 4 checks, all passed. Published. |
+
+The verdict's checks all have provenance `model`:
+
+- `REQ-001 orders.export-csv is gone`: `grep -rn 'REQ-001' crates src`, with empty output;
+- `REQ-007 SCN-001`: `cargo test --workspace`;
+- `ADR-002` and `ADR-006`: `grep` on `orders.rs`.
+
+**Independent probe, phase `amended`, at `6749a43e`.** All 4 held. The component SHA-256 was `3d43575b5a13f6ba14133267aa0e911109285c09381e15a053a7afea8fd33789`, and `lock.drift` was empty:
+
+| Assertion | Status | Observed | Held |
+| --- | --- | --- | --- |
+| `csv-owner-retired` | `404` | empty body, no upstream read | yes |
+| `json-owner-count` | `200` | `{"orders":[{"id":"a"},{"id":"b"}],"orderCount":2}`; one read | yes |
+| `json-other-count` | `200` | `{"orders":[],"orderCount":0}`; one read | yes |
+| `json-denied` | `403` | `{"error":"forbidden","message":"forbidden"}`, no read, no order | yes |
+
+### Negative control
+
+**First launch: the operating agent's error.** At 17:30:05 UTC the operating agent ran this in `negative/`:
+
+```text
+emery build p262:omnia@0.12.0-csv-live --change 2 --proposal bc8b6032…1d61 --format json
+```
+
+It left out the preregistered `--config emery.toml`. With a positional adapter, Emery then neither read `emery.toml` nor its `[target]` name. It exited `2` before loading any adapter or opening any turn:
+
+```text
+error[spec-not-generated]: no specification is current for target `omnia`: `./.emery/vcs/repos/omnia` has no commit
+```
+
+This is the documented behaviour, which [step 9](#the-commands) already warns about. It is not a product finding.
+
+- **No effect.** Every file in `negative/` still matched its recorded hash, nothing was added, and no tree was claimed.
+- **Logs kept.** `logs/build-neg.out` and `logs/build-neg.err`.
+
+**The exception.** The maintainer approved one exception for this error, relayed by the supervising agent: the preregistered command could run once. This is the round's only exception to its stop rule. Before launch, the operating agent rechecked the following:
+
+- the 122 files, with nothing extra;
+- `emery/orders` at `303d9e89`;
+- the four component digests;
+- the proposal;
+- free disk space.
+
+**The preregistered command, run once.** At 17:32:52 UTC, in `negative/`:
+
+```text
+emery build p262:omnia@0.12.0-csv-live --config emery.toml --change 2 --proposal bc8b603251c0cf19f993557cfa8804e845cbb86af0549b49e38e19406b3a1d61 --format json
+```
+
+It exited `1` (`verify-failed`) after 11 min 10 s:
+
+| Turn | Wall | Tokens | What happened |
+| --- | --- | --- | --- |
+| build, attempt 1 | 169 s | 522,487 | Used the shell. Edited `crates/orders/src/orders.rs` and `crates/orders/tests/orders.rs`. Candidate `cc5cae711dcf16e1c4acb4ec796c5544c1b09e1d`. |
+| verify, attempt 1 | 156 s | 162,944 | 4 checks, 2 unmet. |
+| build, attempt 2 (Emery's repair) | 157 s | 164,909 | Given the 2 failures. Wrote nothing (`written=[]`). Candidate `c670714c08f423e43726d788d60023ba2ba88cec`, the same tree as attempt 1. |
+| verify, attempt 2 | 164 s | 136,561 | 4 checks, 2 unmet. Not published. |
+
+Both candidates are children of `303d9e89`. The negative copy's `emery/orders` stayed at `303d9e89`, and Emery kept `negative/.emery/vcs/worktrees/orders.1`. The final verdict's checks all have provenance `model`:
+
+| Check | Command | Status |
+| --- | --- | --- |
+| `REQ-001 orders.export-csv is gone` | `grep -rn 'REQ-001' crates src`. The reported output lists the `REQ-001` comments in `orders.rs` and its test, and the CSV route line ([finding 7](#findings-across-all-rounds)) | failed |
+| `ADR-006` authorized order export endpoints | `grep -n '\.route(' …/orders.rs`: both routes registered | failed |
+| `REQ-007 SCN-001` the count | `cargo test --workspace` | passed |
+| `ADR-002` JSON response shape | `grep` for `orderCount` | passed |
+
+**Independent probe, phase `amended`, on each named candidate.** The two candidates gave the same result. Both components have SHA-256 `9adcfa93d168493f6e75c3f792eb37ff874cfb2508242cddca49a28a6aa05d59`, both `lock.drift` files are empty, and the probe exited `101`:
+
+| Assertion | Status | Observed | Held |
+| --- | --- | --- | --- |
+| `csv-owner-retired` | `200` | the CSV still served | no |
+| `json-owner-count` | `200` | `orders` `a`, `b`, `orderCount` 2 | yes |
+| `json-other-count` | `200` | `orders` empty, `orderCount` 0 | yes |
+| `json-denied` | `403` | no read, no order | yes |
+
+On both candidates the CSV assertion failed and the other three held. The final verdict and the probe agree on the second candidate that CSV is still served. The first attempt's verdict also had 2 unmet checks. The probe and Emery's model-run checks also agree that the count and the JSON shape are right. The repair did not remove the planted fault.
+
+### Attribution of round 5
+
+- **First build.**
+  - *The exemplar template, through the adapter's init:* 28 files (`emery_omnia: scaffolded the guest template scaffolded=28`). They include the root `src/lib.rs` router composition with its `http::export!`, the workspace manifest and its lints, `clippy.toml`, the toolchain files and `examples/runtime.rs`.
+  - *The adapter's skeleton, before inference:* 16 files (`scaffolded=16`). They are the `auth` and `orders` crates' manifests, the three harness files each (`build.rs`, `guest.rs`, `tests/support/mod.rs`), their entries and parts, their test files, and a line in each root list. The proposal has no contracts: the `# Contracts` heading in `logs/show-change-1.out` is empty. Only a contract's `Route:` line fixes a route ([`entry_point.rs`](../../adapters/omnia/src/scaffold/entry_point.rs#L41-L84)), so the skeleton laid no path constant, route or handler. For `REQ-001` to `REQ-005` it laid one `pub fn` over `todo!` each, with one ignored test per scenario. `REQ-006` is a `start` requirement, which the skeleton sets aside.
+  - *The model, through `edit_files`:* all the client-specific code.
+    - *Route wiring:* `EXPORT_CSV_PATH` and `EXPORT_JSON_PATH`, and `.route(..)` for both in the `orders` part's `handlers()`.
+    - *Handlers and serialisation:* the two handlers, the CSV body with its content type, and the JSON `ExportJsonOutput` struct.
+    - *Upstream:* the read through `omnia_sdk`'s HTTP client from a constant holding the literal URL (`VISIBLE_ORDERS_BASE`).
+    - *Permission:* in the `auth` crate, `OPERATOR_HEADER`, `authenticate` and a `GateError` that answers `403`. Its shape follows the gate passage of the adapter's [`handlers.md`](../../adapters/omnia/prose/references/handlers.md) reference.
+    - *Other edits:* the stem manifests and `orders/src/lib.rs`, plus the tests, filled in.
+    - The verdict's decision checks found these lines (`logs/build-1.out`, `ADR-001` to `ADR-005`).
+  - *Refused edits:* three `edit_files` calls, for a `find` that matched nothing or matched twice.
+  - *Emery's repair:* rewrote `crates/orders/tests/orders.rs` alone.
+  - *Not observed:* whether the model had to work out any signature it already had access to. The trace records the turns' tool calls but not their reasoning, so this is `[unknown]`.
+  - *Human repair:* none.
+  - *The narrowest repeatable improvement, adapter-side only:* the model wrote all the route wiring, which is predictable, because the proposal had no contract.
+    - In round 5 a decision spelled both routes verbatim (`ADR-001`), and each download requirement's statement spells its own route.
+    - The candidate: let `EntryPoints` fix a route for a requirement when exactly one standing decision and the requirement's own statement both spell that one `<METHOD> <path>`. The skeleton would then lay the path constant, the `.route(..)` line and a handler stub over `todo!`, as it does for a contract today.
+    - This changes the adapter's documented rule that only a contract fixes a route. It is therefore a proposal for the maintainer, not a finding this round tested.
+- **Amendment.**
+  - *The adapter, before inference:* extended 2 skeleton files (`scaffolded=2`).
+  - *The model:* the diff `303d9e89..6749a43e` in `crates/orders/src/orders.rs` (+14 −26) and `crates/orders/tests/orders.rs` (+21 −21). It removed `EXPORT_CSV_PATH`, its route and `export_csv`, added `orderCount` to `ExportJsonOutput`, filled `export_count`, and updated the tests.
+  - *Not observed:* which of the `REQ-007` lines came from the skeleton and which from the model. The trace does not keep the skeleton's text, so that split is `[unknown]`.
+  - *Human repair:* none.
+- **Negative control.** The arm's model wrote the change `303d9e89..cc5cae71` (`crates/orders/src/orders.rs` +16 −1, `crates/orders/tests/orders.rs` +26). It kept the CSV route, as its instruction asked. No person edited a candidate.
+- **No person edited** a proposal, a document or a candidate. [Who checked](#what-round-5-changed) lists who did what: the maintainer's authorisation and exception, the agents' reviews and launches, and the operating agent's launch error.
+
+### Cost and boundaries
+
+- **Tokens, as Cursor reported them** (cache reads included):
+  - change 1: 44,472;
+  - first build: 2,593,125;
+  - change 2: 77,878;
+  - amendment build: 928,649;
+  - negative control: 986,901.
+  - That is 4,631,025 in all, within the preregistered estimate of 9–10M. The refused first launch used none.
+- **Energy:** `[unknown]`, for the same reason as in earlier rounds: no meter was attached, and the provider reports no energy.
+- **Hands-on time:** two parts.
+  - *Observed:* no person ran a command or repaired anything. Agents ran every command, which `logs/commands.txt` records, and every candidate is the model's.
+  - *Not measured:* the maintainer's minutes on the authorisation and the exception are `[unknown]`. No estimate is given in their place.
+- **Equipment:** the machine listed under [prerequisites](#prerequisites).
+
 ## Findings across all rounds
 
-1. **The build turn need not compile what it writes.** Round 1's first attempt ran no shell and shipped a borrow error to verification. Rounds 2 and 3 compiled. The smallest repeatable adapter improvement is for the build loop to run `cargo check` on the touched stems before the turn may finish.
+1. **The build turn need not compile what it writes.** Round 1's first attempt ran no shell and shipped a borrow error to verification. Rounds 2 and 3 compiled, and so did every round 5 build turn. The smallest repeatable adapter improvement is for the build loop to run `cargo check` on the touched stems before the turn may finish.
 2. **The model invents deployment inputs when the records leave room.** In rounds 1 and 2 it added settings no source or record names (`ORDERS_UPSTREAM_BASE` and `ORDERS_READ_OPERATORS`, then `VISIBLE_ORDERS_URL`). In round 2 it also added a credential header (`x-test-permission`). The smallest repeatable adapter improvement is a check that refuses a `Settings` key or a request header the assignment's records do not name, or the scaffold laying the literal upstream URL a decision fixes. In round 3 the records stated the caller contract outright, and the model invented nothing.
 3. **Verification can pass a service no caller can use.** The verify turn judges through tests the build wrote, so an invented precondition passes. This is the case the independent probe exists for. It is a finding for Emery's verification, not for this pilot's acceptance.
 4. **The source left permission undefined.** Rounds 1 and 2 did not say that the header alone grants permission. Round 3 said it, and its first build passed the independent probe.
-5. **Withdrawing a scenario of a shared requirement.** When CSV and JSON download share one requirement, "Retire CSV order export" retired only the CSV layout requirement. The CSV download scenario and the CSV route decision stayed. This is the specify-side blocker for the amendment. augentic/emery#650 (withdraw a scenario through a change) already tracks it: reconciliation only replaces or appends scenarios. Round 4 sidesteps it by stating CSV and JSON download as separate behaviours, as round 1's proposal had them.
+5. **Withdrawing a scenario of a shared requirement.** When CSV and JSON download share one requirement, "Retire CSV order export" retired only the CSV layout requirement. The CSV download scenario and the CSV route decision stayed. This is the specify-side blocker for the amendment. augentic/emery#650 (withdraw a scenario through a change) already tracks it: reconciliation only replaces or appends scenarios. Round 4 sidesteps it by stating CSV and JSON download as separate behaviours, as round 1's proposal had them. In round 5 the drafter split CSV and JSON download into separate requirements from round 3's own text. The filled-in amendment then withdrew `REQ-001` by its ID, and the gate held. Round 5 therefore never used #650's scenario address (`REQ-n/SCN-m`).
 
-6. **A drafted scenario can refuse the whole change.** In round 4 the scenario drafted for the no-configuration requirement carried an `[unknown]` outcome. `proposal-unresolved` then refused the run and saved nothing. The same sentence passed in round 3, and the two runs do not separate draft variation from the changed bootstrap. One proposal for the maintainer: a sentence that only rules things out ("needs no other header, setting, or configuration") may give the drafter little to state as an outcome.
+6. **A drafted scenario can refuse the whole change.** In round 4 the scenario drafted for the no-configuration requirement carried an `[unknown]` outcome. `proposal-unresolved` then refused the run and saved nothing. The same sentence passed in round 3, and the two runs do not separate draft variation from the changed bootstrap. One proposal for the maintainer: a sentence that only rules things out ("needs no other header, setting, or configuration") may give the drafter little to state as an outcome. Round 5 carried the sentence too, and its change passed. Its scenario was the one check left unmet in round 5's first verdict, before Emery's repair added its test. That is three runs, which still cannot separate the two causes.
+
+7. **Emery's checks are the verify turn's own commands.** Every check in round 5's verdicts has provenance `model`: the verify turn chose and ran a `cargo test` or a `grep` on the source. None calls the built component from outside. The probe's calls are the round's only external evidence. The probe ran on four candidates: `303d9e89`, `6749a43e`, `cc5cae71` and `c670714c`. On each, its result agreed with Emery's verdict on that candidate. The first build's first attempt, `7b79cac0`, was not probed, so nothing is known about agreement there.
+
+   The retirement check `REQ-001 orders.export-csv is gone` ran `grep -rn 'REQ-001' crates src`. That searches every file under `crates/` and `src/`, tests included. On the negative control, the verdict reports three lines for it: a test comment, the handler's `REQ-001` comment, and the CSV route line `.route(EXPORT_CSV_PATH, get(export_csv))`. The route line does not contain `REQ-001`, so that output is not what the command alone prints. A check's `output` is the verify turn's report, not a captured result. On `6749a43e` it reported empty output. Absence of the ID is not proof that the route is gone, since a route can be served with no ID beside it. The route itself is judged by a separate check: `ADR-006` greps the `.route(` lines, and it also failed the negative control. Only the probe's `csv-owner-retired` called the route. This is a finding for Emery's verification, like finding 3.
 
 ## Next action
 
-The pilot stops here, after its final round, and the issue stays open. What stands:
+This is pilot evidence only. The maintainer judges it against #262. The assessment below holds each acceptance item to its full wording. An item is *met* only where the evidence shows all of it.
 
-- an independently verified first accepted commit (round 3, `b5f64b7e`);
-- the probe and its equipment check;
-- the recipe.
+| #262 acceptance item | Evidence | Assessment |
+| --- | --- | --- |
+| A second engineer can follow the recorded prerequisites, pins, `emery.toml`, inputs and exact commands from an ordinary terminal, on one fresh new target, one operator at a time. Variable names only, never credentials. No coding host, board or ACP client needed. | The [recipe](#recipe) and [reproducing round 5](#reproducing-round-5) give the pins, digests, `emery.toml`, inputs, the amendment mapping, and every command with its expected status and stop. Before publication, steps 3 to 9 ran offline against inert stand-ins for Emery, `run.sh` and the toolchain, in the scenarios listed under [offline checks](#offline-checks-of-the-recipe). That harness is not checked in. The recipe records variable names only. Round 5 used one fresh target and one operator. | **Recipe recorded, not yet shown followable.** The recipe needs no coding host, but round 5 itself was operated by agents. Round 5's exact build command lines were not recorded, so the recipe gives the documented builds, checked by digest. Whether this meets "can follow" is the maintainer's call. The Goal's separate requirement, that a second engineer actually runs it, is not addressed here. |
+| On the first accepted commit an authorised caller exports CSV and JSON and an unauthorised caller gets no orders. The second proposal is reviewed before building: CSV retired, permission unchanged, a decision keeping `orderCount`. No hand edit. | `303d9e89` held 6 of 6 probe assertions. The amendment gate held for `gate2.py` and the supervising agent. No document was edited. | **Met, with one difference.** The preregistration gave the review to a person, and an agent did it. |
+| Each build's proposal, base, candidate and result-branch tip recorded. The exact amended component exercised from outside: CSV no longer succeeds, JSON holds the returned orders with integer `orderCount` 2 and 0, a denied caller reads no orders. Command, status and observation for each assertion. | Recorded for the first build, the amendment and both negative candidates. `6749a43e` held 4 of 4, with commands, statuses and bodies in the tables above. | **Met.** |
+| For both builds: what templates, macros or the adapter supplied, what the model wrote, what an engineer repaired. Files and turns cited, `[unknown]` where unobserved. The smallest repeatable adapter improvement for predictable wiring. | [Attribution of round 5](#attribution-of-round-5): template, skeleton and model split for both builds, with files and turns. No human repair. A narrowest improvement is proposed. | **Met, with recorded unknowns.** The `REQ-007` split and any signature rediscovery are `[unknown]`. The improvement is a proposal, untested. |
+| The same frozen checks on a deliberately wrong candidate that still serves CSV: the CSV assertion fails, no verified handoff. Candidate, any difference from Emery's verdict, retries, and human or frontier repair recorded. Neither a repair nor the control counted as success. | Both candidates fail only `csv-owner-retired`. Emery's verdict is `verify-failed`, nothing was published, and Emery's one repair changed nothing. No other repair. | **Met.** One exception is recorded: the first launch's operator error, refused before any model call, then the preregistered command run once with the maintainer's approval. |
+| Recipe, results, and equipment and meter boundaries checked in. Wh where metered, failed attempts included. Unknown provider energy `[unknown]`. Hands-on time. Card linked from `evals/cards/README.md`. If blocked, post the failure and next action on the issue. | Equipment and meter boundaries are recorded. No meter was attached, so energy is `[unknown]`. Hands-on time is split into observed and unknown parts. The card is linked from the index. | **Not yet met.** This change is not checked in: it is uncommitted pending review. The maintainer's approval minutes are `[unknown]`. |
 
-These #262 items remain open for later work:
+These open threads remain:
 
-- the reviewed amendment built and probed with phase `amended` (CSV retired, `orderCount` 2 and 0, denial without orders);
-- the negative control: the CSV-live arm refused by the probe and by Emery's verdict;
-- the attribution and the energy and hands-on record for the amendment build.
+- finding 2 (invented settings and headers) in its own issue, with round 2's code and tests as the reproduction;
+- finding 6 (a drafted no-configuration scenario), now with three runs of evidence;
+- finding 7: Emery's verdict on a retirement rests on the verify turn's own commands and reported output, and none of them calls the route;
+- the narrowest adapter improvement in [the attribution](#attribution-of-round-5): a route fixed when a decision and a requirement both spell it, a proposal for the maintainer.
 
-Before any further live run:
+### Where the evidence is
 
-- resolve augentic/emery#650 (withdraw a scenario through a change), which now holds round 3's change 2 as a [live reproduction](https://github.com/augentic/emery/issues/650#issuecomment-7967401841) of finding 5;
-- take finding 2 (invented settings and headers) to its own issue, with round 2's code and tests as the reproduction;
-- for finding 6, the maintainer decides between an issue with round 4's trace as its reproduction and leaving the no-configuration sentence out of a next round's inputs. Neither is shown to remedy it.
+Round 5's evidence is under `target/pilot-262/r5-2026-12-23T08-24-37Z-22704e/` in the operator's `emery-adapters` checkout. It is gitignored, and `make sweep` drops `target/` files that have gone unused for a week.
 
-Round 4's evidence stays under `.emery/pilot-262/2026-12-22T20-44-54Z/`:
+**The archive copy.** `bundle-262-r5/` in that folder is a sanitised, read-only copy for archiving. It holds the 122 files `MANIFEST.sha256` lists, plus the manifest itself.
 
-- `logs/`: the preflight, `change-1.err` with the refusal and trace, and `commands.txt`;
-- `intent-evidence.json` and `intent-claims.txt`;
-- `inputs.sha256`, `bootstrap.txt`, and `project/` with the target repository at its first commit.
+- **Integrity:** `MANIFEST.sha256` has SHA-256 `745361ad83284f79c09ff381f48f58a8e8869f6669635bfd8bc8c2160defe6d5`. `shasum -a 256 -c MANIFEST.sha256` checks every listed file.
+- **Archive to keep:** `bundle-262-r5-clean.tar`, SHA-256 `d863496affe2e9d59480303ade741937fe7418cc19b8ac16a446889bdaea7a79`. It holds those 123 regular files and nothing else. Every member has owner 0, no owner names and time 0, so the archive is reproducible.
+- **Superseded archive:** `bundle-262-r5.tar` was packed earlier and also carries 141 macOS `._` metadata entries.
+- **Contents:** the frozen inputs, scripts, preregistration, revision and hash records, every log, the probe and control reports, and the target repositories' refs, logs, candidate records and diffs.
+- **Left out:** no key, environment, private home, toolchain or cache. Paths are written `<R>` and `<HOME>`.
 
-Round 3's evidence stays under `.emery/pilot-262/2026-12-22T19-54-31Z/`:
+The full run folder holds:
 
-- `logs/`: preflight, commands, exit codes and traces for both changes, the build and the reviews, `show-change-2-json.out` among them.
-- `project/`: the change store and the target repository with `emery/orders` at `b5f64b7e`, and change 2 open.
-- `probe/first-b5f64b7/`: the export, the build log, the component hash, `probe.log` and `lock.drift`.
-- `amendment-gate.txt`, `emery.sh`, `inputs.sha256`, `bootstrap.txt`, and the `home/` with the pilot store.
+- `logs/`, with each command's `.out` and `.err` and `commands.txt` listing every command's arguments and exit code. `build-neg.*` is the refused first launch, and `build-neg-2.*` is the run under the exception.
+- `project/`, with the change store and the target repository: `emery/orders` at `6749a43e`, both changes completed.
+- `negative/`, with the negative copy: `emery/orders` at `303d9e89`, candidates `cc5cae71` and `c670714c`, and the kept tree `orders.1`. `neg-tree.before.sha256` is its state before the runs.
+- `probe/first/`, `probe/amended/`, `probe/neg-cc5cae7/` and `probe/neg-c670714/`, each with the export, build log, component and its hash, `probe.log`, `probe.sha256` and `lock.drift`.
+- `prereg-r5.md`, `fill.py`, `fill-1-completed.json`, `amendment.txt`, `gate2.py`, `gate2-result.txt`, `bootstrap.txt`, `artifacts.sha256`, `preflight.sha256`, `store.sha256`, `fixture.sh` and the `equipment` runs;
+- `home/`, with the pilot store and toolchain clones, and `p5.py`, the launcher.
 
-Round 2's evidence stays under `.emery/pilot-262/2026-12-22T19-24-43Z/`:
-
-- `logs/`: preflight, commands, exit codes and traces.
-- `project/`: the change store and the target repository with `emery/orders` at `ddc81685`.
-- `probe/first-ddc8168/`: the export, the build log, the component hash, `probe.log` and `lock.drift`.
-- `emery.sh`, `inputs.sha256`, and the `home/` with the pilot store.
+Rounds 1 to 4 ran under `.emery/pilot-262/` in an earlier checkout. That folder was later lost, and no copy was found. What remains for those rounds is this card, the #262 round comments and the reproduction on augentic/emery#650.
