@@ -5,4 +5,4 @@ path = "recordings/"
 
 [target]
 name = "recording"
-adapter = "emery:node@0.12.0"
+adapter = "emery:react-mui@0.12.0"

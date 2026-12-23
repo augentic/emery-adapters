@@ -6,7 +6,7 @@
 //! behaviour, so the brief never carries one into a criterion: a date reads
 //! `{date}` and a time of day or a time relative to now reads `{time}`.
 //!
-//! A date is a numeric one, `2026-12-23` or `{n}/{n}/{n}`, or a month's name
+//! A date is a numeric one, `2026-12-23` or `{n}/{n}/{n}` but no version `1.2.3`, or a month's name
 //! beside a number, `23 December 2026` or `Dec {n}, {n}`, with any weekday
 //! leading it. A time is `10:15`, `{n}:{n} pm`, or `{n} minutes ago`. A
 //! month's name with no number beside it, such as `May`, stays a word.
@@ -200,10 +200,29 @@ fn numeric(tokens: &[Token<'_>], at: usize) -> Option<(usize, usize, &'static st
     let core = tokens[at].core;
     let day = core.split(['T', 't']).next().unwrap_or(core);
     let parts: Vec<&str> = day.split(['-', '/', '.']).collect();
-    if parts.len() != 3 || !parts.iter().all(|part| number(part)) {
+    if !parts.iter().all(|part| number(part)) || !dated(day, &parts) {
         return None;
     }
     Some((weekday_before(tokens, at), at, DATE))
+}
+
+// Whether three numbers read as a date: a year of four digits at one end, two
+// digits each, or slashes between them. `1.2.3` is a version and
+// `09-555-1234` a phone number. With its digits masked, `{n}.{n}.{n}` may be
+// either and holds no value of the run, so it stays.
+fn dated(day: &str, parts: &[&str]) -> bool {
+    let &[first, middle, last] = parts else { return false };
+    if parts.contains(&"{n}") {
+        return !day.contains('.');
+    }
+    let short = |part: &str| part.len() <= 2;
+    short(middle)
+        && match (first.len(), last.len()) {
+            (4, _) => short(last),
+            (_, 4) => short(first),
+            (2, 2) if middle.len() == 2 => true,
+            _ => day.contains('/') && short(first) && short(last),
+        }
 }
 
 // A time of day, `10:15`, `{n}:{n}:{n}`, `10:15pm`, or `10:15 pm`.
@@ -214,7 +233,11 @@ fn clock(tokens: &[Token<'_>], at: usize) -> Option<(usize, usize, &'static str)
         .find_map(|suffix| lower.strip_suffix(suffix))
         .unwrap_or(&lower);
     let parts: Vec<&str> = bare.split(':').collect();
-    if !(2..=3).contains(&parts.len()) || !parts.iter().all(|part| number(part)) {
+    let minutes = |part: &&str| *part == "{n}" || part.len() == 2;
+    if !(2..=3).contains(&parts.len())
+        || !parts.iter().all(|part| number(part))
+        || !parts[1..].iter().all(minutes)
+    {
         return None;
     }
     let meridiem = tokens
@@ -275,6 +298,9 @@ mod tests {
             ("Due 2027-01-15", "Due {date}"),
             ("Wed, 23 Dec 2026", "{date}"),
             ("Opened {n}/{n}/{n}", "Opened {date}"),
+            ("Opened 3/12/26", "Opened {date}"),
+            ("Opened 23.12.2026", "Opened {date}"),
+            ("Opened 23.12.26", "Opened {date}"),
             ("Synced 10:15 pm.", "Synced {time}."),
             ("Updated {n} minutes ago", "Updated {time}"),
             ("Edited an hour ago", "Edited {time}"),
@@ -286,7 +312,18 @@ mod tests {
 
     #[test]
     fn words_alone() {
-        for text in ["You may add a card", "Page {n} of {n}", "Due", "Every Monday", "{n} cards"] {
+        for text in [
+            "You may add a card",
+            "Page {n} of {n}",
+            "Due",
+            "Every Monday",
+            "{n} cards",
+            "Version 1.2.3",
+            "Version {n}.{n}.{n}",
+            "Release 10.4.2",
+            "Ratio 16:9",
+            "Call 09-555-1234",
+        ] {
             assert_eq!(scrub(text), None, "{text}");
         }
     }

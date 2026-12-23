@@ -173,6 +173,8 @@ Each step holds the whole screen as it was after the action. The adapter works o
 
 A recording keeps no value a user typed or a response held. Where one stood, a text reads `{n}`, `{id}`, or `{value}`. The hashes let the adapter find a user's own value, such as their name, in the path of a request, which then reads `{value}`. A recording written by hand can leave every hash out and write `{value}` in the path itself.
 
+The hashes have no salt, so a short or common value can be guessed from its own. behaviour-recorder keeps none of a password: it writes the placeholder `password`. Treat a recording of real data as that data all the same.
+
 A hash is the first 16 hexadecimal digits of a SHA-256:
 
 - `hash` and `value_hashes` are over `v1:` and the value trimmed, in lower case, with each run of white space as one space.

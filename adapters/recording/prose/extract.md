@@ -88,7 +88,7 @@ Ids lead with `items`, the screen's stem.
 
 On screen at every step of every scenario: navigation "Main"; link "Home"; link "Items"; link "Settings"; button "Account".
 
-Scenario `b1/s01`: Add an item (recorded by behaviour-toolkit)
+Scenario `b1/s01`: Add an item (recorded by live)
 1. open `/items` — anchor `items/behaviour.json#L25-L155`
    requests: `GET /api/items` answered 200
    shows: table "Items" (Name | Status | Due | ), 2 rows; heading "Items"; textbox "Name"; button "Add item"; button ""; text "Items in your workspace."
@@ -100,7 +100,7 @@ Scenario `b1/s01`: Add an item (recorded by behaviour-toolkit)
    table "Items": 2 → 3 rows
    appeared: text "Item added."
 
-Scenario `b1/s02`: Add an item when saving fails (recorded by behaviour-toolkit)
+Scenario `b1/s02`: Add an item when saving fails (recorded by live)
 1. open `/items` — anchor `items/behaviour.json#L425-L555`
    …
 3. click button "Add item" — anchor `items/behaviour.json#L682-L816`

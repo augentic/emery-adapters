@@ -4,8 +4,8 @@
   "inputs": [
     {
       "ref": "b1",
-      "adapter": "behaviour-toolkit",
-      "path": "fixtures/items/recordings/toolkit",
+      "adapter": "live",
+      "path": "fixtures/items/scenarios/add-item.json",
       "records": 2
     },
     {
@@ -19,7 +19,7 @@
     {
       "ref": "b1/s01",
       "input": "b1",
-      "adapter": "behaviour-toolkit",
+      "adapter": "live",
       "title_masked": "Add an item",
       "steps": [
         {
@@ -419,7 +419,7 @@
     {
       "ref": "b1/s02",
       "input": "b1",
-      "adapter": "behaviour-toolkit",
+      "adapter": "live",
       "title_masked": "Add an item when saving fails",
       "steps": [
         {

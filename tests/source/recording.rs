@@ -3,9 +3,8 @@ use super::{
     declared, scratch, signature,
 };
 
-// The recording the example's source reads: the screen `items`, two
-// scenarios a toolkit recorded and one live capture, its lines the anchors
-// below cite.
+// The recording the example's source reads: the screen `items`, its
+// lines the anchors below cite.
 const FIXTURE: &str = include_str!("../../examples/recording/recordings/items/behaviour.json");
 const FILE: &str = "items/behaviour.json";
 
@@ -230,7 +229,7 @@ async fn recording() {
         "Ids lead with `items`, the screen's stem.",
         "On screen at every step of every scenario: navigation \"Main\"; link \"Home\"; link \
          \"Items\"; link \"Settings\"; button \"Account\".",
-        "Scenario `b1/s01`: Add an item (recorded by behaviour-toolkit)",
+        "Scenario `b1/s01`: Add an item (recorded by live)",
         "1. open `/items` — anchor `items/behaviour.json#L25-L155`",
         "2. fill textbox \"Name\" with the value `{{item_name}}`\n",
         "3. click button \"Add item\" — anchor `items/behaviour.json#L282-L416`",

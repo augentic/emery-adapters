@@ -53,7 +53,7 @@ impl Recorded {
             for key in [Claim::CRITERION, Claim::STATEMENT] {
                 let masked = claim.extra(key).and_then(dates::scrub);
                 if let Some(masked) = masked {
-                    let told = masked.replace("{date}", "a date").replace("{time}", "a time");
+                    let told = masked.replace(dates::DATE, "a date").replace(dates::TIME, "a time");
                     claim.extras.insert(key.to_owned(), Value::String(told));
                 }
             }

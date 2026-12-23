@@ -1055,6 +1055,7 @@ name = "emery-recording"
 version = "0.12.0"
 dependencies = [
  "emery-sdk",
+ "sha2 0.11.3",
 ]
 
 [[package]]

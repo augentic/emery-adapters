@@ -16,3 +16,4 @@ workspace = true
 
 [dependencies]
 emery-sdk.workspace = true
+sha2 = { version = "=0.11.3", default-features = false }
