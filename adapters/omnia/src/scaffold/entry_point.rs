@@ -45,7 +45,8 @@ impl EntryPoints {
     // requirement of the several it may apply to. A route fixes one only
     // where the SDK has a route function for its method, so a `HEAD` or
     // `OPTIONS` route is none; a message only where it is a topic token. A
-    // system-wide contract names no requirement, so it fixes nothing.
+    // system-wide contract names no requirement, so it fixes nothing, and a
+    // recorded example is no definition, so it fixes nothing either.
     //
     // One entry point is laid once per build, so it is fixed only for the
     // requirements of one stem: the stem the route's resource names where one
@@ -55,7 +56,7 @@ impl EntryPoints {
     // nothing.
     pub fn of(contracts: &[Contract], requirements: &[Requirement]) -> Self {
         let mut points = Self::default();
-        for contract in contracts {
+        for contract in contracts.iter().filter(|contract| !contract.is_example()) {
             let applies: Vec<&Requirement> = contract
                 .requirements
                 .iter()

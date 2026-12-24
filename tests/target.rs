@@ -20,11 +20,18 @@ use emery_sdk::target::{
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Lent, Scratch, ScriptedModel, scratch};
 use omnia_test::{Seen, SeenWorker};
+use support::toolchain::{Toolchain, exit};
 use support::{Adapter, Edit, File, delete_files, edit_files, text, write_files};
 
 struct Shipped {
     adapter: Adapter,
     metadata: fn() -> Metadata,
+    // The commands a verification over a tree runs, each answering that it
+    // passed, its test runs reporting every scenario test the tree holds
+    // passed.
+    passing: fn(&Scratch) -> Toolchain,
+    // How long the adapter gives each command it runs, in milliseconds.
+    timeout_ms: fn(&[String]) -> u32,
 }
 
 impl Shipped {
@@ -78,16 +85,52 @@ impl Shipped {
         self.verify_assignment(project, model, work.assignment()).await
     }
 
+    // One verify of `assignment` over `project` whose checks all pass.
     async fn verify_assignment(
         &self, project: &Scratch, model: &ScriptedModel, assignment: Assignment,
     ) -> Result<Verdict, Error> {
-        let stdout = self.call(project, &capability::Task::Verify(assignment), model).await?;
+        let toolchain = (self.passing)(project);
+        self.verify_scripted(project, model, &toolchain, assignment).await
+    }
+
+    // One verify of `assignment` over `project`, its commands answered by
+    // `toolchain` alone, every one of which runs.
+    async fn verify_scripted(
+        &self, project: &Scratch, model: &ScriptedModel, toolchain: &Toolchain,
+        assignment: Assignment,
+    ) -> Result<Verdict, Error> {
+        toolchain.install();
+        let stdout = self.call(project, &capability::Task::Verify(assignment), model).await;
+        toolchain.assert_exhausted();
+        self.assert_policy(toolchain);
+        let stdout = stdout?;
         Ok(serde_json::from_str(&stdout)
             .unwrap_or_else(|err| panic!("verdict JSON: {err}: {stdout}")))
     }
 
     fn granted(&self) -> Option<SeenWorker> {
         support::granted(&(self.metadata)().grants)
+    }
+
+    // Every command ran under the adapter's united worker grant, and within
+    // the time the adapter gives a command of its kind.
+    fn assert_policy(&self, toolchain: &Toolchain) {
+        let granted = self.granted().expect("a target grants its toolchain");
+        for ran in toolchain.ran() {
+            let (egress, read, env) = ran.grant.clone();
+            assert_eq!(
+                SeenWorker { egress, read, env },
+                granted,
+                "`{}` runs under the adapter's grant",
+                ran.argv.join(" ")
+            );
+            assert_eq!(
+                ran.timeout_ms,
+                (self.timeout_ms)(&ran.argv),
+                "`{}` runs within its kind's time",
+                ran.argv.join(" ")
+            );
+        }
     }
 
     // The build turn declares both write tools; the verify turn declares
@@ -252,59 +295,6 @@ impl Shipped {
         self.assert_turn(&seen[0], "verify.md");
     }
 
-    // One verify of `assignment` over `project`, which holds the recorded
-    // example `example`, answering a passing reading of every ordinary
-    // obligation. The adapter's code observed no replay, so the verdict
-    // carries the example's replay as code's, skipped and naming it, and it
-    // alone leaves the verdict unmet.
-    async fn unreplayed(&self, project: &Scratch, assignment: Assignment, example: &str) {
-        let model = ScriptedModel::answering([passed(&assignment).as_str()]);
-
-        let verdict = self
-            .verify_assignment(project, &model, assignment.clone())
-            .await
-            .expect("an unreplayed example is an answer, not an error");
-        model.assert_exhausted();
-
-        let findings = verdict.findings(&assignment);
-        assert!(findings.is_empty(), "verdict gate findings:\n{}", findings.join("\n"));
-        let (replays, ordinary): (Vec<_>, Vec<_>) =
-            verdict.checks.iter().partition(|check| check.example.is_some());
-        assert!(
-            matches!(replays.as_slice(), [replay] if replay.example.as_deref() == Some(example)
-                && replay.scenario.is_none()
-                && replay.contracts.is_empty()
-                && replay.status == Status::Skipped
-                && replay.provenance == Provenance::Code
-                && replay.output.contains(example)),
-            "one replay of `{example}`, skipped by code and naming it: {replays:?}"
-        );
-        assert!(!ordinary.is_empty(), "the assignment judges ordinary obligations too");
-        assert!(
-            ordinary.iter().all(
-                |check| check.provenance == Provenance::Model && check.status == Status::Passed
-            ),
-            "a model read each ordinary obligation: {ordinary:?}"
-        );
-        let unmet = verdict.unmet(&assignment);
-        assert!(
-            matches!(unmet.as_slice(), [line] if line.contains(example)),
-            "the unreplayed example alone is unmet: {unmet:?}"
-        );
-        let seen = model.seen();
-        assert_eq!(seen.len(), 1, "one verify turn");
-        self.assert_turn(&seen[0], "verify.md");
-        let brief = &seen[0].messages[0];
-        for judged in assignment.judged() {
-            let listed = judged.to_string();
-            assert_eq!(
-                brief.contains(&listed),
-                judged.example.is_none(),
-                "the brief lists {listed} only where it is no replay"
-            );
-        }
-    }
-
     // One verify of `work` over `project`, which retires `retired`, answering
     // a reading that fails the retired requirement's check because the tree
     // still serves it. Code decides no ordinary check, so nothing overrides
@@ -355,11 +345,15 @@ impl Shipped {
 const NODE: Shipped = Shipped {
     adapter: Adapter::new("node", test_programs::TARGET_EMERY_NODE, emery_node::PROSE),
     metadata: emery_node::Adapter::metadata,
+    passing: node::passing,
+    timeout_ms: node::timeout_ms,
 };
 
 const OMNIA: Shipped = Shipped {
     adapter: Adapter::new("omnia", test_programs::TARGET_EMERY_OMNIA, emery_omnia::PROSE),
     metadata: emery_omnia::Adapter::metadata,
+    passing: omnia::passing,
+    timeout_ms: omnia::timeout_ms,
 };
 
 // What a test builds: the requirements a proposal adds over `BASE`, the
@@ -483,22 +477,39 @@ fn numbered(mut requirement: Requirement) -> Requirement {
     requirement
 }
 
-// The contract `id` holding one recorded example of `requirement`: a
-// request and the reply it must answer.
-fn recorded_example(id: &str, requirement: &str) -> Contract {
+// The contract `id` holding one recorded example of `requirement`, whose
+// JSON is `example`.
+fn recorded_example(id: &str, requirement: &str, example: &str) -> Contract {
     Contract {
         id: id.to_owned(),
-        name: "Two visible orders are counted".to_owned(),
-        description: "A recorded export of two orders.".to_owned(),
+        name: format!("The recorded example {id}"),
+        description: "What a source recorded the service doing.".to_owned(),
         requirements: vec![requirement.to_owned()],
-        content: r#"```emery-example/1
-{"given": {"records": [{"store": "orders", "key": "owner", "value": [{"id": "a"}, {"id": "b"}]}]},
- "when": {"request": {"method": "GET", "path": "/orders/export/json"}},
- "then": {"response": {"status": 200, "body": {"orderCount": 2}}}}
-```
-"#
-        .to_owned(),
+        content: format!("```emery-example/1\n{example}\n```\n"),
     }
+}
+
+// The state, stimulus, and what must follow, as the adapter's driver is
+// handed them: `example` without its `then`.
+fn stimulus(contract: &Contract) -> emery_sdk::spec::Example {
+    contract.example().expect("a well-formed example").expect("an example")
+}
+
+// Each replay check of `verdict`: its example, status, provenance, and
+// output, in order.
+fn replays(verdict: &Verdict) -> Vec<(&str, Status, Provenance, &str)> {
+    verdict
+        .checks
+        .iter()
+        .filter_map(|check| {
+            let example = check.example.as_deref()?;
+            assert!(
+                check.scenario.is_none() && check.contracts.is_empty(),
+                "a replay names no scenario or contract: {check:?}"
+            );
+            Some((example, check.status, check.provenance, check.output.as_str()))
+        })
+        .collect()
 }
 
 // What a contract's own `unsupported` check says it cannot check.
@@ -518,6 +529,21 @@ fn contract_judged(assignment: &Assignment, unsupported: &str) -> String {
     reading(assignment, |id| {
         if id == unsupported { ("unsupported", UNSUPPORTED) } else { ("passed", "") }
     })
+}
+
+// The verdict `passed` answers for `assignment`, leaving out each obligation
+// `(id, scenario)` in `decided`, which the adapter's code decides.
+fn reading_without(assignment: &Assignment, decided: &[(&str, Option<&str>)]) -> String {
+    let mut reading: serde_json::Value =
+        serde_json::from_str(&passed(assignment)).expect("the reading is JSON");
+    if let Some(checks) = reading["checks"].as_array_mut() {
+        checks.retain(|check| {
+            !decided.iter().any(|(id, scenario)| {
+                check["obligation"] == *id && check["scenario"].as_str() == *scenario
+            })
+        });
+    }
+    reading.to_string()
 }
 
 // What a retired requirement's failed check says still serves it.

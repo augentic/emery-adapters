@@ -69,6 +69,14 @@ impl<'a> Toml<'a> {
         })
     }
 
+    // The name `[package]` gives, unquoted.
+    pub fn package(&self) -> Option<&'a str> {
+        self.keys
+            .iter()
+            .find(|key| key.table == "package" && key.name == "name")
+            .map(|key| unquoted(key.value))
+    }
+
     // Whether `[workspace.dependencies]` pins a crate named `name`.
     pub fn pins(&self, name: &str) -> bool {
         self.keys.iter().any(|key| key.table == "workspace.dependencies" && key.name == name)

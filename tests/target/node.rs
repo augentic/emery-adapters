@@ -1,12 +1,49 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use emery_sdk::spec::{Contract, Decision, Requirement, Scenario, Specification};
 use emery_sdk::target::{Assignment, Item, Operation};
 use omnia_sdk::ErrorKind;
 use omnia_test::host::{Scratch, ScriptedModel};
 
+use super::support::toolchain::{NODE_COMPILE, NODE_INSTALL, NODE_TEST};
 use super::{
-    BASE, Edit, File, NODE, correction, edit_files, files_under, numbered, passed,
-    recorded_example, scratch, symlink, work, write_files,
+    BASE, Edit, File, NODE, Provenance, Status, Toolchain, correction, edit_files, exit,
+    files_under, numbered, passed, recorded_example, scratch, symlink, work, write_files,
 };
+
+// The verification's three steps passing, its test run reporting `ok` for
+// every scenario test titled in a `test/**/*.test.ts` file of `project`.
+pub fn passing(project: &Scratch) -> Toolchain {
+    let titles = titles(project);
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+    Toolchain::node_loop(&titles)
+}
+
+// Each `REQ-NNN SCN-NNN: ..` test title in a file `npm test` runs.
+fn titles(project: &Scratch) -> Vec<String> {
+    fn walk(dir: &Path, titles: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                walk(&path, titles);
+            } else if path.to_string_lossy().ends_with(".test.ts") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for (at, _) in text.match_indices("test(\"REQ-") {
+                    let title = &text[at + 6..];
+                    if let Some(end) = title.find('"') {
+                        titles.push(title[..end].to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut titles = Vec::new();
+    walk(&project.path().join("test"), &mut titles);
+    titles
+}
 
 const TYPESCRIPT_REPORT: &str = r#"{"covered": ["REQ-001"], "written": ["src/orders/package.json", "src/orders/index.ts", "src/index.ts", "test/orders.test.ts"]}"#;
 const TYPESCRIPT_FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "npm test", "status": "failed", "output": "1 failing: an order is returned by its id"}]}"#;
@@ -257,25 +294,470 @@ async fn contract_checks() {
     NODE.contract_checked(&project, assignment, "CON-001").await;
 }
 
-// An added requirement with a recorded example: a model reads its
-// scenarios, and the replay its code does not run yet is reported skipped.
+// Two recorded examples of the JSON export replayed against the application
+// its module registers, beside its scenarios' passing tests, whose
+// assertions a model still reads. A wrong count fails its own replay alone,
+// though the candidate's tests still pass.
 #[tokio::test]
-async fn unreplayed_example() {
+async fn recorded_examples() {
     let project = orders_tree(EXPORTS);
-    let mut assignment = Assignment {
-        operations: vec![
-            Operation::Add {
+    project.write("src/index.ts", "export * as orders from \"./orders/index.ts\";\n");
+    let assignment = with_examples(
+        Assignment {
+            operations: vec![Operation::Add {
                 id: "REQ-002".to_owned(),
-            },
-            Operation::Add {
-                id: "CON-002".to_owned(),
-            },
+            }],
+            ..order_export()
+        },
+        &[("CON-010", "REQ-002", TWO_ORDERS), ("CON-011", "REQ-002", NO_ORDERS)],
+    );
+    let answered = |count: u32| {
+        [
+            responded(
+                200,
+                &[("content-type", "application/json; charset=utf-8")],
+                Some(&format!(
+                    r#"{{"orders": [{{"id": "a"}}, {{"id": "b"}}], "orderCount": {count}}}"#
+                )),
+            ),
+            responded(200, &[], Some(r#"{"orders": [], "orderCount": 0}"#)),
+        ]
+    };
+    let reading = passed(&assignment);
+
+    // the candidate counts the two orders
+    let toolchain = replayed(&project, &assignment, &answered(2));
+    let model = ScriptedModel::answering([reading.as_str()]);
+    let verdict = NODE
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("the verdict is an answer");
+    model.assert_exhausted();
+
+    assert_eq!(verdict.unmet(&assignment), Vec::<String>::new(), "the verdict passes");
+    assert_eq!(
+        super::replays(&verdict),
+        [
+            ("CON-010", Status::Passed, Provenance::Code, "observed as recorded"),
+            ("CON-011", Status::Passed, Provenance::Code, "observed as recorded"),
+        ]
+    );
+    let ordinary: Vec<_> = verdict.checks.iter().filter(|check| check.example.is_none()).collect();
+    assert!(
+        ordinary.len() == 2
+            && ordinary.iter().all(
+                |check| check.provenance == Provenance::Model && check.status == Status::Passed
+            ),
+        "a model read each passing test's assertion: {ordinary:?}"
+    );
+    for check in verdict.checks.iter().filter(|check| check.example.is_some()) {
+        assert!(
+            check.command.starts_with("node node_modules/.emery-replay/replay.mjs {"),
+            "the replay names the driver's command: {}",
+            check.command
+        );
+    }
+    let seen = model.seen();
+    NODE.assert_turn(&seen[0], "verify.md");
+    for judged in assignment.judged() {
+        assert_eq!(
+            seen[0].messages[0].contains(&judged.to_string()),
+            judged.example.is_none(),
+            "the brief lists {judged} only where it is no replay"
+        );
+    }
+    assert_eq!(
+        project.read("node_modules/.emery-replay/replay.mjs").as_deref(),
+        Some(include_bytes!("../../adapters/node/replay/replay.mjs").as_slice()),
+        "the driver is written beneath the ignored `node_modules/`"
+    );
+
+    // the candidate counts one order too many, and its tests still pass
+    let toolchain = replayed(&project, &assignment, &answered(3));
+    let model = ScriptedModel::answering([reading.as_str()]);
+    let verdict = NODE
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+    model.assert_exhausted();
+
+    assert_eq!(
+        super::replays(&verdict),
+        [
+            (
+                "CON-010",
+                Status::Failed,
+                Provenance::Code,
+                r#"response body: expected {"orderCount":2,"orders":[{"id":"a"},{"id":"b"}]}, observed {"orderCount":3,"orders":[{"id":"a"},{"id":"b"}]}"#
+            ),
+            ("CON-011", Status::Passed, Provenance::Code, "observed as recorded"),
+        ]
+    );
+    let unmet = verdict.unmet(&assignment);
+    assert!(
+        matches!(unmet.as_slice(), [line] if line.contains("CON-010")),
+        "the wrong count's replay alone is unmet: {unmet:?}"
+    );
+}
+
+// Replays the layout cannot reach, or whose run answers no observation, are
+// skipped with their reason and leave the verdict unmet: an example seeding a
+// store, a message delivered, and a kept requirement's example whose tree
+// registers nothing on an application.
+#[tokio::test]
+async fn replay_unavailable() {
+    let project = orders_tree(EXPORTS);
+    project.write("src/index.ts", "export * as orders from \"./orders/index.ts\";\n");
+    let assignment = with_examples(
+        Assignment {
+            operations: vec![Operation::Add {
+                id: "REQ-002".to_owned(),
+            }],
+            keep: vec!["REQ-003".to_owned()],
+            ..order_export()
+        },
+        &[
+            ("CON-012", "REQ-002", SEEDED_ORDERS),
+            ("CON-013", "REQ-002", PLACED_MESSAGE),
+            ("CON-014", "REQ-003", DENIED),
         ],
+    );
+    let unregistered =
+        r#"{"unavailable": "no module the entry exports registers on an application"}"#;
+    let denied = super::stimulus(&assignment.specification.contracts[2]);
+    let argv = replay_argv(&denied);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let toolchain = passing(&project).answering(&argv, exit(0, unregistered, ""));
+    let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+
+    let verdict = NODE
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("an unmet verdict is an answer");
+    model.assert_exhausted();
+
+    let replayed = super::replays(&verdict);
+    assert_eq!(
+        replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+        [
+            ("CON-012", Status::Skipped, Provenance::Code),
+            ("CON-013", Status::Skipped, Provenance::Code),
+            ("CON-014", Status::Skipped, Provenance::Code),
+        ]
+    );
+    for ((_, _, _, output), reason) in replayed.iter().zip([
+        "the layout gives a replay no store to seed or read",
+        "the layout gives a replay no consumer to deliver the example's message to",
+        "no module the entry exports registers on an application",
+    ]) {
+        assert!(output.contains(reason), "the skip says `{reason}`: {output}");
+    }
+    assert_eq!(verdict.unmet(&assignment).len(), 3, "each unrun replay is unmet");
+}
+
+// A tree that does not compile fails each scenario and skips each replay
+// in code, so no model turn opens.
+#[tokio::test]
+async fn decided_failure() {
+    let project = orders_tree(EXPORTS);
+    let assignment = with_examples(
+        Assignment {
+            operations: vec![Operation::Add {
+                id: "REQ-002".to_owned(),
+            }],
+            ..order_export()
+        },
+        &[("CON-010", "REQ-002", TWO_ORDERS)],
+    );
+    let unbuilt = "src/orders/index.ts(3,1): error TS2304: Cannot find name 'orders'.";
+    let toolchain = Toolchain::new()
+        .answering(&NODE_INSTALL, exit(0, "", ""))
+        .answering(&NODE_COMPILE, exit(2, unbuilt, ""))
+        .answering(&NODE_TEST, exit(1, "", ""));
+    let model = ScriptedModel::default();
+
+    let verdict = NODE
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    let statuses: Vec<_> = verdict
+        .checks
+        .iter()
+        .map(|check| {
+            (check.scenario.as_deref(), check.example.as_deref(), check.status, check.provenance)
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            (Some("SCN-001"), None, Status::Failed, Provenance::Code),
+            (Some("SCN-002"), None, Status::Failed, Provenance::Code),
+            (None, Some("CON-010"), Status::Skipped, Provenance::Code),
+        ]
+    );
+    assert!(
+        verdict.checks.iter().all(|check| check.output.contains(unbuilt)),
+        "each check carries the compiler's error: {:?}",
+        verdict.checks
+    );
+}
+
+// A request and a response whose JSON no JavaScript number holds exactly
+// replay as recorded: the request's body sent as its exact text, a body
+// that came back exact matching, one rounded failing, and one that is no
+// JSON skipped rather than read as a string.
+#[tokio::test]
+async fn replay_fidelity() {
+    let project = orders_tree(EXPORTS);
+    project.write("src/index.ts", "export * as orders from \"./orders/index.ts\";\n");
+    let assignment = with_examples(
+        Assignment {
+            operations: vec![Operation::Add {
+                id: "REQ-002".to_owned(),
+            }],
+            ..order_export()
+        },
+        &[("CON-015", "REQ-002", PRICED), ("CON-016", "REQ-002", ACKNOWLEDGED)],
+    );
+    let argv = replay_argv(&super::stimulus(&assignment.specification.contracts[0]));
+    assert!(
+        argv[3].contains(r#""body-text":"{\"id\":9007199254740993,\"price\":1.0}""#),
+        "the request's body reaches the driver as its exact text: {}",
+        argv[3]
+    );
+
+    for (priced, status) in [
+        (r#"{"id":9007199254740993,"price":1.0}"#, Status::Passed),
+        (r#"{"id":9007199254740992,"price":1}"#, Status::Failed),
+    ] {
+        let answers = [responded(200, &[], Some(priced)), responded(200, &[], Some("ok"))];
+        let toolchain = replayed(&project, &assignment, &answers);
+        let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+        let verdict = NODE
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("the verdict is an answer");
+        model.assert_exhausted();
+
+        let replayed = super::replays(&verdict);
+        assert_eq!(
+            replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+            [("CON-015", status, Provenance::Code), ("CON-016", Status::Skipped, Provenance::Code)],
+            "{replayed:?}"
+        );
+        assert!(
+            replayed[1].3.contains("the response body is no JSON"),
+            "an unquoted body is no JSON string: {}",
+            replayed[1].3
+        );
+    }
+}
+
+// What the test run cannot show unambiguously fails in code: two tests
+// titled for one scenario, one failing, and another scenario's test
+// skipped; a cut run, though it shows each scenario's test passing, since
+// the cut may hide a duplicate skipped or failed; and a command the host
+// refuses.
+#[tokio::test]
+async fn ambiguous_tests() {
+    let project = orders_tree(EXPORTS);
+    let assignment = Assignment {
+        operations: vec![Operation::Add {
+            id: "REQ-002".to_owned(),
+        }],
         ..order_export()
     };
-    assignment.specification.contracts = vec![recorded_example("CON-002", "REQ-002")];
+    let duplicated = "ok 1 - REQ-002 SCN-001: counts the orders\nnot ok 2 - REQ-002 SCN-001: \
+                      counts again\nok 3 - REQ-002 SCN-002: no orders # SKIP";
+    let passing = "ok 1 - REQ-002 SCN-001: counts the orders\nok 2 - REQ-002 SCN-002: no orders";
+    let refused = "the program `npm` is not admitted";
+    let tested = |run| {
+        Toolchain::new()
+            .answering(&NODE_INSTALL, exit(0, "", ""))
+            .answering(&NODE_COMPILE, exit(0, "", ""))
+            .answering(&NODE_TEST, run)
+    };
+    let cases = [
+        (
+            tested(exit(1, duplicated, "")),
+            [
+                "not ok 2 - REQ-002 SCN-001: counts again",
+                "ok 3 - REQ-002 SCN-002: no orders # SKIP",
+            ],
+        ),
+        (
+            tested(super::support::toolchain::truncated(exit(0, passing, ""))),
+            ["the run's output was cut"; 2],
+        ),
+        (
+            Toolchain::new()
+                .refusing(&NODE_INSTALL, refused)
+                .answering(&NODE_COMPILE, exit(0, "", ""))
+                .answering(&NODE_TEST, exit(0, "", "")),
+            [refused; 2],
+        ),
+    ];
+    for (toolchain, reasons) in cases {
+        let model = ScriptedModel::default();
+        let verdict = NODE
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("a failed verdict is an answer");
 
-    NODE.unreplayed(&project, assignment, "CON-002").await;
+        assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+        assert_eq!(
+            verdict
+                .checks
+                .iter()
+                .map(|check| (check.scenario.as_deref(), check.status, check.provenance))
+                .collect::<Vec<_>>(),
+            [
+                (Some("SCN-001"), Status::Failed, Provenance::Code),
+                (Some("SCN-002"), Status::Failed, Provenance::Code),
+            ]
+        );
+        for (check, reason) in verdict.checks.iter().zip(reasons) {
+            assert!(check.output.contains(reason), "the check says `{reason}`: {}", check.output);
+        }
+    }
+}
+
+// A header the response sent more than once has no one value: an example
+// naming it is skipped rather than compared with one of them, while an
+// example naming only other headers still compares, and the same header
+// sent once compares as usual.
+#[tokio::test]
+async fn repeated_headers() {
+    let project = orders_tree(EXPORTS);
+    project.write("src/index.ts", "export * as orders from \"./orders/index.ts\";\n");
+    let assignment = with_examples(
+        Assignment {
+            operations: vec![Operation::Add {
+                id: "REQ-002".to_owned(),
+            }],
+            ..order_export()
+        },
+        &[("CON-017", "REQ-002", COOKIED), ("CON-018", "REQ-002", TYPED)],
+    );
+    let repeated = r#"{"observed": {"response": {"status": 200, "headers": {"content-type": "application/json"}, "repeated-headers": ["set-cookie"], "body-text": "{}"}}}"#;
+    let single = r#"{"observed": {"response": {"status": 200, "headers": {"content-type": "application/json", "set-cookie": "b=2"}, "body-text": "{}"}}}"#;
+
+    for (answer, cookied) in [(repeated, Status::Skipped), (single, Status::Passed)] {
+        let toolchain = replayed(&project, &assignment, &[answer.to_owned(), answer.to_owned()]);
+        let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+        let verdict = NODE
+            .verify_scripted(&project, &model, &toolchain, assignment.clone())
+            .await
+            .expect("the verdict is an answer");
+        model.assert_exhausted();
+
+        let replayed = super::replays(&verdict);
+        assert_eq!(
+            replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+            [("CON-017", cookied, Provenance::Code), ("CON-018", Status::Passed, Provenance::Code)],
+            "{replayed:?}"
+        );
+        if cookied == Status::Skipped {
+            assert!(
+                replayed[0].3.contains("sent the `set-cookie` header more than once"),
+                "the skip names the repeated header: {}",
+                replayed[0].3
+            );
+        }
+    }
+}
+
+// A response setting one cookie.
+const COOKIED: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 200, "headers": {"Set-Cookie": "b=2"}, "body": {}}}}"#;
+
+// A response naming its content type alone.
+const TYPED: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": {}}}}"#;
+
+// A priced order posted, answered exactly.
+const PRICED: &str = r#"{"when": {"request": {"method": "POST", "path": "/orders/export/json", "body": {"id": 9007199254740993, "price": 1.0}}},
+ "then": {"response": {"status": 200, "body": {"id": 9007199254740993, "price": 1.0}}}}"#;
+
+// A response whose body is the JSON string `ok`.
+const ACKNOWLEDGED: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 200, "body": "ok"}}}"#;
+
+// How long the adapter gives a command: two minutes for one replay, and
+// fifteen for any other step.
+pub fn timeout_ms(argv: &[String]) -> u32 {
+    if argv.get(1).is_some_and(|program| program == "node") { 120_000 } else { 900_000 }
+}
+
+const TWO_ORDERS: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json", "headers": {"X-Operator": "ada"}}},
+ "then": {"response": {"status": 200, "headers": {"Content-Type": "application/json; charset=utf-8"}, "body": {"orders": [{"id": "a"}, {"id": "b"}], "orderCount": 2}}}}"#;
+
+const NO_ORDERS: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json", "headers": {"X-Operator": "bo"}}},
+ "then": {"response": {"status": 200, "body": {"orders": [], "orderCount": 0}}}}"#;
+
+const SEEDED_ORDERS: &str = r#"{"given": {"records": [{"store": "orders", "key": "ada", "value": [{"id": "a"}]}]},
+ "when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 200, "body": {"orders": [{"id": "a"}], "orderCount": 1}}}}"#;
+
+const PLACED_MESSAGE: &str = r#"{"when": {"message": {"topic": "order-placed", "payload": {"id": "a"}}},
+ "then": {"messages": []}}"#;
+
+const DENIED: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 403, "body": null}}}"#;
+
+// `assignment` adding each recorded example `(id, requirement, json)`.
+fn with_examples(mut assignment: Assignment, examples: &[(&str, &str, &str)]) -> Assignment {
+    for &(id, requirement, example) in examples {
+        assignment.specification.contracts.push(recorded_example(id, requirement, example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    assignment
+}
+
+// The driver's line for a response with `status`, `headers`, and the body's
+// exact text.
+fn responded(status: u16, headers: &[(&str, &str)], body: Option<&str>) -> String {
+    let mut response = serde_json::json!({
+        "status": status,
+        "headers": headers.iter().copied().collect::<BTreeMap<&str, &str>>(),
+    });
+    if let Some(body) = body {
+        response["body-text"] = serde_json::Value::String(body.to_owned());
+    }
+    serde_json::json!({ "observed": { "response": response } }).to_string()
+}
+
+// The command replaying `example`: its state and its stimulus alone, a
+// request's body as its exact JSON text.
+fn replay_argv(example: &emery_sdk::spec::Example) -> Vec<String> {
+    let mut when = serde_json::json!(example.when);
+    if let Some(request) = when.get_mut("request").and_then(serde_json::Value::as_object_mut)
+        && let Some(body) = request.remove("body")
+    {
+        request.insert("body-text".to_owned(), serde_json::Value::String(body.to_string()));
+    }
+    let stimulus = serde_json::json!({ "given": example.given, "when": when });
+    ["env", "node", "node_modules/.emery-replay/replay.mjs"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain([stimulus.to_string()])
+        .collect()
+}
+
+// The checks over `project` passing, then each of `assignment`'s examples
+// replayed answering `stdouts` in turn.
+fn replayed(project: &Scratch, assignment: &Assignment, stdouts: &[String]) -> Toolchain {
+    let mut toolchain = passing(project);
+    let examples =
+        assignment.specification.contracts.iter().filter(|contract| contract.is_example());
+    for (contract, stdout) in examples.zip(stdouts) {
+        let argv = replay_argv(&super::stimulus(contract));
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        toolchain = toolchain.answering(&argv, exit(0, stdout, ""));
+    }
+    toolchain
 }
 
 // A retired requirement whose route the tree still serves fails on the
@@ -308,10 +790,13 @@ fn export_response(content: &str) -> Contract {
 }
 
 // One verify of `assignment` over `project` answering a verdict that passes
-// every check, refused `bad_request` by the adapter's check, with no write
-// tool declared. Answers the refusal.
+// every check code leaves, refused `bad_request` by the adapter's check, with
+// no write tool declared. The test run shows no test of `REQ-002`'s
+// `SCN-002`, so code fails it and the reading leaves it out. Answers the
+// refusal.
 async fn verify_refused(project: &Scratch, assignment: Assignment) -> String {
-    let model = ScriptedModel::answering([passed(&assignment).as_str()]);
+    let reading = super::reading_without(&assignment, &[("REQ-002", Some("SCN-002"))]);
+    let model = ScriptedModel::answering([reading.as_str()]);
 
     let error = NODE
         .verify_assignment(project, &model, assignment)

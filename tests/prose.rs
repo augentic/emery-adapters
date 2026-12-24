@@ -34,9 +34,12 @@ fn corpus(docs: &[Doc], crate_dir: &str, prompts: &[&str]) {
 
 // A target puts two prompts, `build.md` and `verify.md`. The build's worked
 // example is the SDK's `Report`; the verify's is the model's reading of
-// `worked`, the assignment its prose describes, with one check per
-// obligation that assignment judges and nothing else.
-fn target_corpus(docs: &[Doc], crate_dir: &str, worked: &Assignment) {
+// `worked`, the assignment its prose describes, with one check per ordinary
+// obligation that assignment judges and the adapter's code left undecided,
+// and nothing else: no replay, and none of `decided`.
+fn target_corpus(
+    docs: &[Doc], crate_dir: &str, worked: &Assignment, decided: &[(&str, Option<&str>)],
+) {
     held(docs, crate_dir, &["build.md", "verify.md"]);
 
     let prompt = body(docs, "build.md").expect("the build prompt is listed");
@@ -62,13 +65,27 @@ fn target_corpus(docs: &[Doc], crate_dir: &str, worked: &Assignment) {
         findings.join("\n")
     );
     let judged = worked.judged();
+    assert!(
+        judged.iter().any(|required| required.example.is_some()),
+        "`verify.md`: the worked assignment replays an example"
+    );
+    let left: Vec<_> = judged
+        .iter()
+        .filter(|required| {
+            required.example.is_none() && !decided.contains(&(required.id, required.scenario))
+        })
+        .collect();
     for required in &judged {
         let checks = verdict.checks.iter().filter(|check| check.judges(required)).count();
-        assert_eq!(checks, 1, "`verify.md`: the worked example has {checks} checks of {required}");
+        let expected = usize::from(left.contains(&required));
+        assert_eq!(
+            checks, expected,
+            "`verify.md`: the worked example has {checks} checks of {required}"
+        );
     }
     for check in &verdict.checks {
         assert!(
-            judged.iter().any(|required| check.judges(required)),
+            left.iter().any(|required| check.judges(required)),
             "`verify.md`: the worked example's `{}` judges nothing the brief lists",
             check.name
         );
@@ -108,8 +125,8 @@ fn reading(json: &str) -> Verdict {
 }
 
 // The assignment `node`'s worked verify example describes: `REQ-030` added
-// with one scenario, the contract `CON-004` added fixing its answer, and
-// `REQ-012` retired.
+// with one scenario, the contract `CON-004` added fixing its answer, the
+// recorded example `CON-009` of it added, and `REQ-012` retired.
 fn node_worked() -> Assignment {
     Assignment {
         proposal: "worked".to_owned(),
@@ -121,6 +138,9 @@ fn node_worked() -> Assignment {
             Operation::Add {
                 id: "CON-004".to_owned(),
             },
+            Operation::Add {
+                id: "CON-009".to_owned(),
+            },
             Operation::Retire {
                 old: Item::Requirement(worked_requirement("REQ-012", 1)),
             },
@@ -128,15 +148,16 @@ fn node_worked() -> Assignment {
         keep: Vec::new(),
         specification: Specification {
             requirements: vec![worked_requirement("REQ-030", 1)],
-            contracts: vec![worked_contract("CON-004", &["REQ-030"])],
+            contracts: vec![worked_contract("CON-004", &["REQ-030"]), worked_example("REQ-030")],
             ..Specification::default()
         },
     }
 }
 
 // The assignment `omnia`'s worked verify example describes: `REQ-030` added
-// with two scenarios, the contract `CON-004` changed, applying to it and to
-// the kept `REQ-031`, and `REQ-012` retired.
+// with two scenarios and the recorded example `CON-009` of it, the contract
+// `CON-004` changed, applying to it and to the kept `REQ-031`, and `REQ-012`
+// retired.
 fn omnia_worked() -> Assignment {
     let contract = worked_contract("CON-004", &["REQ-030", "REQ-031"]);
     Assignment {
@@ -145,6 +166,9 @@ fn omnia_worked() -> Assignment {
         operations: vec![
             Operation::Add {
                 id: "REQ-030".to_owned(),
+            },
+            Operation::Add {
+                id: "CON-009".to_owned(),
             },
             Operation::Change {
                 old: Item::Contract(Contract {
@@ -159,7 +183,7 @@ fn omnia_worked() -> Assignment {
         keep: vec!["REQ-031".to_owned()],
         specification: Specification {
             requirements: vec![worked_requirement("REQ-030", 2), worked_requirement("REQ-031", 1)],
-            contracts: vec![contract],
+            contracts: vec![contract, worked_example("REQ-030")],
             ..Specification::default()
         },
     }
@@ -185,6 +209,17 @@ fn worked_contract(id: &str, requirements: &[&str]) -> Contract {
         description: "What the worked example honours.".to_owned(),
         requirements: requirements.iter().map(|&id| id.to_owned()).collect(),
         content: "The worked definition.".to_owned(),
+    }
+}
+
+// The recorded example `CON-009` of `requirement`.
+fn worked_example(requirement: &str) -> Contract {
+    Contract {
+        id: "CON-009".to_owned(),
+        name: "An order is read".to_owned(),
+        description: "A recorded read of one order.".to_owned(),
+        requirements: vec![requirement.to_owned()],
+        content: "```emery-example/1\n{\"when\": {\"request\": {\"method\": \"GET\", \"path\": \"/orders/o-1\"}}, \"then\": {\"response\": {\"status\": 200, \"body\": {\"id\": \"o-1\", \"total\": 12}}}}\n```".to_owned(),
     }
 }
 
@@ -317,7 +352,7 @@ fn emery_python() {
 // held to one body.
 #[test]
 fn emery_node() {
-    target_corpus(emery_node::PROSE, "node", &node_worked());
+    target_corpus(emery_node::PROSE, "node", &node_worked(), &[]);
 
     let layout = body(emery_node::PROSE, "references/layout.md").expect("the layout is listed");
     for (file, scaffolded) in [
@@ -336,5 +371,6 @@ fn emery_node() {
 
 #[test]
 fn emery_omnia() {
-    target_corpus(emery_omnia::PROSE, "omnia", &omnia_worked());
+    // the second scenario's test failed, which the adapter's code decides
+    target_corpus(emery_omnia::PROSE, "omnia", &omnia_worked(), &[("REQ-030", Some("SCN-002"))]);
 }

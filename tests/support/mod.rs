@@ -2,6 +2,8 @@
 
 #![expect(dead_code, reason = "shared by suites that each use a subset")]
 
+pub mod toolchain;
+
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -143,13 +145,31 @@ impl Driver {
             .args(args.iter().copied())
     }
 
+    // The model and telemetry hosts every caller imports, and for a target's
+    // caller the scripted toolchain its adapter runs commands through.
+    fn link<B>(self) -> impl FnOnce(&mut omnia::Deployment<B>) -> omnia::anyhow::Result<()>
+    where
+        B: omnia::Backends
+            + omnia::Provides<WasiModel>
+            + omnia::Provides<omnia_wasi_otel::WasiOtel>,
+    {
+        move |deployment| {
+            deployment.host::<WasiModel>()?;
+            deployment.host::<omnia_wasi_otel::WasiOtel>()?;
+            if matches!(self, Self::Target) {
+                deployment.host::<toolchain::Scripted>()?;
+            }
+            Ok(())
+        }
+    }
+
     async fn drive<M: Strict>(
         self, adapter: &str, project: &Scratch, args: &[&str], model: M,
     ) -> M {
         let backends = Backends::defaults().await.model(model.clone());
         let status = self
             .deployment(adapter, project, args)
-            .run_host::<WasiModel, _>(backends)
+            .run(backends, self.link())
             .await
             .expect("the caller runs");
         assert_eq!(status, ExitStatus::SUCCESS, "the driver's checks failed against `{adapter}`");
@@ -164,7 +184,7 @@ impl Driver {
         let run = self
             .deployment(adapter, project, args)
             .captured()
-            .run_host::<WasiModel, _>(backends)
+            .run(backends, self.link())
             .await
             .expect("the caller runs");
         decode(run)

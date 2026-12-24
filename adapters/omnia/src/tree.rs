@@ -688,7 +688,7 @@ fn is_placeholder(value: &str) -> bool {
 }
 
 // Searches nested inline modules too, without descending into the matched test's body.
-fn test_of(file: &syn::File, name: &str) -> Option<ScenarioTest> {
+pub fn test_of(file: &syn::File, name: &str) -> Option<ScenarioTest> {
     struct Test<'n, 'ast> {
         name: &'n str,
         found: Option<&'ast ItemFn>,
@@ -726,11 +726,40 @@ fn test_of(file: &syn::File, name: &str) -> Option<ScenarioTest> {
     })
 }
 
-struct ScenarioTest {
+// How many functions anywhere in `file`, nested modules and bodies included,
+// are named `name`.
+pub fn fns_named(file: &syn::File, name: &str) -> usize {
+    struct Named<'n> {
+        name: &'n str,
+        count: usize,
+    }
+
+    impl<'ast> Visit<'ast> for Named<'_> {
+        fn visit_item_fn(&mut self, node: &'ast ItemFn) {
+            if node.sig.ident == self.name {
+                self.count += 1;
+            }
+            visit::visit_item_fn(self, node);
+        }
+
+        fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+            if node.sig.ident == self.name {
+                self.count += 1;
+            }
+            visit::visit_impl_item_fn(self, node);
+        }
+    }
+
+    let mut named = Named { name, count: 0 };
+    named.visit_file(file);
+    named.count
+}
+
+pub struct ScenarioTest {
     line: usize,
     // Carries `#[tokio::test]` or `#[test]`.
-    attributed: bool,
-    ignored: bool,
+    pub attributed: bool,
+    pub ignored: bool,
     marker: Option<usize>,
     placeholders: Vec<Placeholder>,
 }

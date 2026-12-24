@@ -3,20 +3,22 @@
 //! Initialises the repository with the three root manifests and builds into
 //! that tree with one directory and manifest per stem under the root
 //! `workspaces`. The build runs `npm install`, `tsc --noEmit`, and
-//! `npm test`; at the verification a model reruns them, one check per
-//! ordinary obligation. Each recorded example's replay is reported skipped,
-//! so a build that requires one cannot pass. Both
-//! refuse a tree that lacks a test for a scenario they answer for.
+//! `npm test`. The verification runs them itself, fails each scenario whose
+//! test failed or did not run, and replays each recorded example against
+//! the application its modules register, served on loopback; a model reads
+//! each passing test's assertion and what else code cannot decide. A replay
+//! the layout cannot reach, such as one seeding a store, is reported
+//! skipped. Both refuse a tree that lacks a test for a scenario they answer
+//! for.
 
 mod check;
+mod verify;
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
-use emery_sdk::target::{
-    self, Decided, Grant, Metadata, Outcome, Report, TargetAdapter, Task, Verdict,
-};
+use emery_sdk::target::{self, Grant, Metadata, Outcome, Report, TargetAdapter, Task};
 use emery_sdk::{Doc, Error, server_error, tracing};
 
 use self::check::Tree;
@@ -46,12 +48,7 @@ impl TargetAdapter for Adapter {
                 };
                 target::build(&ctx, PROSE, covers).await.map(Outcome::Built)
             }
-            Task::Verify(ctx) => {
-                let judges = |_: &Verdict| {
-                    Ok(Tree::read(&ctx.workspace)?.findings(&ctx.assignment, |_| true))
-                };
-                target::verify(&ctx, PROSE, Decided::new(), judges).await.map(Outcome::Verified)
-            }
+            Task::Verify(ctx) => verify::verify(&ctx).await.map(Outcome::Verified),
         }
     }
 }

@@ -9,6 +9,7 @@ use emery_sdk::survey::{Inventory, Surface};
 use emery_sdk::target::TargetAdapter;
 use omnia_test::Seen;
 use omnia_test::host::{Scratch, ScriptedModel, scratch};
+use support::toolchain::Toolchain;
 use support::{Edit, File, edit_files, granted, leads, text, write_files};
 
 // Every shipped adapter component must have a matching test here.
@@ -89,11 +90,14 @@ async fn extracted(
 }
 
 // One `Init` + `Build` + `Verify` run of `component` over `project`, with
-// both turns' prompts, workspace lends, and lowered worker grant checked.
+// both turns' prompts, workspace lends, and lowered worker grant checked,
+// and the verification's commands each running as `toolchain` scripts them.
 async fn built<A: TargetAdapter>(
-    component: &str, docs: &[Doc], project: &Scratch, model: ScriptedModel,
+    component: &str, docs: &[Doc], project: &Scratch, model: ScriptedModel, toolchain: &Toolchain,
 ) -> Vec<Seen> {
+    toolchain.install();
     let model = support::build(component, project, &[], model).await;
+    toolchain.assert_exhausted();
     let seen = model.seen();
     assert_eq!(seen.len(), 2, "the init opens none, the build one completion, the verify one");
     leads(&seen[0], docs, "build.md");
@@ -317,12 +321,15 @@ async fn emery_node() {
         ),
     ]);
     let model = ScriptedModel::answering([REPORT, PASSED]).calling(0, [written]);
+    let toolchain =
+        Toolchain::node_loop(&["REQ-001 SCN-001: an order placed with an item is answered"]);
 
     built::<emery_node::Adapter>(
         test_programs::TARGET_EMERY_NODE,
         emery_node::PROSE,
         &project,
         model,
+        &toolchain,
     )
     .await;
 
@@ -346,17 +353,21 @@ async fn emery_node() {
 #[tokio::test]
 async fn emery_omnia() {
     let project = scratch();
+    project.write(OMNIA_GUEST_WASM, "\0asm");
     let edits = edit_files([
         Edit::new("crates/orders/src/orders.rs", OMNIA_HANDLER_MARKER, OMNIA_HANDLER_FILLED),
         Edit::new("crates/orders/tests/orders.rs", OMNIA_TEST_MARKER, OMNIA_TEST_FILLED),
     ]);
     let model = ScriptedModel::answering([OMNIA_REPORT, PASSED]).calling(0, [edits]);
+    let toolchain =
+        Toolchain::omnia_loop().test_file("orders", "orders", &["an_order_is_placed_with_it"]);
 
     let seen = built::<emery_omnia::Adapter>(
         test_programs::TARGET_EMERY_OMNIA,
         emery_omnia::PROSE,
         &project,
         model,
+        &toolchain,
     )
     .await;
 
@@ -407,6 +418,10 @@ async fn emery_omnia() {
     );
 }
 
+// The component the scripted guest build stands for leaves, placed before
+// the run since the stand-in writes nothing.
+const OMNIA_GUEST_WASM: &str = "target/wasm32-wasip3/debug/guest.wasm";
+
 // Two proposals built over one tree: the first scaffolds the stem's part, and
 // the second, adding a read beside the create the code already names, extends
 // the held module and test file in place with its route, handler, and test
@@ -414,6 +429,7 @@ async fn emery_omnia() {
 #[tokio::test]
 async fn emery_omnia_amended() {
     let project = scratch();
+    project.write(OMNIA_GUEST_WASM, "\0asm");
     let first_edits = edit_files([
         Edit::new(
             "crates/orders/src/orders.rs",
@@ -443,9 +459,18 @@ async fn emery_omnia_amended() {
     let model = ScriptedModel::answering([OMNIA_REPORT, PASSED, second_report, second_passed])
         .calling(0, [first_edits])
         .calling(2, [second_edits]);
+    let toolchain = Toolchain::omnia_loop()
+        .test_file("orders", "orders", &["an_order_is_placed_with_it"])
+        .chain(&Toolchain::omnia_loop().test_file(
+            "orders",
+            "orders",
+            &["an_order_is_placed_with_it", "an_order_is_read_by_its_id"],
+        ));
 
+    toolchain.install();
     let model =
         support::build(test_programs::TARGET_EMERY_OMNIA, &project, &["amended"], model).await;
+    toolchain.assert_exhausted();
 
     let seen = model.seen();
     assert_eq!(seen.len(), 4, "each proposal's build completion, then its verify");
