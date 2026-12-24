@@ -29,13 +29,7 @@ const TAIL_LINES: usize = 20;
 const TRANSCRIPTS: &str = "target/emery-verify";
 // What leads a lent tree's absolute path, ahead of its own directory.
 const WORKTREES: &str = "/.emery/vcs/worktrees/";
-// The lines that open a compiler or cargo diagnostic.
-const HEADINGS: [&str; 5] = ["error:", "error[", "warning:", "warning[", "note:"];
-// The error lines cargo and rustc close a failed build with, which name no
-// fault of their own.
-const SUMMARIES: [&str; 2] = ["error: could not compile `", "error: aborting due to"];
-
-// The stem directory `path` lies in, from a diagnostic's `<path>:<line>`
+// The stem directory `path` lies in, from a formatter's `<path>:<line>:`
 // relative to the tree or absolute through its lend, or `None` outside
 // `crates/<dir>/`.
 fn stem_of(path: &str) -> Option<String> {
@@ -86,38 +80,29 @@ impl Ran {
         self.outcome.as_ref().map_or("", |exit| exit.stdout.as_str())
     }
 
-    // The stem directories a failed run's errors are located in, or `None`
-    // where they do not attribute it to stems alone: the run was refused or
-    // cut, it shows no error, an error carries no location, or one is located
-    // outside `crates/<dir>/`. An error's location is the first `--> <path>`
-    // under its `error` heading, and each rustfmt `Diff in <path>` is an error
-    // at its path. A warning's or note's span narrows nothing, and cargo's
-    // progress lines and its closing `could not compile` name no fault.
-    fn located(&self) -> Option<BTreeSet<String>> {
-        let exit = self.outcome.as_ref().ok().filter(|exit| !exit.truncated)?;
+    // The stem directories a failed formatter check's diffs are in, or `None`
+    // where they do not attribute it to stems alone: the run was refused,
+    // cut, or ended other than with the check's own failure, exit code 1 (a
+    // signal or another code leaves it incomplete), it wrote to stderr (a
+    // file it could not parse), a line of its output is no part of a diff,
+    // it shows no diff, or one is outside `crates/<dir>/`. The formatter
+    // checks every file whatever another holds, so a stem a complete check
+    // shows no diff in was checked and is clean.
+    fn diffed(&self) -> Option<BTreeSet<String>> {
+        let exit =
+            self.outcome.as_ref().ok().filter(|exit| !exit.truncated && exit.code == Some(1))?;
+        if !exit.stderr.trim().is_empty() {
+            return None;
+        }
         let mut dirs = BTreeSet::new();
-        let mut errors = 0_usize;
-        // an error heading whose location has not been read yet
-        let mut unlocated = false;
-        for line in exit.stderr.lines().chain(exit.stdout.lines()).map(str::trim) {
-            if HEADINGS.iter().any(|heading| line.starts_with(heading)) {
-                if unlocated {
-                    return None;
-                }
-                let summary = SUMMARIES.iter().any(|summary| line.starts_with(summary));
-                unlocated = line.starts_with("error") && !summary;
-                errors += usize::from(unlocated);
-            } else if let Some(path) = line.strip_prefix("--> ") {
-                if unlocated {
-                    dirs.insert(stem_of(path)?);
-                    unlocated = false;
-                }
-            } else if let Some(path) = line.strip_prefix("Diff in ") {
-                errors += 1;
+        for line in exit.stdout.lines() {
+            if let Some(path) = line.strip_prefix("Diff in ") {
                 dirs.insert(stem_of(path)?);
+            } else if !(line.is_empty() || line.starts_with(['+', '-', ' '])) {
+                return None;
             }
         }
-        (!unlocated && errors > 0).then_some(dirs)
+        (!dirs.is_empty()).then_some(dirs)
     }
 
     pub fn truncated(&self) -> bool {
@@ -235,17 +220,21 @@ impl Steps {
     }
 
     // The failed step a passing test of the crate at `crates/<dir>/` does not
-    // stand against: a lint, guest build, or formatter whose diagnostics are
-    // located in that crate or not in stems alone, the workspace's test run,
-    // or a guest build that left no component. The workspace's run reports its tests'
-    // results apart from the target each ran in, so a failure there is never
-    // attributed to one scenario's test: it stands against every one.
+    // stand against: the lint, the guest build, or the workspace's test run,
+    // each of which stands against every scenario; the formatter, where its
+    // diffs are in that crate or not in stems alone; or a guest build that
+    // left no component. Cargo stops building a failed crate's dependents and
+    // starts no new unit after a failure, so a lint or build failure located
+    // in one crate says nothing of whether another was checked, and the
+    // workspace's run reports its tests apart from the target each ran in.
     fn blocking(&self, dir: &str) -> Option<Blocked> {
-        let failed = [Some(&self.lint), Some(&self.guest), self.format.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter(|ran| !ran.passed())
-            .find(|ran| ran.located().is_none_or(|dirs| dirs.contains(dir)));
+        let failed =
+            [&self.lint, &self.guest].into_iter().find(|ran| !ran.passed()).or_else(|| {
+                self.format
+                    .as_ref()
+                    .filter(|ran| !ran.passed())
+                    .filter(|ran| ran.diffed().is_none_or(|dirs| dirs.contains(dir)))
+            });
         if let Some(ran) = failed {
             return Some(Blocked {
                 command: ran.command.clone(),

@@ -815,25 +815,23 @@ async fn decided_failure() {
     );
 }
 
-// A failed step stands against a scenario only where its errors are located
-// in stems alone and one is in the scenario's: a root-only, mixed root and
-// stem, unlocated, or own-stem error fails it, and so does an unlocated error
-// after another stem's warning, since a warning's span narrows nothing.
-// Another stem's error or formatter diff alone leaves it passing. Cargo's
-// progress lines and closing summary name no fault.
+// A failed lint or guest build stands against every scenario: cargo stops
+// building a failed crate's dependents, so an error located in `common`, or
+// in another stem, says nothing of this stem. A failed formatter check
+// stands against the stems its diffs are in, and against every one where a
+// diff is at the root, it also failed to parse a file, or it ended other than
+// with its own failure, exit code 1. The scenario's own test passes
+// throughout.
 #[tokio::test]
 async fn located_failures() {
     let project = replay_tree().await;
     let assignment = uncontracted(omnia_work().assignment());
     let own = || Toolchain::new().test_file("orders", "orders", &["get_orders_42_is_called"]);
-    let progress = "    Checking common v0.1.0 (/ws/crates/common)\n    Checking orders v0.1.0 \
-                    (/ws/crates/orders)\n";
-    let error =
-        |heading: &str, at: &str| format!("{heading}\n  --> {at}\n   |\n3  | use x;\n   |\n");
-    let closing = "error: could not compile `orders` (lib) due to 1 previous error\n";
-    let fmt =
-        "Diff in /p/.emery/vcs/worktrees/fixture.1/crates/other/src/lib.rs:3:\n-use  x;\n+use x;\n";
-    let linted = |stderr: String| {
+    let progress = "    Checking common v0.1.0 (/ws/crates/common)\n";
+    let error = |at: &str| {
+        format!("error[E0432]: unresolved import `x`\n  --> {at}\n   |\n3  | use x;\n   |\n")
+    };
+    let lint = |stderr: String| {
         Toolchain::new()
             .answering(&OMNIA_LINT, exit(101, "", &stderr))
             .answering(&OMNIA_TEST, exit(0, "", ""))
@@ -841,66 +839,81 @@ async fn located_failures() {
             .answering(&OMNIA_NIGHTLY, exit(1, "", ""))
             .chain(&own())
     };
-    let formatted = |stdout: &str| {
+    let guest = |stderr: String| {
+        Toolchain::new()
+            .answering(&OMNIA_LINT, exit(0, "", ""))
+            .answering(&OMNIA_TEST, exit(0, "", ""))
+            .answering(&toolchain::OMNIA_GUEST, exit(101, "", &stderr))
+            .answering(&OMNIA_NIGHTLY, exit(1, "", ""))
+            .chain(&own())
+    };
+    let format = |ended| {
         Toolchain::new()
             .answering(&OMNIA_LINT, exit(0, "", ""))
             .answering(&OMNIA_TEST, exit(0, "", ""))
             .answering(&toolchain::OMNIA_GUEST, exit(0, "", ""))
             .answering(&OMNIA_NIGHTLY, exit(0, "rustfmt 1.9.0-nightly", ""))
-            .answering(
-                &["env", "cargo", "+nightly", "fmt", "--all", "--", "--check"],
-                exit(1, stdout, ""),
-            )
+            .answering(&["env", "cargo", "+nightly", "fmt", "--all", "--", "--check"], ended)
             .chain(&own())
     };
-    let unused = "error[E0432]: unresolved import `x`";
+    let ended = |code, stdout: &str| {
+        let mut ended = exit(1, stdout, "");
+        ended.code = code;
+        ended
+    };
+    let lend = "/p/.emery/vcs/worktrees/fixture.1";
+    let other_diff = format!("Diff in {lend}/crates/other/src/lib.rs:1:\n-use  x;\n+use x;\n");
+    let closing = |crate_: &str| {
+        format!("error: could not compile `{crate_}` (lib) due to 1 previous error\n")
+    };
     for (toolchain, status) in [
-        // root-only
-        (linted(format!("{progress}{}{closing}", error(unused, "src/lib.rs:3:5"))), Status::Failed),
-        // a stem's error beside the root's
+        // a lint error in `common`, which the stem depends on
         (
-            linted(format!(
-                "{progress}{}{}{closing}",
-                error(unused, "crates/other/src/lib.rs:1:1"),
-                error(unused, "tests/routes.rs:2:1")
+            lint(format!(
+                "{progress}{}{}",
+                error("crates/common/src/topic.rs:3:5"),
+                closing("common")
             )),
             Status::Failed,
         ),
-        // this stem's own
+        // a lint error in another stem
         (
-            linted(format!(
-                "{progress}{}{closing}",
-                error(unused, "crates/orders/src/orders.rs:3:5")
-            )),
+            lint(format!("{progress}{}{}", error("crates/other/src/lib.rs:3:5"), closing("other"))),
             Status::Failed,
         ),
-        // an error with no location
+        // a guest build error in another stem
         (
-            linted(format!(
-                "{progress}error: linking with `cc` failed: exit status: 1\n  = note: ld: \
-                            symbol not found\n{closing}"
-            )),
-            Status::Failed,
-        ),
-        // another stem's warning, then an error with no location
-        (
-            linted(format!(
-                "{progress}{}error: linking with `cc` failed: exit status: 1\n{closing}",
-                error("warning: unused variable: `y`", "crates/other/src/lib.rs:3:5")
-            )),
+            guest(format!("{}{}", error("crates/other/src/lib.rs:3:5"), closing("other"))),
             Status::Failed,
         ),
         // a formatter diff at the root
+        (format(exit(1, &format!("Diff in {lend}/src/lib.rs:3:\n-a\n+b\n"), "")), Status::Failed),
+        // a formatter diff in this stem
         (
-            formatted("Diff in /p/.emery/vcs/worktrees/fixture.1/src/lib.rs:3:\n-a\n+b\n"),
+            format(exit(
+                1,
+                &format!("Diff in {lend}/crates/orders/src/orders.rs:3:\n-a\n+b\n"),
+                "",
+            )),
             Status::Failed,
         ),
-        // another stem's error alone, and another stem's formatter diff alone
+        // another stem's diff beside a file the formatter could not parse
         (
-            linted(format!("{progress}{}{closing}", error(unused, "crates/other/src/lib.rs:3:5"))),
-            Status::Passed,
+            format(exit(
+                1,
+                &other_diff,
+                &format!(
+                    "error: this file contains an unclosed delimiter\n --> {lend}/crates/orders/src/lib.rs:1:18\n"
+                ),
+            )),
+            Status::Failed,
         ),
-        (formatted(fmt), Status::Passed),
+        // another stem's diff, then the check ended by a signal
+        (format(ended(None, &other_diff)), Status::Failed),
+        // another stem's diff, then the check ended with another code
+        (format(ended(Some(101), &other_diff)), Status::Failed),
+        // another stem's formatter diff alone
+        (format(exit(1, &other_diff, "")), Status::Passed),
     ] {
         let model = ScriptedModel::default();
         let verdict = OMNIA

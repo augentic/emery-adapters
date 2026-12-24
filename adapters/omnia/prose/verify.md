@@ -33,7 +33,7 @@ Before this turn the adapter's code ran the checks in `$WORKSPACE`, in this orde
 3. **The guest builds.** `cargo build --target wasm32-wasip3`, in `guest.txt`.
 4. **It is formatted.** `cargo +nightly fmt --all -- --check`, in `format.txt`, where a nightly formatter is installed.
 
-It found each scenario's test by the `// REQ-NNN <subject>: SCN-NNN` comment above it, or its `#[ignore = "REQ-NNN SCN-NNN: .."]` line, and decided what the runs show: a test that is missing, ignored, or failed, shares its name with another function in its file, or ran in a run whose output was cut, one whose stem a failed lint, guest build, or formatter names, and every one where the workspace's tests failed or the guest build left no component, is failed; a test that passed decides its scenario where no contract is listed against it.
+It found each scenario's test by the `// REQ-NNN <subject>: SCN-NNN` comment above it, or its `#[ignore = "REQ-NNN SCN-NNN: .."]` line, and decided what the runs show: a test that is missing, ignored, or failed, shares its name with another function in its file, or ran in a run whose output was cut, every one where the lint, the guest build, or the workspace's tests failed or the guest build left no component, and one whose stem a formatter diff names, or every one where the formatter failed otherwise, is failed; a test that passed decides its scenario where no contract is listed against it.
 It replays each recorded example over the built guest and reports each replay itself.
 The brief lists only what is left: never answer a record it does not list.
 
