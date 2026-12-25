@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -68,8 +69,10 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 // The engine confines each build to its working copy, so the build directory
-// sits among the results until the runner removes it. The second build fails
-// to keep its log, after the engine has run.
+// sits among the results until the runner removes it. One copy's build
+// directory cannot be removed, which costs the run neither its build nor the
+// other copies' cleanup. The second build fails to keep its log, after the
+// engine has run.
 #[test]
 fn worktree_builds_removed() {
     let root = scratch(
@@ -85,6 +88,10 @@ fn worktree_builds_removed() {
     fs::create_dir_all(&linked).unwrap();
     std::os::unix::fs::symlink(root.join("elsewhere"), linked.join("target")).unwrap();
     std::os::unix::fs::symlink(root.join("away"), worktrees.join("run-3.1")).unwrap();
+    let locked = worktrees.join("run-4.1/target/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("held"), "").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
     let first = run_in_place(&kept);
     assert!(kept.join("target").is_dir());
     let before = files(&worktrees);
@@ -107,6 +114,8 @@ fn worktree_builds_removed() {
     assert!(fs::symlink_metadata(linked.join("target")).unwrap().file_type().is_symlink());
     assert_eq!(fs::read_to_string(root.join("elsewhere/held.txt")).unwrap(), "held\n");
     assert_eq!(fs::read_to_string(root.join("away/target/held.txt")).unwrap(), "held\n");
+    assert!(locked.join("held").is_file(), "the directory that cannot go is left");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(run_in_place(&kept), first);
     assert!(kept.join("target").is_dir());
 

@@ -37,10 +37,8 @@ pub fn build(
     let wall = started.elapsed();
 
     let read = read_back(project, settings, case, tag, &output, wall, spec);
-    let removed = remove_worktree_builds(project);
-    let build = read?;
-    removed?;
-    Ok(build)
+    remove_worktree_builds(project);
+    read
 }
 
 // What one `emery build` left: its log and envelope kept, then the host's pass
@@ -94,23 +92,29 @@ const WORKTREES: &str = ".emery/vcs/worktrees";
 // `project`, leaving every other file. The engine confines a build to its
 // working copy, so its build directory sits among the results until the run
 // has read them. A link, as a working copy or as its `target`, is never
-// followed.
-pub fn remove_worktree_builds(project: &Path) -> io::Result<()> {
-    let entries = match fs::read_dir(project.join(WORKTREES)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        entries => entries?,
+// followed. The directory is a disposable cache, so a failure to remove it is
+// logged and never costs the run the build it read.
+pub fn remove_worktree_builds(project: &Path) {
+    let worktrees = project.join(WORKTREES);
+    let entries = match fs::read_dir(&worktrees) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) => {
+            eprintln!("eval: build directories under {} left: {error}", worktrees.display());
+            return;
+        }
+        Ok(entries) => entries,
     };
-    for entry in entries {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
+    for entry in entries.filter_map(Result::ok) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let target = entry.path().join("target");
-        if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) {
-            fs::remove_dir_all(&target)?;
+        if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir())
+            && let Err(error) = fs::remove_dir_all(&target)
+        {
+            eprintln!("eval: build directory {} left: {error}", target.display());
         }
     }
-    Ok(())
 }
 
 // The reference comparison alone over the candidate `run-1` of the case

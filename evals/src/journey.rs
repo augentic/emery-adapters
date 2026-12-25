@@ -398,7 +398,7 @@ impl Round<'_> {
             emery(&step.project, settings, &self.walk.rust_log, settings.build_rung, &args, turns)?;
         let wall = started.elapsed();
         if let Err(error) = keep(&step.project, step.log, &output) {
-            let _ = remove_worktree_builds(&step.project);
+            remove_worktree_builds(&step.project);
             return Err(error);
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -414,7 +414,7 @@ impl Round<'_> {
                 index.map_or_else(|| step.log.to_owned(), |n| format!("{}.attempt-{n}", step.log));
             probe::run(&step.project, &log, settings, journey, commit, &self.oracle)
         });
-        remove_worktree_builds(&step.project)?;
+        remove_worktree_builds(&step.project);
         let misses = observation.misses(self, &step.expect);
         Ok(Outcome {
             label: step.label,
