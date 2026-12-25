@@ -27,3 +27,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [workspace]
+
+# Lean: no incremental cache and no debugging information.
+[profile.dev]
+debug = false
+incremental = false

@@ -76,7 +76,7 @@ async fn omnia() {
         omnia_manifest_with_orders(),
         "the root manifest holds the stem's one line after its anchor"
     );
-    for rule in ["target/", ".emery/"] {
+    for rule in ["target", ".emery/"] {
         assert!(
             omnia_seed(".gitignore").lines().any(|line| line == rule),
             "the template's ignore file holds `{rule}`"

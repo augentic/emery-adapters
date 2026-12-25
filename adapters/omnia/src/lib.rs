@@ -38,6 +38,7 @@ impl TargetAdapter for Adapter {
                 Grant::new()
                     .read(["~/.rustup", "~/.cargo/bin"])
                     .env([("RUSTUP_HOME", "~/.rustup")]),
+                Grant::new().env([("CARGO_INCREMENTAL", "0"), ("CARGO_PROFILE_DEV_DEBUG", "0")]),
             ],
         }
     }
