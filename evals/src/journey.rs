@@ -24,7 +24,7 @@ use serde_json::Value;
 use self::attempts::Attempts;
 use self::oracle::Oracle;
 use self::repository::{CandidateReading, Repository};
-use crate::build::{Build, Candidate, failure};
+use crate::build::{Build, Candidate, failure, remove_worktree_builds};
 use crate::case::{Arm, CONTROL, Case, Change, Journey, PROPOSAL, SECOND, Second};
 use crate::change::{self, Approved, Review};
 use crate::run::tail;
@@ -397,7 +397,10 @@ impl Round<'_> {
         let output =
             emery(&step.project, settings, &self.walk.rust_log, settings.build_rung, &args, turns)?;
         let wall = started.elapsed();
-        keep(&step.project, step.log, &output)?;
+        if let Err(error) = keep(&step.project, step.log, &output) {
+            let _ = remove_worktree_builds(&step.project);
+            return Err(error);
+        }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let build = Build::read(
             settings.target,
@@ -411,6 +414,7 @@ impl Round<'_> {
                 index.map_or_else(|| step.log.to_owned(), |n| format!("{}.attempt-{n}", step.log));
             probe::run(&step.project, &log, settings, journey, commit, &self.oracle)
         });
+        remove_worktree_builds(&step.project)?;
         let misses = observation.misses(self, &step.expect);
         Ok(Outcome {
             label: step.label,

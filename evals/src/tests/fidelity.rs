@@ -1,11 +1,13 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use super::scratch;
+use super::{binary_crate, scratch};
 use crate::fidelity::{
-    Fidelity, HostCheck, MountedRoute, Named, Route, Scenario, Target, cargo_test_counts,
-    declared_rust_tests, declared_tests, named_by, reexported, routes, scenarios_of, tap_counts,
-    unrun,
+    Fidelity, HostCheck, MountedRoute, Named, Route, Scenario, Target, build_dir,
+    cargo_test_counts, declared_rust_tests, declared_tests, host_check, named_by, reexported,
+    remove_dir, routes, scenarios_of, tap_counts, unrun,
 };
 
 fn check(name: &str, exit: Option<i32>) -> HostCheck {
@@ -385,6 +387,97 @@ fn omnia_routes() {
     let mounted = vec![MountedRoute::new("crates/health/src/health.rs", "GET", "/health/live")];
     let unfixed = routes(mounted, spec_doc.as_array().unwrap(), &[]);
     assert!(unfixed[0].probe, "no contract fixes a route for the stem");
+}
+
+// Where the child run of `export_cache` finds the tree it checks.
+const EXPORT_CACHE_ROOT: &str = "EVALS_EXPORT_CACHE_ROOT";
+
+// The two exports of `export_cache` beneath `root`, with what each prints.
+fn exports(root: &Path) -> [(PathBuf, &'static str); 2] {
+    let card = root.join(".emery/eval/card/case");
+    [(card.join("run-1.fidelity"), "first"), (card.join("run-2.fidelity"), "second")]
+}
+
+// The two exports have one timestamp, as two commits made in the same second
+// would. The checks run in a child process whose environment names another
+// build directory, since this process's own environment is not the test's to
+// change.
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the test reruns its own binary as a native child process"
+)]
+fn export_cache() {
+    if let Ok(root) = std::env::var(EXPORT_CACHE_ROOT) {
+        for (export, says) in exports(Path::new(&root)) {
+            let check = host_check(Path::new(&root), &export, "cargo run", &["--quiet"]);
+            assert_eq!(check.exit, Some(0), "{}", check.output);
+            assert_eq!(check.output.trim(), says);
+        }
+        return;
+    }
+
+    let root = scratch("export-cache", &[]);
+    let elsewhere = scratch("export-cache-elsewhere", &[]);
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_766_620_807);
+    for (export, says) in exports(&root) {
+        binary_crate(&export, says);
+        for file in ["Cargo.toml", "src/main.rs"] {
+            fs::File::options()
+                .write(true)
+                .open(export.join(file))
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+        }
+    }
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["tests::fidelity::export_cache", "--exact", "--nocapture"])
+        .env(EXPORT_CACHE_ROOT, &root)
+        .env("CARGO_TARGET_DIR", &elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+
+    let [(first, _), (second, _)] = exports(&root);
+    for export in [&first, &second] {
+        let builds = build_dir(&root, export);
+        assert!(builds.starts_with(root.join("target/eval/exports")) && builds.is_dir());
+        assert!(!export.join("target").exists(), "nothing built inside the export");
+    }
+    assert_ne!(build_dir(&root, &first), build_dir(&root, &second));
+    assert!(!elsewhere.exists(), "the environment's build directory unused");
+    fs::remove_dir_all(root).unwrap();
+}
+
+// An export is a result an operator may edit, and its build directory a cache.
+#[test]
+fn cache_removed() {
+    let root = scratch("cache-removed", &[(".emery/eval/card.md", "# kept\n")]);
+    let export = root.join(".emery/eval/card/case/run-1.oracle");
+    binary_crate(&export, "exported");
+    binary_crate(&export, "edited");
+    let builds = build_dir(&root, &export);
+
+    let first = host_check(&root, &export, "cargo run", &["--quiet"]);
+    assert_eq!(first.exit, Some(0), "{}", first.output);
+    assert!(builds.is_dir());
+    remove_dir(&builds).unwrap();
+    let again = host_check(&root, &export, "cargo run", &["--quiet"]);
+
+    assert_eq!((again.exit, again.output.trim()), (first.exit, "edited"));
+    assert_eq!(again.output, first.output);
+    assert!(fs::read_to_string(export.join("src/main.rs")).unwrap().contains("edited"));
+    assert_eq!(fs::read_to_string(root.join(".emery/eval/card.md")).unwrap(), "# kept\n");
+    assert!(builds.is_dir(), "rebuilt in the export's own directory");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

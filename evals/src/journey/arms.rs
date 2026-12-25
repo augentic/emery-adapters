@@ -10,7 +10,9 @@ use crate::stage::git;
 const BUILD_PROMPT: &str = "adapters/node/prose/build.md";
 // Each arm's component, built from a snapshot of this tree, uncommitted
 // changes included, with the arm's instruction appended to the build
-// prompt, under `target/eval/arms/<arm>/`.
+// prompt, under `target/eval/arms/<arm>/`. A stale worktree registration is
+// pruned first, since deleting `target/` takes the worktree's directory and
+// leaves Git's record of it.
 #[expect(
     clippy::disallowed_types,
     reason = "the eval builds its arms with the host's `cargo` and `git`"
@@ -61,6 +63,7 @@ pub fn build(settings: &Settings, arms: &[&Arm]) -> io::Result<Vec<PathBuf>> {
         if worktree.exists() {
             let _ = git(root, &["worktree", "remove", "--force", &worktree.display().to_string()]);
         }
+        git(root, &["worktree", "prune"])?;
         git(root, &["worktree", "add", "--detach", &worktree.display().to_string(), &snapshot])?;
         let prompt = worktree.join(BUILD_PROMPT);
         let mut text = fs::read_to_string(&prompt)?;

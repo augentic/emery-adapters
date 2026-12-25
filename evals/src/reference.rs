@@ -56,7 +56,7 @@ impl Reference {
         })
     }
 
-    pub fn compare(&self, export: &Path) -> io::Result<Comparison> {
+    pub fn compare(&self, root: &Path, export: &Path) -> io::Result<Comparison> {
         let built = Shape::read(export)?;
         let (measures, staged) = match &self.kind {
             Kind::Guest => {
@@ -67,9 +67,11 @@ impl Reference {
         };
         let (oracle, log) = match staged {
             Ok(fixtures) => {
-                let compiled = host_check(export, "cargo build", &["--target", "wasm32-wasip3"]);
+                let compiled =
+                    host_check(root, export, "cargo build", &["--target", "wasm32-wasip3"]);
                 if compiled.passed() {
                     let check = host_check(
+                        root,
                         export,
                         "cargo test",
                         &["--test", HARNESS, "--", "--nocapture", "--test-threads=1"],

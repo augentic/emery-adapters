@@ -2,6 +2,7 @@
 
 use std::fmt::{self, Display, Formatter};
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
@@ -10,7 +11,7 @@ use serde_json::Value;
 use crate::card::short;
 use crate::case::Case;
 use crate::change::Approved;
-use crate::fidelity::{Fidelity, Target};
+use crate::fidelity::{Fidelity, Target, build_dir, remove_dir};
 use crate::reference::Reference;
 use crate::run::{Completion, Tokens, completions, tail};
 use crate::stage::{RUN_1, export, git};
@@ -18,22 +19,37 @@ use crate::{Settings, Turns, emery};
 
 // One `emery build` of the proposal the run's review approved, at the build
 // rung, then the host's own pass over the candidate it committed, where one
-// stands;
-// the build's log and envelope are kept as `<tag>.build.stderr` /
-// `<tag>.build.stdout`, the pass as `<tag>.fidelity.md`.
+// stands. The build's log and envelope are kept as `<tag>.build.stderr` /
+// `<tag>.build.stdout`, the pass as `<tag>.fidelity.md`. The working copies'
+// build directories go once the build is read back, whether or not that read
+// fails.
 #[expect(clippy::disallowed_methods, reason = "the eval is a native operator tool, not a guest")]
 pub fn build(
     project: &Path, settings: &Settings, case: &Case, tag: &str, approved: &Approved,
     spec: Option<&Value>,
 ) -> io::Result<Build> {
     let rust_log = settings.rust_log(case);
-    let reference = Reference::locate(&settings.root, case.expected.reference.as_deref());
     let started = Instant::now();
     let command = approved.build();
     let mut args: Vec<&str> = command.iter().map(String::as_str).collect();
     args.extend(["--config", "emery.toml"]);
     let output = emery(project, settings, &rust_log, settings.build_rung, &args, Turns::Live)?;
     let wall = started.elapsed();
+
+    let read = read_back(project, settings, case, tag, &output, wall, spec);
+    let removed = remove_worktree_builds(project);
+    let build = read?;
+    removed?;
+    Ok(build)
+}
+
+// What one `emery build` left: its log and envelope kept, then the host's pass
+// over its candidate.
+fn read_back(
+    project: &Path, settings: &Settings, case: &Case, tag: &str, output: &Output, wall: Duration,
+    spec: Option<&Value>,
+) -> io::Result<Build> {
+    let reference = Reference::locate(&settings.root, case.expected.reference.as_deref());
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     fs::write(project.join(format!("{tag}.build.stderr")), stderr.as_bytes())?;
@@ -45,7 +61,16 @@ pub fn build(
     build.host = match Candidate::left(project, &build) {
         Ok(candidate) => {
             eprintln!("eval: `{tag}` host checks over {candidate}");
-            match Fidelity::read(project, tag, &candidate, &build, spec, reference.as_ref()) {
+            let read = Fidelity::read(
+                &settings.root,
+                project,
+                tag,
+                &candidate,
+                &build,
+                spec,
+                reference.as_ref(),
+            );
+            match read {
                 Ok(fidelity) => {
                     fs::write(project.join(&fidelity.file), fidelity.to_string())?;
                     Host::Read(Box::new(fidelity))
@@ -62,13 +87,39 @@ pub fn build(
     Ok(build)
 }
 
+// Where the engine keeps the working copies of a project's builds.
+const WORKTREES: &str = ".emery/vcs/worktrees";
+
+// Removes the `target` directory of each working copy the engine keeps in
+// `project`, leaving every other file. The engine confines a build to its
+// working copy, so its build directory sits among the results until the run
+// has read them. A link, as a working copy or as its `target`, is never
+// followed.
+pub fn remove_worktree_builds(project: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(project.join(WORKTREES)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let target = entry.path().join("target");
+        if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) {
+            fs::remove_dir_all(&target)?;
+        }
+    }
+    Ok(())
+}
+
 // The reference comparison alone over the candidate `run-1` of the case
-// staged at `project` left: the commit exported once to `run-1.oracle/`
-// beside the run's files and kept, so the next invocation reuses its build
-// directory and an operator may patch the export by hand and read the oracle
-// again, and the comparison written to `run-1.oracle.md` with the harness's
-// own output in `run-1.oracle.log`.
-pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, String)> {
+// staged at `project` left. The commit is exported once to `run-1.oracle/`
+// beside the run's files and kept, so an operator may patch the export by
+// hand and read the oracle again, and the next invocation reuses its build
+// directory under `root`'s `target/` while it stands. The comparison is
+// written to `run-1.oracle.md`, the harness's own output to `run-1.oracle.log`.
+pub fn oracle(root: &Path, project: &Path, reference: &Reference) -> io::Result<(PathBuf, String)> {
     if !project.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -80,7 +131,7 @@ pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, Str
         io::Error::other(format!("`{RUN_1}` left no candidate to read: {missing}"))
     })?;
 
-    // the export kept, so its build directory is
+    // the export kept with its edits, or exported afresh with no build of an earlier one
     let export_dir = project.join(format!("{RUN_1}.oracle"));
     if export_dir.is_dir() {
         eprintln!(
@@ -91,9 +142,10 @@ pub fn oracle(project: &Path, reference: &Reference) -> io::Result<(PathBuf, Str
     } else {
         eprintln!("eval: `{RUN_1}` exporting {candidate} to {}", export_dir.display());
         export(&candidate, &export_dir)?;
+        remove_dir(&build_dir(root, &export_dir))?;
     }
 
-    let comparison = reference.compare(&export_dir)?;
+    let comparison = reference.compare(root, &export_dir)?;
     let text = comparison.to_string();
     fs::write(project.join(format!("{RUN_1}.oracle.log")), comparison.log())?;
     let file = project.join(format!("{RUN_1}.oracle.md"));

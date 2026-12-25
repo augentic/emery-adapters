@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::build::{Build, Host, Missing, strings};
 use crate::grade::{Attempt, Behaviours, Report, SourceGrade, citations, cited_alike, stem};
 use crate::run::Run;
-use crate::{Backend, Rung, Settings};
+use crate::{Backend, RESULTS, Rung, Settings};
 
 pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, name: &str) -> String {
     let ladder: Vec<String> = settings.ladder.iter().map(Rung::to_string).collect();
@@ -36,7 +36,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
         "# Eval {started}\n\nmodel `{}` (`{}`) · backend {} · emery `{}` · {} · {} runs per case \
          · ladder {} (`{}`/`{}`, climbed on a `timeout` or `inactive` \
          completion; the columns are the first rung's){budget}{built} · runs \
-         under `target/eval/{name}/`\n",
+         under `{RESULTS}/{name}/`\n",
         settings.model,
         settings.backend.model_var(),
         settings.backend.name(),

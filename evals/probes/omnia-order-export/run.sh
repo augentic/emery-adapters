@@ -7,8 +7,9 @@
 # to <out-dir>/export, builds its root component there with the commit's own
 # lock, stages the probe crate under <out-dir>/probe over this repository's
 # Cargo.lock, and runs it. <out-dir> must not exist yet, so no run mixes
-# files with an earlier one. The probe's build cache is shared through
-# PROBE_TARGET_DIR when it is set.
+# files with an earlier one. Both builds go under this repository's target/,
+# never into <out-dir>: the component's in a directory of this run's own,
+# the probe's in one every run shares.
 #
 # The component build runs the commit's own build scripts and proc macros
 # as you. The cleared environment keeps credentials held in variables out of
@@ -28,18 +29,21 @@ root=$(cd "$here/../../.." && pwd)
 sha=$(git -C "$repository" rev-parse --verify "$commit^{commit}")
 mkdir -p "$out/export" "$out/probe/tests"
 out=$(cd "$out" && pwd)
+builds="$root/target/eval/probes/omnia-order-export"
+export_target="$builds/exports/$(printf '%s' "$out" | shasum -a 256 | cut -c 1-16)"
 
 # the exact commit, pinned once
 printf '%s\n' "$sha" > "$out/commit"
 git -C "$repository" archive "$sha" | tar -x -C "$out/export"
 
-# its root component, from its own lock
+# its root component, from its own lock, in a build directory no earlier export left
+rm -rf "$export_target"
 (
     cd "$out/export"
     env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-C}" \
-        cargo build --locked --release --target wasm32-wasip3 --target-dir "$out/export-target"
+        cargo build --locked --release --target wasm32-wasip3 --target-dir "$export_target"
 ) > "$out/build.log" 2>&1 || { echo "component build failed: $out/build.log" >&2; exit 2; }
-guest=$(find "$out/export-target/wasm32-wasip3/release" -maxdepth 1 -name '*.wasm' -print)
+guest=$(find "$export_target/wasm32-wasip3/release" -maxdepth 1 -name '*.wasm' -print)
 [ "$(printf '%s\n' "$guest" | wc -l)" -eq 1 ] || { echo "expected one root component, found: $guest" >&2; exit 2; }
 shasum -a 256 "$guest" > "$out/component.sha256"
 
@@ -52,7 +56,7 @@ shasum -a 256 "$root/Cargo.lock" "$here/manifest.toml" "$here/tests/probe.rs" > 
 status=0
 PROBE_GUEST="$guest" PROBE_PHASE="$phase" \
     cargo test --offline --manifest-path "$out/probe/Cargo.toml" \
-    --target-dir "${PROBE_TARGET_DIR:-$out/probe-target}" -- --nocapture \
+    --target-dir "$builds/probe" -- --nocapture \
     > "$out/probe.log" 2>&1 || status=$?
 grep '^probe ' "$out/probe.log" || true
 
