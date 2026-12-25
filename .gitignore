@@ -1,10 +1,9 @@
-/target/
-# Delta links the root target as a symlink, not a directory.
 /target
 .env
 **/*.rs.bk
 rustc-ice-*
 .DS_Store
 
-# Emery project state: the revision store the examples commit under
+# Emery project state: the revision store the examples commit under, and the
+# eval runner's results under `.emery/eval/`
 .emery/

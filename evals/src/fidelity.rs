@@ -48,8 +48,8 @@ impl Target {
         }
     }
 
-    // The directory the checks leave beside the tree, passed over when the
-    // export is listed.
+    // The build directory a toolchain may leave beside the tree, passed over
+    // when the export is listed. Cargo's builds go elsewhere (`build_dir`).
     const fn scratch(self) -> &'static str {
         match self {
             Self::Node => "node_modules",
@@ -121,18 +121,19 @@ impl Target {
 
     // The layout's checks run in `export`, each unrun once an earlier one
     // fails to leave what it needs.
-    fn checks(self, export: &Path) -> Vec<HostCheck> {
+    fn checks(self, root: &Path, export: &Path) -> Vec<HostCheck> {
         match self {
             Self::Node => {
-                let install = host_check(export, "npm install", &["--no-audit", "--no-fund"]);
+                let install = host_check(root, export, "npm install", &["--no-audit", "--no-fund"]);
                 let installed = install.passed();
                 let compile = if installed {
-                    host_check(export, "npx tsc", &["--noEmit"])
+                    host_check(root, export, "npx tsc", &["--noEmit"])
                 } else {
                     unrun("npx tsc", "the install failed")
                 };
                 let tests = if installed {
                     host_check(
+                        root,
                         export,
                         "node --test",
                         &[
@@ -149,18 +150,19 @@ impl Target {
             }
             Self::Omnia => {
                 let lint = host_check(
+                    root,
                     export,
                     "cargo clippy",
                     &["--workspace", "--all-targets", "--", "-D", "warnings"],
                 );
                 let linted = lint.passed();
                 let tests = if linted {
-                    host_check(export, "cargo test", &["--workspace"])
+                    host_check(root, export, "cargo test", &["--workspace"])
                 } else {
                     unrun("cargo test", "the lint failed")
                 };
                 let guest = if tests.passed() {
-                    host_check(export, "cargo build", &["--target", "wasm32-wasip3"])
+                    host_check(root, export, "cargo build", &["--target", "wasm32-wasip3"])
                 } else if linted {
                     unrun("cargo build", "the tests failed")
                 } else {
@@ -640,12 +642,13 @@ pub struct Fidelity {
 
 impl Fidelity {
     pub fn read(
-        project: &Path, tag: &str, candidate: &Candidate, build: &Build, spec: Option<&Value>,
-        reference: Option<&Reference>,
+        root: &Path, project: &Path, tag: &str, candidate: &Candidate, build: &Build,
+        spec: Option<&Value>, reference: Option<&Reference>,
     ) -> io::Result<Self> {
         let target = build.target;
         let export = project.join(format!("{tag}.fidelity"));
         let tracked = self::export(candidate, &export)?;
+        remove_dir(&build_dir(root, &export))?;
 
         // the layout's checks under the tree's own configuration, then the
         // tests the runner counted
@@ -653,7 +656,7 @@ impl Fidelity {
         if let Some(shim) = &shim {
             fs::write(shim, "")?;
         }
-        let checks = target.checks(&export);
+        let checks = target.checks(root, &export);
         if let Some(shim) = &shim {
             fs::remove_file(shim)?;
         }
@@ -694,7 +697,7 @@ impl Fidelity {
         // fails to compile says why there alone
         let reference =
             reference.filter(|_| matches!(target, Target::Omnia)).and_then(|reference| {
-                match reference.compare(&export) {
+                match reference.compare(root, &export) {
                     Ok(comparison) => Some(comparison),
                     Err(error) => {
                         eprintln!("eval: `{tag}` reference not compared: {error}");
@@ -708,6 +711,7 @@ impl Fidelity {
             fs::write(project.join(format!("{tag}.oracle.log")), comparison.log())?;
         }
         fs::remove_dir_all(&export)?;
+        remove_dir(&build_dir(root, &export))?;
 
         Ok(Self {
             file: format!("{tag}.fidelity.md"),
@@ -1049,20 +1053,47 @@ fn module_stem(module: &str) -> Option<&str> {
     Some(stem)
 }
 
-// One command of the host's toolchain run in `at`, its stdout and stderr
-// read together for the note. Cargo builds into the tree's own `target/`
-// whatever the environment names, since an exported tree carries its
-// commit's timestamps and a target directory shared with an earlier export
-// would answer that export's artefacts as fresh.
+// Where the build directories of exported trees sit, beneath the repository
+// root.
+const EXPORT_BUILDS: &str = "target/eval/exports";
+
+// The build directory every toolchain command over `export` uses: one of its
+// own under the checkout's `target/`, named for the export's path. An export
+// carries its commit's timestamps, so a directory another export shared would
+// answer that export's artefacts as fresh.
+pub fn build_dir(root: &Path, export: &Path) -> PathBuf {
+    let name = export.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+    let hash = export
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    root.join(EXPORT_BUILDS).join(format!("{name}-{hash:016x}"))
+}
+
+// Removes the directory at `path` and everything in it, if it exists.
+pub fn remove_dir(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+// One command of the host's toolchain run in `at`, an exported tree beneath
+// `root`, its stdout and stderr read together for the note. Cargo builds in
+// the export's own directory whatever the environment names, and no backend
+// key reaches the code the tree runs.
 #[expect(clippy::disallowed_types, reason = "the eval runs the host's toolchain over the tree")]
-pub fn host_check(at: &Path, command: &str, args: &[&str]) -> HostCheck {
+pub fn host_check(root: &Path, at: &Path, command: &str, args: &[&str]) -> HostCheck {
     let mut words = command.split(' ');
     let program = words.next().unwrap_or(command);
     let output = std::process::Command::new(program)
         .args(words)
         .args(args)
         .current_dir(at)
-        .env("CARGO_TARGET_DIR", at.join("target"))
+        .env("CARGO_TARGET_DIR", build_dir(root, at))
         .env_remove("CURSOR_API_KEY")
         .output();
     match output {

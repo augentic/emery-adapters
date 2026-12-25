@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{build_from, scratch, timed};
-use crate::build::{Build, Candidate, Missing};
+use super::{binary_crate, build_from, case, scratch, script, settings, timed};
+use crate::build::{Build, Candidate, Missing, build};
+use crate::case::Case;
+use crate::change::Approved;
 use crate::stage::git;
 
 const LANDED: &str = r#"{
@@ -26,6 +30,100 @@ const LANDED: &str = r#"{
      "command": "npm test", "status": "passed", "output": "ok 2"}
   ]
 }"#;
+
+// The binary a working copy builds, run in place as the engine's confined
+// build runs it, into the copy's own `target/`; what it printed.
+#[expect(clippy::disallowed_types, reason = "the test builds a working copy with the host's cargo")]
+fn run_in_place(copy: &Path) -> String {
+    let output = std::process::Command::new("cargo")
+        .args(["run", "--quiet"])
+        .current_dir(copy)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+// Every file beneath `dir` outside a `target` directory, with its bytes; a
+// link by what it names.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let kind = fs::symlink_metadata(&path).unwrap().file_type();
+        if kind.is_symlink() {
+            found.insert(
+                path.clone(),
+                fs::read_link(&path).unwrap().into_os_string().into_encoded_bytes(),
+            );
+        } else if kind.is_dir() {
+            if path.file_name().is_some_and(|name| name != "target") {
+                found.extend(files(&path));
+            }
+        } else {
+            found.insert(path.clone(), fs::read(&path).unwrap());
+        }
+    }
+    found
+}
+
+// The engine confines each build to its working copy, so the build directory
+// sits among the results until the runner removes it. One copy's build
+// directory cannot be removed, which costs the run neither its build nor the
+// other copies' cleanup. The second build fails to keep its log, after the
+// engine has run.
+#[test]
+fn worktree_builds_removed() {
+    let root = scratch(
+        "worktree-builds",
+        &[("elsewhere/held.txt", "held\n"), ("away/target/held.txt", "held\n")],
+    );
+    let project = root.join("project");
+    let worktrees = project.join(".emery/vcs/worktrees");
+    let kept = worktrees.join("run-1.1");
+    binary_crate(&kept, "kept");
+    fs::write(kept.join("notes.txt"), "left for inspection\n").unwrap();
+    let linked = worktrees.join("run-2.1");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), linked.join("target")).unwrap();
+    std::os::unix::fs::symlink(root.join("away"), worktrees.join("run-3.1")).unwrap();
+    let locked = worktrees.join("run-4.1/target/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("held"), "").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let first = run_in_place(&kept);
+    assert!(kept.join("target").is_dir());
+    let before = files(&worktrees);
+
+    script(&root.join("emery"), "exit 1");
+    let mut settings = settings(&root, BTreeMap::new());
+    settings.build = true;
+    let brief = Case {
+        name: "brief".to_owned(),
+        expected: case("[[source]]\nadapter = \"intent\"\ndescription = \"d\"\n").unwrap(),
+    };
+    let approved = Approved {
+        change: 1,
+        proposal: "p".to_owned(),
+    };
+    build(&project, &settings, &brief, "run-1", &approved, None).unwrap();
+
+    assert!(!kept.join("target").exists());
+    assert_eq!(files(&worktrees), before);
+    assert!(fs::symlink_metadata(linked.join("target")).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read_to_string(root.join("elsewhere/held.txt")).unwrap(), "held\n");
+    assert_eq!(fs::read_to_string(root.join("away/target/held.txt")).unwrap(), "held\n");
+    assert!(locked.join("held").is_file(), "the directory that cannot go is left");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run_in_place(&kept), first);
+    assert!(kept.join("target").is_dir());
+
+    fs::create_dir_all(project.join("run-2.build.stderr")).unwrap();
+    assert!(build(&project, &settings, &brief, "run-2", &approved, None).is_err());
+    assert!(!kept.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
 
 // A build that landed is read from its envelope: what it covered against what
 // it was assigned, the paths it wrote, the checks its verdict carried, and the

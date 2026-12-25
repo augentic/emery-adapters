@@ -87,7 +87,7 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 
 ### What a run does
 
-1. **Staging (`target/eval/<card>/<case>/`):** `<card>` is the UTC timestamp of the invocation. For each case, the runner copies the fixture files into a clean project directory (stripping `__pycache__`, virtual environments, tool caches, and `*.egg-info`), installs the required `.wasm` adapters into `~/.emery/adapters/` as `eval:<adapter>@<version>` (`eval_<adapter>@<version>.wasm`), and writes an `emery.toml` pointing to those `eval:` references.
+1. **Staging (`.emery/eval/<card>/<case>/`):** `<card>` is the UTC timestamp of the invocation. For each case, the runner copies the fixture files into a clean project directory (stripping `__pycache__`, virtual environments, tool caches, and `*.egg-info`), installs the required `.wasm` adapters into `~/.emery/adapters/` as `eval:<adapter>@<version>` (`eval_<adapter>@<version>.wasm`), and writes an `emery.toml` pointing to those `eval:` references.
 2. **Target per run:** Every `change` opens a change to a target, so before run `N` the runner writes a `[target]` table naming `run-N` and `eval:<target>@<version>` (`--target`, `node` by default) with no `repository`. Each run proposes for a new target of its own. `change` loads no target adapter, so its component is staged only under `--build`.
 3. **Execution:** Runs `emery change --config emery.toml` `EVAL_RUNS` times. Each run that opens a numbered change is reviewed through `emery show change <number> --format json`, saved as `run-N.review.json`, whose `revision` is the proposal a build names. Each requirement is graded with the citations the review lists for it, an addition's placeholder mapped to its permanent ID through `numbered`. A change the review cannot resolve is graded as the refusal it answers.
 4. **Failure handling:**
@@ -110,7 +110,7 @@ Recommended quick smoke-test subsets:
 
 Passing `--facts [case|adapter..]` stages the selected cases and invokes `emery change` with `CURSOR_API_KEY` removed (or `GENAI_ENDPOINT` pointed at a closed local port under `emery-dev`). The adapter parses the codebase, logs the deterministic survey facts it would send to the model (bootstrap, route registrations, decorators, exports, and manifests, or Markdown outlines for `documentation`), and exits immediately before spending any model turn.
 
-The extracted facts are printed to stdout and saved to `target/eval/facts/<case>/facts.md` (and to `run-N.facts.md` during full evaluation runs). Use `--facts` to author new `expected.toml` files or verify parser and keep-list changes in seconds.
+The extracted facts are printed to stdout and saved to `.emery/eval/facts/<case>/facts.md` (and to `run-N.facts.md` during full evaluation runs). Use `--facts` to author new `expected.toml` files or verify parser and keep-list changes in seconds.
 
 ---
 
@@ -122,7 +122,7 @@ Passing `--build [--target <node|omnia>] [case|adapter..]` extends each run whos
 
 1. **Isolated target per run:** Run `N` proposes for its own new target `run-N`, so its build starts from an empty tree.
 2. **Build (`emery build`):** `emery build --change <number> --proposal <id> --config emery.toml`, the ID the review's `revision`, cuts a working copy beneath `.emery/vcs/worktrees/` at the first commit `emery change` made in the target's repository, `.emery/vcs/repos/run-N`, and runs `Task::Init` there (scaffolding the root manifests or the [`omnia-template`](https://github.com/augentic/omnia-exemplar) guest workspace), then one build turn over the proposal's whole assignment. The engine commits what the turn left, with the proposed specification under `spec/`, as the candidate, and verifies a clean copy of it under the verify turn, one check per obligation. Logs are saved to `run-N.build.stdout` and `run-N.build.stderr`.
-3. **What stands after:** A build whose verdict passes publishes the candidate to the result branch `emery/run-N` in `.emery/vcs/repos/run-N`, which the envelope names as `repository`, and removes only its working copies. A failed verification publishes nothing; its failure envelope names the candidate, its repository, and any working copy left for inspection.
+3. **What stands after:** A build whose verdict passes publishes the candidate to the result branch `emery/run-N` in `.emery/vcs/repos/run-N`, which the envelope names as `repository`, and removes only its working copies. A failed verification publishes nothing; its failure envelope names the candidate, its repository, and any working copy left for inspection. Once the runner has read the build and its host checks, it deletes the `target` folder of each working copy under the case's `.emery/vcs/worktrees/` and keeps every other file in them.
 
 ### Toolchain requirements and worker grants
 
@@ -150,7 +150,7 @@ EVAL_RUNS=1 cargo run -p evals -- --build --target omnia express-orders
 Because `covered` record IDs and the verdict's checks are reported by the model's turns, the runner reads the build back from three sources:
 
 1. **CLI envelope and logs:** Reads `run-N.build.stdout` (the candidate, the records `covered` and `uncovered`, the paths `written`, and the verdict's `checks`) or the failure envelope, and the backend `completion` and `responded` trace lines (counting `write_files` calls, rewrites, empty writes, shrinking writes, `edit_files` calls, refused calls, and shell time per completion).
-2. **Independent host toolchain checks,** over the candidate exported to `run-N.fidelity/`, where one still stands:
+2. **Independent host toolchain checks,** over the candidate exported to `run-N.fidelity/`, where one still stands. Each command builds in a folder of that export's own under the checkout's `target/eval/exports/`, removed with the export once the checks are read:
    - For `node`: Runs `npm install`, `npx tsc --noEmit`, and `node --test --test-force-exit --test-timeout=5000 --test-reporter=tap 'test/**/*.test.ts'`.
    - For `omnia`: Runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `cargo build --target wasm32-wasip3`.
 3. **Layout and wiring audit,** over the same export:
@@ -196,7 +196,7 @@ names = ["REQ-001"]                                        # the refusal names o
 
 Each amendment is opened as a numbered change and reviewed once. Each variant builds an independent copy of that proposal on each of `EVAL_RUNS` repetitions (3 by default). This separates variation in the build from variation in the specification:
 
-1. **The first amendment.** The runner seeds a project under `target/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` are committed as the seed. That `emery.toml` names the target and, for the second amendment, a `[[source]]` of `source`'s adapter with no input. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery change --config .scratch/changes/first.toml` there, then `emery show change <number>` for the change it opened. Each run then copies that project whole, Git and engine state included, the change store among it, to `control-<n>/` and `<arm>-<n>/`, and runs `emery build --change <number> --proposal <id>`, the ID the review's `revision`.
+1. **The first amendment.** The runner seeds a project under `.emery/eval/<card>/<case>/proposal/` whose checkout is the target (`repository = "."`). The journey's `target` tree and an `emery.toml` are committed as the seed. That `emery.toml` names the target and, for the second amendment, a `[[source]]` of `source`'s adapter with no input. The case's `[[source]]` entries become `.scratch/changes/first.toml`, which the seed's `.gitignore` keeps out. The runner runs `emery change --config .scratch/changes/first.toml` there, then `emery show change <number>` for the change it opened. Each run then copies that project whole, Git and engine state included, the change store among it, to `control-<n>/` and `<arm>-<n>/`, and runs `emery build --change <number> --proposal <id>`, the ID the review's `revision`.
 2. **The second amendment.** The runner copies the first `control-<n>` that published to `second/` and runs `emery change -d <source>=<intent>` there, from the first result, then reviews the change it opened. Each run copies that proposal to `<arm>-<n>/` for `second.arm` and builds it. In the same project, the shipped adapter then builds the same change and proposal again (the retry), which publishes since the failed verification left the change open, and, where the retry published, once more (the rerun), which finds the change completed and its delivery on the result branch. The rerun runs with no backend key, so a build it should not dispatch fails at its first turn.
 
 The control and retry use the shipped component (`EMERY_NODE_WASM`). Each experimental variant (arm) uses `node` rebuilt with its `instruction` appended to `adapters/node/prose/build.md`. The runner builds it from a snapshot of this tree, uncommitted changes included, in a detached worktree under `target/eval/arms/`. The verify turn can read `build.md` through its reference tools.
@@ -300,7 +300,9 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 cargo run -p evals -- --oracle 2026-11-07T06-05-54Z express-orders
 ```
 
-`--oracle` needs a candidate its repository still holds (the published result of a passing build, or the candidate a failed verification names; see [How `--build` stages and runs](#how---build-stages-and-runs)). It exports that candidate to `run-1.oracle/` (keeping the directory so subsequent runs reuse the compiled `target/` cache and finish in seconds) and writes `run-1.oracle.md` and `run-1.oracle.log`. You can edit files inside `run-1.oracle/` to test manual fixes against the oracle; delete `run-1.oracle/` to force a fresh export of the candidate. Every toolchain command the runner puts over an exported tree builds into that tree's own `target/` whatever `CARGO_TARGET_DIR` the environment names, since an export carries its commit's timestamps and a shared target directory would answer an earlier export's artefacts as fresh.
+`--oracle` needs a candidate its repository still holds (the published result of a passing build, or the candidate a failed verification names; see [How `--build` stages and runs](#how---build-stages-and-runs)). It exports that candidate to `run-1.oracle/` under the card's results in `.emery/eval/` and writes `run-1.oracle.md` and `run-1.oracle.log`. The export is a result: it stays, so you can edit files inside it to test manual fixes against the oracle, and deleting `target/` leaves your edits in place. Delete `run-1.oracle/` to force a fresh export of the candidate.
+
+Every toolchain command the runner puts over an exported tree builds in a folder of that export's own under the checkout's `target/eval/exports/`, whatever `CARGO_TARGET_DIR` the environment names. An export carries its commit's timestamps, so a build folder two exports used would answer the earlier export's compiled files as fresh. While the folder stands, a repeated `--oracle` finishes in seconds. Once `target/` is deleted, the next run rebuilds from scratch and gives the same result.
 
 ---
 
@@ -388,6 +390,8 @@ pkill -f 'ollama serve'
 
 Never implement an experimental prompt or survey change behind a Cargo feature flag (`make test` runs `--all-features`, while `crates/test-programs` precompiles Wasm components with default features). Instead, build experimental arms from a detached Git worktree into `target/eval/arms/<arm>/`:
 
+The components are build output, so they stay under `target/`. The arm's checkout builds into its own `target/`:
+
 ```bash
 mkdir -p target/eval/arms/{control,subjects}
 cargo build -p emery-documentation --target wasm32-wasip3 --release
@@ -395,9 +399,8 @@ cp target/wasm32-wasip3/release/emery_documentation.wasm target/eval/arms/contro
 
 git worktree add --detach ../emery-adapters-arm HEAD
 # Make experimental edits in ../emery-adapters-arm, then build:
-cargo build --manifest-path ../emery-adapters-arm/Cargo.toml -p emery-documentation --target wasm32-wasip3 --release \
-  --target-dir /tmp/emery-adapters-arm-target
-cp /tmp/emery-adapters-arm-target/wasm32-wasip3/release/emery_documentation.wasm target/eval/arms/subjects/
+cargo build --manifest-path ../emery-adapters-arm/Cargo.toml -p emery-documentation --target wasm32-wasip3 --release
+cp ../emery-adapters-arm/target/wasm32-wasip3/release/emery_documentation.wasm target/eval/arms/subjects/
 
 EMERY_DOCUMENTATION_WASM=target/eval/arms/subjects/emery_documentation.wasm cargo run -p evals -- orders-doc cross-cut
 git worktree remove --force ../emery-adapters-arm
@@ -487,7 +490,7 @@ curl -sL https://github.com/HackSoftware/Django-Styleguide-Example/archive/a70ef
 
 ## Reading a scorecard
 
-Each run writes a Markdown scorecard to `target/eval/<card>.md` and per-run artifacts under `target/eval/<card>/<case>/`.
+Each run writes a Markdown scorecard to `.emery/eval/<card>.md` and per-run artifacts under `.emery/eval/<card>/<case>/`.
 
 ### Specification metrics
 
@@ -530,7 +533,16 @@ Below the summary tables, the scorecard lists:
 
 ## The record
 
-`target/` is gitignored and cleaned up by `make sweep` after one week. Permanent experimental records live under [`evals/cards/`](cards/):
+The runner writes every result under `.emery/eval/`: staged cases, exported trees and your edits to them, logs, reports, and scorecards. It is gitignored and local to the checkout, and goes when the checkout goes. `target/` holds only disposable build files, which Cargo can rebuild: delete it at any time and no result is lost. Permanent experimental records live under [`evals/cards/`](cards/):
 
 - [`cards/README.md`](cards/README.md) defines the evaluation protocol, decision rules, and an index of all completed rounds with the Git commit SHA where each scorecard was recorded.
 - `cards/<programme>.md` records the hypotheses, pre-registered decision rules, and scorecard tables for each evaluation programme.
+
+### Moving off the earlier layout (maintainer only)
+
+Before results moved to `.emery/eval/`, the runner and the pilots wrote them under `target/`, and every Delta checkout linked its `target` to the main checkout's. An agent neither moves nor deletes any of these files. The maintainer cleans the main checkout once, in this order:
+
+1. **Check two whole copies of this repository for uncommitted work.** They sit at `target/i269b/checkout` and `target/i269b/integrate`. This repository keeps source in directories named `target` (`tests/target/` and `evals/cases/order-export/target/`), so save anything needed from these copies before deleting anything under `target/`.
+2. **In a Delta checkout whose `target` is still a link**, remove the link only, never what it points to: `test -L target && unlink target`.
+3. **Delete the build folders.** Cargo marks the root of every build directory it creates with a `CACHEDIR.TAG` file, and a source directory never holds one. `find target -mindepth 2 -name CACHEDIR.TAG` lists the nested build folders, each the directory holding the file. Delete those, plus the top level's own Cargo folders, such as `debug/`, `release/`, `wasm32-wasip3/` and `wasm32-fixtures/`. They held 366 of the 380 GiB on 25 December 2026. Deleting them loses no result, so nothing has to move first.
+4. **Move the results that remain.** Move them from `target/eval/`, `target/pilot-262/` and `target/i269b/` to `.emery/eval/`. The toolchain clones beside them (about 12 GiB) are copies and may go. Remove the two repository copies once step 1 has saved what they held.

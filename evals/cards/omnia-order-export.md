@@ -589,13 +589,13 @@ That is recorded in `fill-1-completed.json`, and it gave the intent quoted [abov
 
 ### Reproducing round 5
 
-These are round 5's commands, rewritten for the published `pilot` function in place of the private launcher. The flow is the same; the launcher differs only in how the environment reaches Emery. Run the steps in order, in one `/bin/sh` session started with `set -e`, from an `emery-adapters` checkout at `77445484`.
+These are round 5's commands, rewritten for the published `pilot` function in place of the private launcher. The flow is the same; the launcher differs only in how the environment reaches Emery. Run the steps in order, in one `/bin/sh` session started with `set -e`, from an `emery-adapters` checkout that includes augentic/emery-adapters#300. Step 1 archives the round's own adapter sources at `77445484`. The probe comes from the checkout. Its `manifest.toml` and `tests/probe.rs` are unchanged since `77445484`, and the checkout's `Cargo.lock` only adds packages since then, so the probe builds the same versions. Its `run.sh` differs only in where it builds.
 
 **Stopping.** A command that exits with an unexpected status, or a check that prints `STOP:`, ends the session under `set -e`. That is the round's stop. Do not rerun. Record the failing command, its exit code and its log, which stays in `$R/logs/`. Each step also has a human gate, written as *Continue only if …*. Stop there in the same way if it does not hold.
 
 **The key.** Steps 1 to 3 run without the key, and the session starts with it unset. Export it from the operator's secret store only at step 4. Never type it or pass it as an argument.
 
-**Where the run lives.** The run root is `.emery/pilot-262/r5-<UTC stamp>/` in the checkout. Like the base recipe's root, it is gitignored, and neither `cargo clean` nor `make sweep` touches it. Round 5 itself ran under `target/`, as [above](#what-round-5-changed). Nothing removes the run root by design, but it is one local folder. Copy it somewhere durable once the round ends, as round 5's evidence bundle was, and before the checkout is removed.
+**Where the run lives.** The run root is `.emery/pilot-262/r5-<UTC stamp>/` in the checkout. Like the base recipe's root, it is gitignored, and deleting `target/` never touches it. The builds go under the checkout's `target/pilot-262/` and the probe's under `target/eval/probes/`, so the run root holds results alone. Round 5 itself ran under `target/`, as [above](#what-round-5-changed). Nothing removes the run root by design, but it is one local folder. Copy it somewhere durable once the round ends, as round 5's evidence bundle was, and before the checkout is removed.
 
 **1. Sources and builds** (no key). Round 5's evidence records the build outputs but not the exact build command lines. These are the documented builds:
 
@@ -603,20 +603,23 @@ These are round 5's commands, rewritten for the published `pilot` function in pl
 set -e
 unset CURSOR_API_KEY
 R="$PWD/.emery/pilot-262/r5-$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+T="$PWD/target/pilot-262"
 mkdir -p "$R/src/emery" "$R/src/adapters" "$R/logs" "$R/probe" "$R/equipment" "$R/home/.emery/adapters"
 git -C /absolute/path/to/emery archive f78171194e75dddb2de75aefa9a52c489b4fed65 | tar -x -C "$R/src/emery"
 git archive 77445484d556ce5e0263051e6251c0efd74e22bc | tar -x -C "$R/src/adapters"
 cp -R "$R/src/adapters" "$R/src/arm"
 { cat "$R/src/adapters/adapters/omnia/prose/build.md"; printf '\n'; cat "$R/src/adapters/evals/cases/order-export/arms/csv-live.md"; } > "$R/src/arm/adapters/omnia/prose/build.md"
-(cd "$R/src/emery" && cargo build --locked --release --target-dir "$R/out/emery-target")
-(cd "$R/src/adapters" && cargo build --locked --release --target wasm32-wasip3 -p emery-intent -p emery-documentation -p emery-omnia --target-dir "$R/out/adapters-target")
-(cd "$R/src/arm" && cargo build --locked --release --target wasm32-wasip3 -p emery-omnia --target-dir "$R/out/arm-target")
+(cd "$R/src/emery" && cargo build --locked --release --target-dir "$T/emery-target")
+(cd "$R/src/adapters" && cargo build --locked --release --target wasm32-wasip3 -p emery-intent -p emery-documentation -p emery-omnia --target-dir "$T/adapters-target")
+(cd "$R/src/arm" && cargo build --locked --release --target wasm32-wasip3 -p emery-omnia --target-dir "$T/arm-target")
 W=wasm32-wasip3/release
-cp "$R/out/adapters-target/$W/emery_intent.wasm" "$R/home/.emery/adapters/p262_intent@0.12.0.wasm"
-cp "$R/out/adapters-target/$W/emery_documentation.wasm" "$R/home/.emery/adapters/p262_documentation@0.12.0.wasm"
-cp "$R/out/adapters-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0.wasm"
-cp "$R/out/arm-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0-csv-live.wasm"
-EMERY="$R/out/emery-target/release/emery"
+cp "$T/adapters-target/$W/emery_intent.wasm" "$R/home/.emery/adapters/p262_intent@0.12.0.wasm"
+cp "$T/adapters-target/$W/emery_documentation.wasm" "$R/home/.emery/adapters/p262_documentation@0.12.0.wasm"
+cp "$T/adapters-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0.wasm"
+cp "$T/arm-target/$W/emery_omnia.wasm" "$R/home/.emery/adapters/p262_omnia@0.12.0-csv-live.wasm"
+mkdir -p "$R/bin"
+cp "$T/emery-target/release/emery" "$R/bin/emery"
+EMERY="$R/bin/emery"
 shasum -a 256 "$R/src/arm/adapters/omnia/prose/build.md" "$EMERY" "$R/home/.emery/adapters/"*
 ```
 
@@ -634,7 +637,6 @@ shasum -a 256 "$R/src/arm/adapters/omnia/prose/build.md" "$EMERY" "$R/home/.emer
 ```sh
 P="$R/project"; N="$R/negative"; REPO=.emery/vcs/repos/orders
 PR="$PWD/evals/probes/omnia-order-export/run.sh"
-export PROBE_TARGET_DIR="$R/probe-target"
 stop() { echo "STOP: $*" >&2; return 1; }
 expect() { # expect <status> <command...>: stop unless the command exits with <status>
   want=$1; shift

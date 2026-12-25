@@ -1,9 +1,9 @@
 //! Live evaluation runner for shipped source and target adapters.
 //!
-//! Stages cases from `evals/cases/` under `target/eval/<card>/`, opens a
+//! Stages cases from `evals/cases/` under `.emery/eval/<card>/`, opens a
 //! change with `emery change`, reviews it with `emery show change`, on
 //! `--build` runs `emery build` of the reviewed proposal, and writes the
-//! graded scorecard to `target/eval/<card>.md`. See `evals/README.md` for
+//! graded scorecard to `.emery/eval/<card>.md`. See `evals/README.md` for
 //! flags.
 
 #![expect(
@@ -38,6 +38,11 @@ use self::grade::{Attempt, Report, grade};
 use self::reference::Reference;
 use self::run::{Run, facts, run};
 use self::stage::stage;
+
+// Where every result is written, beneath the repository root: staged cases,
+// exported trees, logs, and scorecards. It is never under `target/`, which
+// holds only what Cargo can rebuild and may be deleted at any time.
+const RESULTS: &str = ".emery/eval";
 
 const LADDER: &str = "600/120,1200/240,2400/480";
 // A build's turn writes the whole assignment and repairs its findings, so it
@@ -365,7 +370,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
     if cases.is_empty() {
         return Err(format!("no case under `{CASES}` matches").into());
     }
-    let eval_dir = root.join("target/eval");
+    let eval_dir = root.join(RESULTS);
 
     // the oracle alone needs no binary, no component, and no model
     if let Some(card) = &args.oracle {
@@ -376,7 +381,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             };
             let project = eval_dir.join(card).join(&case.name);
-            let (file, text) = self::oracle(&project, &reference)?;
+            let (file, text) = self::oracle(root, &project, &reference)?;
             print!("{text}");
             eprintln!("eval: `{}` oracle at {}", case.name, file.display());
         }
@@ -401,19 +406,28 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    evaluate(&settings, &journeys, &cases)
+}
+
+// Runs and grades every journey and case under one card named for the clock,
+// and writes its scorecard, each beneath the results root.
+fn evaluate(
+    settings: &Settings, journeys: &[Case], cases: &[Case],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let eval_dir = settings.root.join(RESULTS);
     let started = now();
     let card_name = started.replace(':', "-");
     let mut journeys_text = String::new();
-    for case in &journeys {
-        journeys_text.push_str(&journey::journey(&eval_dir.join(&card_name), &settings, case)?);
+    for case in journeys {
+        journeys_text.push_str(&journey::journey(&eval_dir.join(&card_name), settings, case)?);
     }
 
     // run and grade every case, each run climbing the ladder while the cap
     // is what fails it
     let mut reports = Vec::with_capacity(cases.len());
-    for case in &cases {
+    for case in cases {
         eprintln!("eval: case `{}`", case.name);
-        let project = stage(&eval_dir.join(&card_name), case, &settings)?;
+        let project = stage(&eval_dir.join(&card_name), case, settings)?;
         let mut runs = Vec::with_capacity(settings.runs);
 
         for n in 1..=settings.runs {
@@ -422,7 +436,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
             for (index, rung) in settings.ladder.iter().enumerate() {
                 eprintln!("eval: `{}` run {n} at {rung}", case.name);
                 let tag = tag(n, index, *rung);
-                let run = attempt(&project, &settings, case, n, *rung, &tag)?;
+                let run = attempt(&project, settings, case, n, *rung, &tag)?;
                 eprintln!("eval: `{}` run {n} at {rung} {}", case.name, run.summary());
                 let climb = run.starved() && index + 1 < settings.ladder.len();
                 attempts.push(Attempt {
@@ -441,7 +455,7 @@ fn eval() -> Result<(), Box<dyn std::error::Error>> {
         reports.push(Report { case, runs });
     }
 
-    write_scorecard(&eval_dir, &settings, &reports, &journeys_text, &started, &card_name)
+    write_scorecard(&eval_dir, settings, &reports, &journeys_text, &started, &card_name)
 }
 
 // What the command line asks for: the cases or adapters named, and the
@@ -605,6 +619,7 @@ fn write_scorecard(
         card.push_str(journeys);
     }
     let out = eval_dir.join(format!("{card_name}.md"));
+    fs::create_dir_all(eval_dir)?;
     fs::write(&out, &card)?;
     print!("{card}");
     eprintln!("eval: scorecard at {}", out.display());

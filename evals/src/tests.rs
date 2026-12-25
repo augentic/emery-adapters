@@ -5,18 +5,19 @@ mod grade;
 mod reference;
 mod run;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::build::{Build, failure};
-use crate::case::Expected;
+use crate::case::{Case, Expected};
 use crate::fidelity::Target;
 use crate::run::{Run, accepted, completions, surveyed, unreached};
-use crate::{Args, BUILD_RUNG, LADDER, Rung, tag};
+use crate::{Args, BUILD_RUNG, Backend, LADDER, Rung, Settings, evaluate, tag};
 
 const RUNG: Rung = Rung {
     timeout: 600,
@@ -165,6 +166,77 @@ pub fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
         fs::write(path, text).unwrap();
     }
     root
+}
+
+// An executable `/bin/sh` script at `path` running `body`.
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    let mut permissions = fs::metadata(path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+// One run of each case under `root`, through the scripted `emery` there and
+// the components `wasm` names.
+fn settings(root: &Path, wasm: BTreeMap<String, PathBuf>) -> Settings {
+    Settings {
+        root: root.to_owned(),
+        emery: root.join("emery"),
+        store: root.join("store"),
+        wasm,
+        target: Target::Node,
+        build: false,
+        runs: 1,
+        ladder: vec![RUNG],
+        build_rung: RUNG,
+        backend: Backend::Cursor,
+        model: "scripted".to_owned(),
+        rust_log: None,
+        knobs: Vec::new(),
+    }
+}
+
+// A crate of one binary at `dir` that prints `says`, a workspace of its own.
+fn binary_crate(dir: &Path, says: &str) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"says\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), format!("fn main() {{\n    println!(\"{says}\");\n}}\n"))
+        .unwrap();
+}
+
+// `target/` may be deleted at any time, so nothing a run keeps may be there.
+#[test]
+fn results_root() {
+    let root = scratch("results-root", &[("intent.wasm", "")]);
+    script(&root.join("emery"), "exit 0");
+    let settings =
+        settings(&root, BTreeMap::from([("intent".to_owned(), root.join("intent.wasm"))]));
+    let brief = Case {
+        name: "brief".to_owned(),
+        expected: case("[[source]]\nadapter = \"intent\"\ndescription = \"d\"\n").unwrap(),
+    };
+
+    evaluate(&settings, &[], &[brief]).unwrap();
+
+    let results = root.join(".emery/eval");
+    let cards: Vec<PathBuf> = fs::read_dir(&results)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .collect();
+    let [card] = cards.as_slice() else { panic!("one scorecard: {cards:?}") };
+    let name = card.file_stem().unwrap().to_str().unwrap();
+    let text = fs::read_to_string(card).unwrap();
+    assert!(text.contains(&format!("runs under `.emery/eval/{name}/`")), "{text}");
+    let project = results.join(name).join("brief");
+    assert!(project.join("emery.toml").is_file());
+    assert!(project.join("run-1.stderr").is_file());
+    assert!(!root.join("target").exists(), "nothing written under `target/`");
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn spec(requirements: &Value) -> Value {
