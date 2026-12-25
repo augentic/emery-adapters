@@ -554,6 +554,49 @@ async fn recorded_examples() {
     );
 }
 
+// The lean build settings ride in the grant, so no command's words or
+// transcript change.
+#[tokio::test]
+async fn lean_commands() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    assignment.specification.contracts.push(recorded_example("CON-002", "REQ-001", READ_EXAMPLE));
+    assignment.operations.push(Operation::Add {
+        id: "CON-002".to_owned(),
+    });
+    let observed = r#"{"observed": {"response": {"status": 200, "headers": {}, "body": {"id": "42", "itemCount": 2}}, "records": [{"store": "orders", "key": "42", "value": {"id": "42", "items": 2}}]}}"#;
+    let toolchain = replayed(&project, &assignment, &[observed.to_owned()]);
+    let model = ScriptedModel::default();
+
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("the verdict is an answer");
+
+    let ran = toolchain.ran();
+    assert_eq!(ran.len(), 7, "the loop, the probe, the test file, the driver and one replay ran");
+    for ran in &ran {
+        let (_, _, env) = &ran.grant;
+        for lean in [("CARGO_INCREMENTAL", "0"), ("CARGO_PROFILE_DEV_DEBUG", "0")] {
+            assert!(
+                env.iter().any(|(name, value)| (name.as_str(), value.as_str()) == lean),
+                "`{}` runs with `{}={}`: {env:?}",
+                ran.argv.join(" "),
+                lean.0,
+                lean.1
+            );
+        }
+    }
+    assert_eq!(verdict.unmet(&assignment), Vec::<String>::new(), "the verdict passes");
+    for check in &verdict.checks {
+        assert!(
+            check.command.starts_with("cargo "),
+            "the check names the command as it was spelled: {}",
+            check.command
+        );
+    }
+}
+
 // A kept requirement's request and message examples whose replay cannot
 // run: no guest was built, the driver did not build, the request's run
 // failed and the message was not handled, or the driver answered no
