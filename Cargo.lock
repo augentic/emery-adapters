@@ -2528,7 +2528,7 @@ dependencies = [
 [[package]]
 name = "omnia-template"
 version = "0.2.0"
-source = "git+https://github.com/augentic/omnia-exemplar#936b9777ef17cd212cfd1a3ad3de8ddf8e7db922"
+source = "git+https://github.com/augentic/omnia-exemplar#7b682f51a8e5c2baa1e234e3e060f4b91283af32"
 
 [[package]]
 name = "omnia-test"
