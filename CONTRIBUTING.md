@@ -237,7 +237,9 @@ Target all pull requests at the `main` branch:
 3. Run `make ci` and confirm that all checks pass.
 4. Ensure every commit carries a `Signed-off-by:` DCO line.
 
-Every pull request requires at least one maintainer review and passing CI. Include tests at the public boundary for any behavioral change:
+Every pull request needs passing CI and an approval under the [PR approval rules](GOVERNANCE.md#approving-and-merging-prs) before merge. On eligible PRs to `main`, Claude can submit the approving review. If the PR touches any sensitive file, ask a maintainer who did not author the change to approve it.
+
+Include tests at the public boundary for any behavioral change:
 
 - Adapter behavior scenarios belong under `tests/source/` (`tests/source.rs`) or `tests/target/` (`tests/target.rs`), driving the precompiled components over `omnia_test::host`.
 - End-to-end component smoke checks and WIT boundary checks belong in `tests/component.rs` or `tests/probe.rs`, and prompt corpus checks in `tests/prose.rs`.
