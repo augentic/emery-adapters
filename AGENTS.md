@@ -2,6 +2,8 @@
 
 Emery's first-party **source adapters** and **target adapters**. Each `adapters/<kind>` is one crate shipping as one WebAssembly component exporting one world of the `emery:adapter` WIT package: `source-adapter` (`metadata`, `extract(SourceInput) -> Evidence`) or `target-adapter` (`metadata` (the worker grants), `run(task)` over `init` / `build(assignment)` / `verify(assignment)`). `emery:<kind>` is crate `emery-<kind>` under `adapters/<kind>`; the tracing target and the wasm artifact are that name with the hyphen as an underscore (`emery_typescript`). The contract, vocabulary, and coding standards are the engine repository's ([`augentic/emery` AGENTS.md](https://github.com/augentic/emery/blob/main/AGENTS.md)); this repository owns extraction and build behaviour and prose. The v1 tree is archived at git tag `v1`.
 
+Pages that state behaviour: `README.md`, the crate docs (`//!`) of each adapter under `adapters/`, and `evals/README.md`.
+
 ## Git
 
 During implementation, leave changes uncommitted. A maintainer's invocation of `/merge` (including the **Merge Changes** action) is explicit authorization for that session and the work identified by the thread. No separate confirmation is required. Follow the merge runbook to sign and sign off the intended commits, push the topic branch, open or update its pull request, and push in-scope CI or review fixes to that same branch.
