@@ -215,9 +215,11 @@ struct Replies {
 }
 
 // A recorded reply, built once into the response every matching request gets.
+// Its URL is parsed, so a request matches any spelling `http::Uri` holds
+// equal: an empty path as `/`, the scheme and host in any case.
 struct Canned {
     method: String,
-    url: String,
+    uri: http::Uri,
     status: http::StatusCode,
     headers: http::HeaderMap,
     body: Bytes,
@@ -238,13 +240,14 @@ impl Upstream {
         let recorded = recorded
             .into_iter()
             .map(|reply| {
-                let response = reply.response.http().with_context(|| {
-                    format!("the reply to `{} {}` cannot be sent", reply.method, reply.url)
-                })?;
+                let cannot =
+                    || format!("the reply to `{} {}` cannot be sent", reply.method, reply.url);
+                let uri = reply.url.parse::<http::Uri>().with_context(cannot)?;
+                let response = reply.response.http().with_context(cannot)?;
                 let (parts, body) = response.into_parts();
                 Ok(Canned {
                     method: reply.method,
-                    url: reply.url,
+                    uri,
                     status: parts.status,
                     headers: parts.headers,
                     body,
@@ -292,7 +295,10 @@ impl WasiHttpHooks for Replies {
     {
         let method = request.method().as_str();
         let url = request.uri().to_string();
-        let canned = self.recorded.iter().find(|canned| canned.method == method && canned.url == url);
+        let canned = self
+            .recorded
+            .iter()
+            .find(|canned| canned.method == method && canned.uri == *request.uri());
         let called = format!("{method} {url}");
         self.sent.lock().expect("upstream lock").push(Sent {
             request: called.clone(),
