@@ -233,9 +233,17 @@ struct Sent {
 
 type Settled = Box<dyn Future<Output = Result<(), ErrorCode>> + Send>;
 
+impl Canned {
+    fn answers(&self, method: &str, uri: &http::Uri) -> bool {
+        self.method == method && self.uri == *uri
+    }
+}
+
 impl Upstream {
     // A reply that cannot be built as a response is refused here, before the
     // guest runs, so it can never stand behind a fallback the guest answers.
+    // So is a second reply to a request already recorded, which would never
+    // be sent.
     fn new(recorded: Vec<Reply>) -> Result<Self> {
         let recorded = recorded
             .into_iter()
@@ -254,6 +262,11 @@ impl Upstream {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        for (at, canned) in recorded.iter().enumerate() {
+            if recorded[..at].iter().any(|earlier| earlier.answers(&canned.method, &canned.uri)) {
+                bail!("the example records two replies to `{} {}`", canned.method, canned.uri);
+            }
+        }
         Ok(Self {
             replies: Replies {
                 recorded: Arc::new(recorded),
@@ -295,10 +308,7 @@ impl WasiHttpHooks for Replies {
     {
         let method = request.method().as_str();
         let url = request.uri().to_string();
-        let canned = self
-            .recorded
-            .iter()
-            .find(|canned| canned.method == method && canned.uri == *request.uri());
+        let canned = self.recorded.iter().find(|canned| canned.answers(method, request.uri()));
         let called = format!("{method} {url}");
         self.sent.lock().expect("upstream lock").push(Sent {
             request: called.clone(),

@@ -22,7 +22,7 @@ Closed for this adapter:
 | `decision` | `decision` | Quote each design or product decision, technology prescription, choice of interface shape (field name or type, route, wire or file format, encoding), or replacement of a design choice verbatim. |
 | `retire` | `statement` | A passage that withdraws a behaviour — deprecates, removes, or states it no longer applies — its `id` the behaviour withdrawn, by role, and its `statement` the withdrawal as the passage states it. |
 | `contract` | `content`, `requirements` | A definition the docs spell out whole and require a replacement to honour exactly — a schema, a message's fields, a table of codes — copied verbatim into `content`, with the ids of the `requirement` claims it applies to. |
-| `excerpt` | (free-form) | A bounded prose passage worth carrying into synthesis verbatim when no finer-grained claim fits. |
+| `excerpt` | `excerpt` (free-form) | A bounded prose passage worth carrying into synthesis verbatim when no finer-grained claim fits. |
 
 Other claim kinds are out of scope for this adapter. Ids, `path` anchors, and the gate follow [claims.md](claims.md); derive each id from the docs' own noun phrases (`password-reset.expiry`).
 
@@ -74,7 +74,8 @@ Return one JSON object matching the claims schema the request carries:
     { "kind": "decision", "path": "<relative-path>#L<n>", "decision": "..." },
     { "kind": "retire", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<n>", "statement": "..." },
     { "kind": "requirement", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<n>", "statement": "<the behaviour kept>", "keep-only": true },
-    { "kind": "contract", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<start>-L<end>", "content": "<the definition, verbatim>", "requirements": ["<requirement-id>"] }
+    { "kind": "contract", "id": "<dotted-kebab-id>", "path": "<relative-path>#L<start>-L<end>", "content": "<the definition, verbatim>", "requirements": ["<requirement-id>"] },
+    { "kind": "excerpt", "path": "<relative-path>#L<start>-L<end>", "excerpt": "<the passage, verbatim>" }
   ]
 }
 ```
