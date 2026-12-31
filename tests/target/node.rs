@@ -402,8 +402,9 @@ async fn recorded_examples() {
 
 // Replays the layout cannot reach, or whose run answers no observation, are
 // skipped with their reason and leave the verdict unmet: an example seeding a
-// store, a message delivered, and a kept requirement's example whose tree
-// registers nothing on an application.
+// store, a message delivered, an example recording upstream replies beside a
+// seeded store, whose skip names the upstream replies, and a kept
+// requirement's example whose tree registers nothing on an application.
 #[tokio::test]
 async fn replay_unavailable() {
     let project = orders_tree(EXPORTS);
@@ -419,12 +420,13 @@ async fn replay_unavailable() {
         &[
             ("CON-012", "REQ-002", SEEDED_ORDERS),
             ("CON-013", "REQ-002", PLACED_MESSAGE),
+            ("CON-015", "REQ-002", UPSTREAM_ORDERS),
             ("CON-014", "REQ-003", DENIED),
         ],
     );
     let unregistered =
         r#"{"unavailable": "no module the entry exports registers on an application"}"#;
-    let denied = super::stimulus(&assignment.specification.contracts[2]);
+    let denied = super::stimulus(&assignment.specification.contracts[3]);
     let argv = replay_argv(&denied);
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let toolchain = passing(&project).answering(&argv, exit(0, unregistered, ""));
@@ -442,17 +444,19 @@ async fn replay_unavailable() {
         [
             ("CON-012", Status::Skipped, Provenance::Code),
             ("CON-013", Status::Skipped, Provenance::Code),
+            ("CON-015", Status::Skipped, Provenance::Code),
             ("CON-014", Status::Skipped, Provenance::Code),
         ]
     );
     for ((_, _, _, output), reason) in replayed.iter().zip([
         "the layout gives a replay no store to seed or read",
         "the layout gives a replay no consumer to deliver the example's message to",
+        "the layout gives a replay no way to answer the service's upstream requests",
         "no module the entry exports registers on an application",
     ]) {
         assert!(output.contains(reason), "the skip says `{reason}`: {output}");
     }
-    assert_eq!(verdict.unmet(&assignment).len(), 3, "each unrun replay is unmet");
+    assert_eq!(verdict.unmet(&assignment).len(), 4, "each unrun replay is unmet");
 }
 
 // A tree that does not compile fails each scenario and skips each replay
@@ -703,6 +707,10 @@ const SEEDED_ORDERS: &str = r#"{"given": {"records": [{"store": "orders", "key":
 
 const PLACED_MESSAGE: &str = r#"{"when": {"message": {"topic": "order-placed", "payload": {"id": "a"}}},
  "then": {"messages": []}}"#;
+
+const UPSTREAM_ORDERS: &str = r#"{"given": {"records": [{"store": "operators", "key": "ada", "value": true}], "http": [{"method": "GET", "url": "https://orders.example.test/visible/ada", "response": {"status": 200, "body": [{"id": "a"}]}}]},
+ "when": {"request": {"method": "GET", "path": "/orders/export/json", "headers": {"X-Operator": "ada"}}},
+ "then": {"response": {"status": 200, "body": {"orders": [{"id": "a"}], "orderCount": 1}}}}"#;
 
 const DENIED: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
  "then": {"response": {"status": 403, "body": null}}}"#;
