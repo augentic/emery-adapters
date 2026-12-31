@@ -44,7 +44,7 @@ pub async fn replay(
     let mut decided = decided;
     for replay in replays {
         let id = replay.contract.id.as_str();
-        decided = match (&driver, reachable(&replay.example)) {
+        decided = match (reachable(&replay.example), &driver) {
             (Err(why), _) => decided.skipped(id, NOT_RUN, why),
             (Ok(()), Err(why)) => decided.skipped(id, NOT_RUN, why),
             (Ok(()), Ok(())) => {
@@ -59,10 +59,16 @@ pub async fn replay(
     decided
 }
 
-// Whether the layout reaches what `example` states: no store a replay could
-// seed or read, no consumer it could deliver to, and no sent message it could
-// capture.
+// Whether the layout reaches what `example` states: no upstream reply it
+// could answer with, no store a replay could seed or read, no consumer it
+// could deliver to, and no sent message it could capture. Upstream replies
+// come first, since Emery's reference requires the skip to say so.
 fn reachable(example: &Example) -> Result<(), String> {
+    if !example.given.http.is_empty() {
+        return Err("the layout gives a replay no way to answer the service's upstream \
+                    requests, and the example records upstream replies"
+            .to_owned());
+    }
     if !example.given.records.is_empty() || !example.then.records.is_empty() {
         return Err("the layout gives a replay no store to seed or read, and the example names \
                     records"

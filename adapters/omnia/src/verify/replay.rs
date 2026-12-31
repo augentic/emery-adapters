@@ -44,7 +44,7 @@ pub async fn replay(
         decided = match &driver {
             Err(why) => decided.skipped(id, NOT_RUN, why),
             Ok(wasm) => {
-                let (command, observed) = observe(ctx, wasm, &replay.example).await;
+                let (command, observed) = observe(ctx, root, id, wasm, &replay.example).await;
                 match observed {
                     Ok(observed) => decided.observed(id, command, observed),
                     Err(why) => decided.skipped(id, command, why),
@@ -95,9 +95,10 @@ async fn prepare(ctx: &VerifyContext, root: &Path) -> Result<(), String> {
 
 // Runs the driver over `example`'s state and stimulus, and the records and
 // messages it names, never what must follow: the command, then what
-// followed or why the replay could not run.
+// followed or why the replay could not run. The run's transcript, which
+// names each upstream request the guest sent, is kept as `replay-<id>`.
 async fn observe(
-    ctx: &VerifyContext, wasm: &str, example: &Example,
+    ctx: &VerifyContext, root: &Path, id: &str, wasm: &str, example: &Example,
 ) -> (String, Result<Observed, String>) {
     let read: Vec<_> = example
         .then
@@ -130,6 +131,7 @@ async fn observe(
         REPLAY,
     )
     .await;
+    ran.keep(root, &format!("replay-{id}"));
     let answer = answered(&ran, example);
     tracing::info!(command = %ran.command, observed = answer.is_ok(), "replayed an example");
     (ran.command, answer)

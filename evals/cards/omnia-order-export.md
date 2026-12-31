@@ -1197,6 +1197,63 @@ On both candidates the CSV assertion failed and the other three held. The final 
   - *Not measured:* the maintainer's minutes on the authorisation and the exception are `[unknown]`. No estimate is given in their place.
 - **Equipment:** the machine listed under [prerequisites](#prerequisites).
 
+## Upstream replay under the real confined host
+
+This demonstration for [#303](https://github.com/augentic/emery-adapters/issues/303) ran no model and is not a round. It shows that the Omnia adapter's verification answers a candidate's upstream reads from the replies an example records, and that code decides each replay.
+
+**Inputs.**
+
+- One requirement, `REQ-001` (`orders.export`), with one scenario and a route contract, `CON-001`, fixing `GET /orders/export/json`.
+- Three recorded examples of it. Each uses the round 5 visible-orders URL and one of the two datasets:
+  - `CON-002`: `x-test-operator: owner`, the upstream replying `[{"id":"a"},{"id":"b"}]`, expecting `200` with those orders and `orderCount` 2.
+  - `CON-003`: `x-test-operator: other`, the upstream replying `[]`, expecting `200` with no orders and `orderCount` 0.
+  - `CON-004`: no operator and no recorded reply, expecting `403`.
+- The task file has SHA-256 `a363ca8d…e852`.
+
+**Revisions.**
+
+- emery-adapters `4fd66365` with the uncommitted #303 change.
+- Emery's code as merged in `59310ab8` (augentic/emery#729), reached through a local path patch to a checkout whose Rust code matched it.
+- Omnia 0.41 at `f63e9fea` for the adapter and the harness. The replay driver resolved Omnia's `main` inside the candidate, at `644cedd5`. The candidates build on Omnia 0.40, as the exemplar does.
+- The release `emery_omnia.wasm` had SHA-256 `7bd47af6…3ef4`.
+
+**Host.** A disposable harness linked the engine's real `emery:toolchain` runner and `omnia:mounts`. It lent the working copy as `workspace` from beneath the project's `.emery/vcs/worktrees/`, as `emery build` does, and scripted a model that must answer nothing. The harness is not checked in. The adapter's init and build laid the skeleton, and the candidates were filled by hand on three commits of one repository.
+
+| Candidate | Commit | What it does | Scenario test | `CON-002` | `CON-003` | `CON-004` | Unmet | Seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| correct | `b52465c9` | counts the visible orders | passed | passed | passed | passed | 0 | 436 |
+| wrong count | `184f87e3` | counts one order too many | passed | failed: `orderCount` 3 for 2 | failed: `orderCount` 1 for 0 | passed | 2 | 447 |
+| read before deny | `496ae839` | reads `/visible/<operator>`, or `/visible/anonymous` with none, then answers | passed | passed | passed | skipped: the guest sent `GET https://orders.example.test/visible/anonymous`, which the example records no reply to | 1 | 434 |
+
+**Commands.** The adapter ran each of these through the confined runner, in this order, and kept each transcript under the candidate's ignored `target/emery-verify/`. Each exited `0` on every candidate.
+
+1. `cargo clippy --workspace --all-targets -- -D warnings`
+2. `cargo test --workspace`
+3. `cargo build --target wasm32-wasip3`
+4. `cargo +nightly fmt --all -- --check`
+5. `cargo test -p orders --test orders`
+6. `cargo build --quiet --manifest-path target/emery-replay/Cargo.toml --target-dir target`, the replay driver
+7. `cargo run --quiet --manifest-path target/emery-replay/Cargo.toml --target-dir target -- target/wasm32-wasip3/debug/guest.wasm <stimulus>`, once per example
+
+**Upstream requests.** Each replay's transcript names every upstream request the guest sent.
+
+| Candidate | `CON-002` | `CON-003` | `CON-004` |
+| --- | --- | --- | --- |
+| correct | `GET …/visible/owner`, answered | `GET …/visible/other`, answered | none |
+| wrong count | `GET …/visible/owner`, answered | `GET …/visible/other`, answered | none |
+| read before deny | `GET …/visible/owner`, answered, twice | `GET …/visible/other`, answered, twice | `GET …/visible/anonymous`, no recorded reply |
+
+Every transcript's stderr also begins `failed to store: -50`, which the run did not explain.
+
+**An unsendable reply.** Run directly, outside the confined host, the same driver was handed the denial over the correct candidate's guest, with one recorded reply the guest never requests: `GET …/visible/other` carrying a header named `bad header`. It answered `unavailable`: "the reply to `GET https://orders.example.test/visible/other` cannot be sent: building the reply: invalid HTTP header name". The guest's `403` was never reached.
+
+- Every check was decided by code, and no model turn opened.
+- Each candidate's own test passed, including the two wrong ones.
+- Each run left the candidate's commit and tracked files unchanged.
+- The candidate reading before its denial still answered the expected `403`. Its replay was skipped, not failed. The verdict is unmet, so it would not publish.
+
+**What stays external.** The independent probe still checks exact call counts, CSV bodies, and that a denial reads nothing at all. A candidate that reads a recorded URL twice can pass its replay, as the read-before-deny candidate's `CON-002` and `CON-003` did.
+
 ## Findings across all rounds
 
 1. **The build turn need not compile what it writes.** Round 1's first attempt ran no shell and shipped a borrow error to verification. Rounds 2 and 3 compiled, and so did every round 5 build turn. The smallest repeatable adapter improvement is for the build loop to run `cargo check` on the touched stems before the turn may finish.

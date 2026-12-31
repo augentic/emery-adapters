@@ -554,6 +554,153 @@ async fn recorded_examples() {
     );
 }
 
+// The driver's answers are scripted here, since only the real confined host
+// runs it: the read before the denial stands for what the driver reports
+// when the guest sends a request no reply records.
+#[tokio::test]
+async fn upstream_replay() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    for (id, example) in
+        [("CON-002", OWNER_EXAMPLE), ("CON-003", OTHER_EXAMPLE), ("CON-004", DENIED_EXAMPLE)]
+    {
+        assignment.specification.contracts.push(recorded_example(id, "REQ-001", example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    let exported = |orders: &str, count: u32| {
+        format!(
+            r#"{{"observed": {{"response": {{"status": 200, "headers": {{"content-type": "application/json"}}, "body": {{"orders": {orders}, "orderCount": {count}}}}}}}}}"#
+        )
+    };
+    let denied = r#"{"observed": {"response": {"status": 403, "headers": {}}}}"#.to_owned();
+    let read = r#"{"unavailable": "the guest sent `GET https://orders.example.test/visible/anonymous`, which the example records no reply to"}"#.to_owned();
+    let two = r#"[{"id": "a"}, {"id": "b"}]"#;
+
+    // the candidate exports each operator's orders and reads nothing for a denial
+    let toolchain = replayed(&project, &assignment, &[exported(two, 2), exported("[]", 0), denied]);
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("the verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    assert_eq!(verdict.unmet(&assignment), Vec::<String>::new(), "the verdict passes");
+    assert_eq!(
+        replays(&verdict),
+        [
+            ("CON-002", Status::Passed, Provenance::Code, "observed as recorded"),
+            ("CON-003", Status::Passed, Provenance::Code, "observed as recorded"),
+            ("CON-004", Status::Passed, Provenance::Code, "observed as recorded"),
+        ]
+    );
+    let handed: Vec<String> = toolchain
+        .ran()
+        .iter()
+        .filter(|ran| runs_driver(&ran.argv))
+        .map(|ran| ran.argv.last().cloned().unwrap_or_default())
+        .collect();
+    let replies: Vec<serde_json::Value> = handed
+        .iter()
+        .map(|stimulus| {
+            let stimulus: serde_json::Value =
+                serde_json::from_str(stimulus).expect("the stimulus is JSON");
+            stimulus["given"]["http"].clone()
+        })
+        .collect();
+    assert_eq!(
+        replies,
+        [
+            serde_json::json!([{"method": "GET", "url": "https://orders.example.test/visible/owner",
+                "response": {"status": 200, "body": [{"id": "a"}, {"id": "b"}]}}]),
+            serde_json::json!([{"method": "GET", "url": "https://orders.example.test/visible/other",
+                "response": {"status": 200, "body": []}}]),
+            serde_json::Value::Null,
+        ],
+        "the driver is handed each example's replies"
+    );
+    assert!(
+        handed.iter().all(|stimulus| !stimulus.contains("orderCount")),
+        "what must follow never reaches the driver: {handed:?}"
+    );
+    let transcript = text(&project, "target/emery-verify/replay-CON-002.txt");
+    assert!(
+        transcript.contains("visible/owner") && transcript.contains("orderCount\": 2"),
+        "the replay's transcript is kept: {transcript}"
+    );
+
+    // the candidate counts one order too many, and reads before denying
+    let toolchain = replayed(&project, &assignment, &[exported(two, 3), exported("[]", 0), read]);
+    let model = ScriptedModel::default();
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    assert_eq!(
+        replays(&verdict),
+        [
+            (
+                "CON-002",
+                Status::Failed,
+                Provenance::Code,
+                r#"response body: expected {"orderCount":2,"orders":[{"id":"a"},{"id":"b"}]}, observed {"orderCount":3,"orders":[{"id":"a"},{"id":"b"}]}"#
+            ),
+            ("CON-003", Status::Passed, Provenance::Code, "observed as recorded"),
+            (
+                "CON-004",
+                Status::Skipped,
+                Provenance::Code,
+                "the guest sent `GET https://orders.example.test/visible/anonymous`, which the \
+                 example records no reply to"
+            ),
+        ]
+    );
+    assert_eq!(verdict.checks[0].status, Status::Passed, "the candidate's test still passes");
+    let unmet = verdict.unmet(&assignment);
+    assert!(
+        matches!(unmet.as_slice(), [count, read] if count.contains("CON-002") && read.contains("CON-004")),
+        "the wrong count and the read before the denial are unmet: {unmet:?}"
+    );
+}
+
+#[tokio::test]
+async fn upstream_unavailable() {
+    let project = replay_tree().await;
+    let mut assignment = uncontracted(omnia_work().assignment());
+    for (id, example) in [("CON-002", OWNER_EXAMPLE), ("CON-003", OTHER_EXAMPLE)] {
+        assignment.specification.contracts.push(recorded_example(id, "REQ-001", example));
+        assignment.operations.push(Operation::Add { id: id.to_owned() });
+    }
+    let toolchain = replayed_exits(&project, &assignment, &[(101, ""), (0, "replay: booted")]);
+    let model = ScriptedModel::default();
+
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("an unmet verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    let replayed = replays(&verdict);
+    assert_eq!(
+        replayed.iter().map(|(id, status, by, _)| (*id, *status, *by)).collect::<Vec<_>>(),
+        [
+            ("CON-002", Status::Skipped, Provenance::Code),
+            ("CON-003", Status::Skipped, Provenance::Code)
+        ]
+    );
+    for ((_, _, _, output), reason) in replayed
+        .iter()
+        .zip(["the replay did not run: exited 101", "the replay answered no observation"])
+    {
+        assert!(output.contains(reason), "the skip says `{reason}`: {output}");
+    }
+    assert_eq!(verdict.unmet(&assignment).len(), 2, "each unrun replay is unmet");
+    let runs = toolchain.ran().iter().filter(|ran| runs_driver(&ran.argv)).count();
+    assert_eq!(runs, 2, "each replay runs in its own process");
+}
+
 // The lean build settings ride in the grant, so no command's words or
 // transcript change.
 #[tokio::test]
@@ -1018,6 +1165,20 @@ const MISSING_EXAMPLE: &str = r#"{"when": {"request": {"method": "GET", "path": 
 const VOIDED_EXAMPLE: &str = r#"{"when": {"message": {"topic": "order-cancelled", "payload": {"id": "42"}}},
  "then": {"messages": [{"topic": "order-voided", "payload": {"id": "42"}}, {"topic": "order-audited", "payload": {"id": "42"}}]}}"#;
 
+// The owner's export, the upstream answering their two visible orders.
+const OWNER_EXAMPLE: &str = r#"{"given": {"http": [{"method": "GET", "url": "https://orders.example.test/visible/owner", "response": {"status": 200, "body": [{"id": "a"}, {"id": "b"}]}}]},
+ "when": {"request": {"method": "GET", "path": "/orders/export/json", "headers": {"x-test-operator": "owner"}}},
+ "then": {"response": {"status": 200, "body": {"orders": [{"id": "a"}, {"id": "b"}], "orderCount": 2}}}}"#;
+
+// The other operator's export, the upstream answering no orders.
+const OTHER_EXAMPLE: &str = r#"{"given": {"http": [{"method": "GET", "url": "https://orders.example.test/visible/other", "response": {"status": 200, "body": []}}]},
+ "when": {"request": {"method": "GET", "path": "/orders/export/json", "headers": {"x-test-operator": "other"}}},
+ "then": {"response": {"status": 200, "body": {"orders": [], "orderCount": 0}}}}"#;
+
+// An export with no operator, denied with no upstream reply recorded.
+const DENIED_EXAMPLE: &str = r#"{"when": {"request": {"method": "GET", "path": "/orders/export/json"}},
+ "then": {"response": {"status": 403}}}"#;
+
 // A cancellation delivered, after which no message is sent.
 const CANCELLED_EXAMPLE: &str = r#"{"when": {"message": {"topic": "order-cancelled", "payload": {"id": "42"}}},
  "then": {"messages": []}}"#;
@@ -1140,6 +1301,10 @@ fn replay_argv(contract: &emery_sdk::spec::Contract) -> Vec<String> {
     .into_iter()
     .chain([stimulus.to_string()])
     .collect()
+}
+
+fn runs_driver(argv: &[String]) -> bool {
+    matches!(argv.get(1..3), Some([program, verb]) if program == "cargo" && verb == "run")
 }
 
 // The loop over `project` passing and the driver building, then each of

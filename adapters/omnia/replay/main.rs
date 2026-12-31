@@ -8,15 +8,21 @@
 //! messages sent. What must follow never reaches it.
 //!
 //! It boots the guest over in-memory backends and recording doubles, seeds
-//! the records, sends the request or delivers the message, and prints one
-//! JSON line: `{"observed": ..}` or `{"unavailable": "<why>"}`.
+//! the records, answers the guest's upstream HTTP requests with the
+//! example's recorded replies alone, sends the request or delivers the
+//! message, and prints one JSON line: `{"observed": ..}` or
+//! `{"unavailable": "<why>"}`. No host is granted, so nothing reaches a
+//! network.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use bytes::Bytes;
+use http_body_util::{BodyExt as _, Full};
+use omnia::wasmtime::component::ResourceTable;
 use omnia::wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use omnia::{
     Connect as _, DeploymentBuilder, Grants, GuestEntry, HostCtx, LevelFilter, Manifest, Mode,
@@ -26,7 +32,10 @@ use omnia_test::host::{Backends, Sink, deliver, precompiled, send};
 use omnia_wasi_blobstore::WasiBlobStore;
 use omnia_wasi_config::{ConfigClient, WasiConfig};
 use omnia_wasi_docstore::WasiDocStore;
-use omnia_wasi_http::WasiHttp;
+use omnia_wasi_http::{
+    ErrorCode, HttpBorrow, RequestOptions, WasiBody, WasiHttp, WasiHttpCtx, WasiHttpCtxView,
+    WasiHttpHooks,
+};
 use omnia_wasi_identity::WasiIdentity;
 use omnia_wasi_keyvalue::{
     Bucket, ConnectOptions, FutureResult, KeyValueClient, KeyValueDefault, Lifetime, WasiKeyValue,
@@ -79,6 +88,26 @@ struct Stimulus {
 struct Given {
     #[serde(default)]
     records: Vec<Record>,
+    #[serde(default)]
+    http: Vec<Reply>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct Reply {
+    method: String,
+    url: String,
+    response: Answer,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct Answer {
+    status: u16,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "present")]
+    body: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +198,159 @@ impl Unset {
     }
 }
 
+// Outbound HTTP answered from the example's recorded replies alone. Every
+// request the guest sends is kept, answered or not, so a replay that saw one
+// no reply names is never counted as observed. Nothing is sent anywhere, so
+// no grant is read.
+#[derive(Clone)]
+struct Upstream {
+    replies: Replies,
+    ctx: WasiHttpCtx,
+}
+
+#[derive(Clone)]
+struct Replies {
+    recorded: Arc<Vec<Canned>>,
+    sent: Arc<Mutex<Vec<Sent>>>,
+}
+
+// A recorded reply, built once into the response every matching request gets.
+// Its URL is parsed, so a request matches any spelling `http::Uri` holds
+// equal: an empty path as `/`, the scheme and host in any case.
+struct Canned {
+    method: String,
+    uri: http::Uri,
+    status: http::StatusCode,
+    headers: http::HeaderMap,
+    body: Bytes,
+}
+
+// One request the guest sent, as `<METHOD> <url>`, and whether a reply answered it.
+struct Sent {
+    request: String,
+    answered: bool,
+}
+
+type Settled = Box<dyn Future<Output = Result<(), ErrorCode>> + Send>;
+
+impl Canned {
+    fn answers(&self, method: &str, uri: &http::Uri) -> bool {
+        self.method == method && self.uri == *uri
+    }
+}
+
+impl Upstream {
+    // A reply that cannot be built as a response is refused here, before the
+    // guest runs, so it can never stand behind a fallback the guest answers.
+    // So is a second reply to a request already recorded, which would never
+    // be sent.
+    fn new(recorded: Vec<Reply>) -> Result<Self> {
+        let recorded = recorded
+            .into_iter()
+            .map(|reply| {
+                let cannot =
+                    || format!("the reply to `{} {}` cannot be sent", reply.method, reply.url);
+                let uri = reply.url.parse::<http::Uri>().with_context(cannot)?;
+                let response = reply.response.http().with_context(cannot)?;
+                let (parts, body) = response.into_parts();
+                Ok(Canned {
+                    method: reply.method,
+                    uri,
+                    status: parts.status,
+                    headers: parts.headers,
+                    body,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (at, canned) in recorded.iter().enumerate() {
+            if recorded[..at].iter().any(|earlier| earlier.answers(&canned.method, &canned.uri)) {
+                bail!("the example records two replies to `{} {}`", canned.method, canned.uri);
+            }
+        }
+        Ok(Self {
+            replies: Replies {
+                recorded: Arc::new(recorded),
+                sent: Arc::default(),
+            },
+            ctx: WasiHttpCtx::default(),
+        })
+    }
+
+    // Each request sent, in order, as one log line apiece, then those no
+    // reply answered.
+    fn unanswered(&self) -> Vec<String> {
+        let sent = self.replies.sent.lock().expect("upstream lock");
+        for sent in sent.iter() {
+            let outcome = if sent.answered { "answered" } else { "has no recorded reply" };
+            eprintln!("replay: upstream `{}` {outcome}", sent.request);
+        }
+        sent.iter().filter(|sent| !sent.answered).map(|sent| sent.request.clone()).collect()
+    }
+}
+
+impl HttpBorrow for Upstream {
+    fn as_view<'a>(
+        &'a mut self, table: &'a mut ResourceTable, _grants: &'a Arc<Grants>,
+    ) -> WasiHttpCtxView<'a> {
+        WasiHttpCtxView {
+            hooks: &mut self.replies,
+            ctx: &mut self.ctx,
+            table,
+        }
+    }
+}
+
+impl WasiHttpHooks for Replies {
+    fn send_request(
+        &mut self, request: http::Request<WasiBody>, _options: Option<RequestOptions>,
+        settled: Settled,
+    ) -> Box<dyn Future<Output = Result<(http::Response<WasiBody>, Settled), ErrorCode>> + Send>
+    {
+        let method = request.method().as_str();
+        let url = request.uri().to_string();
+        let canned = self.recorded.iter().find(|canned| canned.answers(method, request.uri()));
+        let called = format!("{method} {url}");
+        self.sent.lock().expect("upstream lock").push(Sent {
+            request: called.clone(),
+            answered: canned.is_some(),
+        });
+        let response = canned.map(|canned| {
+            let mut response = http::Response::new(Bytes::clone(&canned.body));
+            *response.status_mut() = canned.status;
+            *response.headers_mut() = canned.headers.clone();
+            response.map(|body| Full::new(body).map_err(|never| match never {}).boxed_unsync())
+        });
+        Box::new(async move {
+            let response = response.ok_or_else(|| {
+                ErrorCode::InternalError(Some(format!("the example records no reply to {called}")))
+            })?;
+            Ok((response, settled))
+        })
+    }
+}
+
+impl Answer {
+    // The recorded reply as the guest receives it: a JSON body is sent as
+    // `application/json` unless the reply names its own content type.
+    fn http(&self) -> Result<http::Response<Bytes>> {
+        let mut builder = http::Response::builder().status(self.status);
+        for (name, value) in &self.headers {
+            builder = builder.header(name, value);
+        }
+        let typed = self.headers.keys().any(|name| name.eq_ignore_ascii_case("content-type"));
+        let body = match &self.body {
+            Some(body) => {
+                if !typed {
+                    builder = builder.header("content-type", "application/json");
+                }
+                Bytes::from(serde_json::to_vec(body)?)
+            }
+            None => Bytes::new(),
+        };
+        builder.body(body).context("building the reply")
+    }
+}
+
 // The backends with settings served by `Unset`.
 #[derive(Clone)]
 struct Bundle<B> {
@@ -230,7 +412,8 @@ async fn replay() -> Result<Value> {
     let (Some(guest), Some(stimulus), None) = (args.next(), args.next(), args.next()) else {
         bail!("usage: emery-replay <guest.wasm> <stimulus-json>");
     };
-    let stimulus: Stimulus = serde_json::from_str(&stimulus).context("reading the stimulus")?;
+    let mut stimulus: Stimulus =
+        serde_json::from_str(&stimulus).context("reading the stimulus")?;
 
     let started = Instant::now();
 
@@ -247,9 +430,11 @@ async fn replay() -> Result<Value> {
     }
     let sink = Sink::default();
     let settings = Unset::default();
+    let upstream = Upstream::new(std::mem::take(&mut stimulus.given.http))?;
     let backends = Bundle {
         real: Backends::defaults()
             .await
+            .http(upstream.clone())
             .keyvalue(keyvalue.clone())
             .messaging(sink.clone())
             .websocket(sink.clone()),
@@ -312,6 +497,17 @@ async fn replay() -> Result<Value> {
         Ok(result) => result,
         Err(_) => Err(anyhow!("no outcome within {STIMULUS:?}")),
     };
+    // a request the example records no reply to leaves the replay
+    // unobserved, even where the guest answered after its send failed
+    let unanswered = upstream.unanswered();
+    if !unanswered.is_empty() {
+        runtime.shutdown();
+        bail!(
+            "the guest sent `{}`, which the example records no reply to",
+            unanswered.join("`, `")
+        );
+    }
+
     // a failure after the guest read a setting the replay cannot supply is
     // the missing setting's, never the candidate's; a setting read with a
     // fallback that answered stands

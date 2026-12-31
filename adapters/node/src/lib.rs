@@ -7,8 +7,8 @@
 //! test failed or did not run, and replays each recorded example against
 //! the application its modules register, served on loopback; a model reads
 //! each passing test's assertion and what else code cannot decide. A replay
-//! the layout cannot reach, such as one seeding a store, is reported
-//! skipped. Both refuse a tree that lacks a test for a scenario they answer
+//! the layout cannot reach, such as one seeding a store or recording upstream
+//! replies, is reported skipped. Both refuse a tree that lacks a test for a scenario they answer
 //! for.
 
 mod check;

@@ -7,9 +7,11 @@
 //! The build runs `cargo clippy`, `cargo test`, and the `wasm32-wasip3`
 //! check. The verification runs them itself, decides each scenario its test
 //! shows, and replays each recorded example over the built guest in a fresh
-//! runtime; a model reads only what code cannot decide, such as a test's
-//! assertions against a contract. A replay that cannot run is reported
-//! skipped.
+//! runtime that reaches no network, answering the guest's upstream requests
+//! with the example's recorded replies alone; a model reads only what code
+//! cannot decide, such as a test's assertions against a contract. A replay
+//! that cannot run is reported skipped with its reason, and one whose guest
+//! sends a request no reply records is skipped naming that request.
 
 mod layout;
 mod scaffold;

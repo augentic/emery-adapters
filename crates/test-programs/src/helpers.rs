@@ -70,13 +70,6 @@ pub fn maximal() -> Evidence {
                 .at("docs/adr/0001.md")
                 .with_extra(Claim::DECISION, "Use the existing store.")
                 .with_extra("superseded-by", Value::Null),
-            Claim::new(ClaimKind::Section)
-                .at("docs/orders.md#L1")
-                .with_extra("heading", "Orders")
-                .with_extra("level", 1),
-            Claim::new(ClaimKind::Diagram)
-                .at("docs/orders.md#L20-L40")
-                .with_extra("format", "mermaid"),
             Claim::new(ClaimKind::Contract)
                 .with_id("orders.create-response")
                 .at("openapi.yaml#L12-L14")
@@ -86,10 +79,6 @@ pub fn maximal() -> Evidence {
                 .with_id("orders.create")
                 .at("src/orders.ts#L10")
                 .with_extra(Claim::ROUTE, "POST /orders"),
-            Claim::new(ClaimKind::Example)
-                .with_id("orders.create.example")
-                .at("captures/orders.json")
-                .with_extra(Claim::REPLAY_DIGEST, json!({ "sha256": "9f86d081884c7d65" })),
             Claim::new(ClaimKind::Excerpt)
                 .at("src/orders.ts#L12-L34")
                 .with_extra("excerpt", "insertOrder(order)"),
@@ -97,11 +86,6 @@ pub fn maximal() -> Evidence {
             Claim::new(ClaimKind::Call)
                 .at("src/orders.ts#L31")
                 .with_extra(Claim::CALLEE, "src/repository.ts:insertOrder"),
-            Claim::new(ClaimKind::Region)
-                .at("src/orders.ts#L10-L50")
-                .with_extra("tags", json!(["handler", "http"])),
-            Claim::new(ClaimKind::Container).at("src/orders"),
-            Claim::new(ClaimKind::Leaf).at("src/orders.ts").with_extra("exported", true),
         ],
     }
 }
