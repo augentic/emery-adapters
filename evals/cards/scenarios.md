@@ -456,6 +456,13 @@ CARGO_NET_OFFLINE=true <fixed-runner>/debug/evals --oracle <scratch> express-ord
 The failures, classified:
 
 - **A required field the source defaults: 38 scenarios on each reading, specify side.** The customer create body requires `tier`, which the source defaults. Each of the 38 stops at a create that omits it, with `422`. Scenarios whose create sends a tier get past it: `customers/create-vip` passes on both readings, and `orders/place-trade` and `orders/place-vip-beats-bulk` reach their placement step.
+
+  Where the default was lost was read later from the saved output of runs 1 and 3: the extraction answers, the reviewed proposals and the candidates. Observed:
+  - **Extraction kept it.** Each run's `customers` answer holds a `criterion` at `src/schemas/customers.ts#L5-L9` stating that the tier is one of `standard`, `trade` or `vip`, defaulting to `standard` when omitted (`customers.post.body-validation.create-schema` on run 1, `customers.post.reject-invalid-body.schema` on run 3). The tier update's criterion says its tier is required. The requirements say only that the requested tier is stored. These files are the model's answer for each seam, saved before code joined its claims to the evidence, so they carry none of the `type` claims code adds.
+  - **The proposals lost it, the first observed loss.** Each proposal cites that criterion under the create's validation requirement: `REQ-018` in `f862fcc1…`, `REQ-021` in `48d8f18f…`. Its scenarios reject a bad email, a bad name and a tier outside the three. No statement or scenario in either proposal says what an omitted tier does.
+  - **The candidates followed the proposals.** `CreateCustomer` in `a7cc423d` and `CreateCustomerInput` in `34afaecf` declare `tier` as required, with no default.
+
+  Inferred, not observed: which engine step dropped the default, and that a proposal stating it would have built an optional field. The 38 stops are the offline readings above, not the runs' own. So the proposal below, a default carried in a `type` claim, answers a loss the evidence does not show. [augentic/emery#744](https://github.com/augentic/emery/issues/744) carries the regression, and `typescript::request_defaults` guards what the adapter lends the extraction.
 - **The store's shape against the schema: both readings, specify side.**
   - Run 1 reads an invented `data` column from `orders` (4 scenarios: `get-unknown`, `list-bad-customer`, `list-bad-state`, `list-page-0`).
   - Run 3 reads an invented `body` column (2: `amend-unknown`, `get-unknown`) and the catalogue's `price_cents` (2: the two placements past the create).

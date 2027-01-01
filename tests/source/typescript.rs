@@ -1743,6 +1743,89 @@ async fn boundaries() {
     );
 }
 
+// The adapter supplies a request schema's defaults to extraction as the
+// module spells them and evaluates none. Whether a proposal keeps the effect
+// of omitting a field is the engine's regression.
+#[tokio::test]
+async fn request_defaults() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"signup\",\"main\":\"src/index.ts\"}\n"),
+            (
+                "src/index.ts",
+                "import express from \"express\";\nimport { accountsRouter } from \"./routes\";\n\n\
+                 const app = express();\napp.use(\"/api\", accountsRouter());\napp.listen(3000);\n",
+            ),
+            (
+                "src/routes.ts",
+                "import { Router } from \"express\";\nimport { accountSchema } from \"./schemas\";\n\n\
+                 export function accountsRouter() {\n  const router = Router();\n  \
+                 router.post(\"/accounts\", (req, res) => {\n    \
+                 res.status(201).json(accountSchema.parse(req.body));\n  });\n  return router;\n}\n",
+            ),
+            (
+                "src/schemas.ts",
+                "import { z } from \"zod\";\n\nexport const accountSchema = z.object({\n  \
+                 email: z.string().email(),\n  plan: z.enum([\"free\", \"team\"]).default(\"free\"),\n  \
+                 referrer: z.string().optional(),\n  region: z.string().default(nearestRegion()),\n});\n\n\
+                 export type Account = z.infer<typeof accountSchema>;\n\nexport interface AccountRecord \
+                 {\n  email: string;\n  plan: \"free\" | \"team\";\n  referrer?: string;\n  region: \
+                 string;\n}\n\nfunction nearestRegion(): string {\n  return \"region-nearest\";\n}\n",
+            ),
+        ],
+    );
+    let survey = inventory(&[("POST /api/accounts", "src/routes.ts#L6-L8", "accounts")], &[]);
+    let answer = claim("accounts.create");
+    let model = ScriptedModel::answering([&survey, &answer]);
+
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
+
+    check_evidence(&evidence);
+    model.assert_exhausted();
+    let seen = model.seen();
+    let turn = &seen[1].messages[0];
+    inlined(turn, &["src/index.ts", "src/routes.ts", "src/schemas.ts"], &[]);
+    for line in [
+        "- `src/schemas.ts#L3-L8` — `accountSchema = z.object({ email: z.string().email(), plan: \
+         z.enum([\"free\", \"team\"]).default(\"free\"), referrer: z.string().optional(), region: \
+         z.string().default(nearestRegion()), })`",
+        " 4|  email: z.string().email(),\n",
+        " 5|  plan: z.enum([\"free\", \"team\"]).default(\"free\"),\n",
+        " 6|  referrer: z.string().optional(),\n",
+        " 7|  region: z.string().default(nearestRegion()),\n",
+        "20|  return \"region-nearest\";\n",
+    ] {
+        assert!(turn.contains(line), "{line} is in the brief: {turn}");
+    }
+    assert_eq!(
+        turn.matches("region-nearest").count(),
+        1,
+        "the call's result is only where its function returns it: {turn}"
+    );
+
+    for claim in evidence.claims.iter().filter(|claim| claim.kind != ClaimKind::Requirement) {
+        let joined = serde_json::to_string(claim).expect("a claim serialises");
+        assert!(!joined.contains("region-nearest"), "code infers no default: {joined}");
+    }
+    assert_eq!(declared(&evidence), ["Account", "AccountRecord"]);
+    assert_eq!(signature(&evidence, "Account"), "type Account = z.infer<typeof accountSchema>;");
+    assert_eq!(
+        table_claim(&evidence, "Account"),
+        (Some("src/schemas.ts#L10"), Some("exported type alias"))
+    );
+    assert_eq!(
+        signature(&evidence, "AccountRecord"),
+        "interface AccountRecord {\n  email: string;\n  plan: \"free\" | \"team\";\n  referrer?: \
+         string;\n  region: string;\n}"
+    );
+    assert_eq!(
+        table_claim(&evidence, "AccountRecord"),
+        (Some("src/schemas.ts#L12-L17"), Some("exported interface"))
+    );
+}
+
 // The turn lists the calls the modules make through a package, grouped by
 // callee at their sites — a store's query wherever the repository makes it
 // — and none of what is structure: the registration of a route, the mount,
