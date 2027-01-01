@@ -271,6 +271,11 @@ impl Scaffold {
         self.plan.inbound.as_ref()
     }
 
+    // The design's prefix applies even when the builder chooses the route.
+    pub fn gates(&self, path: &str) -> bool {
+        self.plan.gate.as_ref().is_some_and(|gate| gate.under(path))
+    }
+
     // The gate the build's handlers under its prefix call, where the design
     // spells one and the laid code calls it.
     pub fn gatekeeper(&self) -> Option<Gatekeeper<'_>> {

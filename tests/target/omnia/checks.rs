@@ -655,7 +655,9 @@ mod support;
 async fn gated_methods() {
     let project = omnia_tree().await;
     let mut work = work_for(&["quotes.lookup"]);
-    work.design = "Requests carry the Authorization header. Permission is [unknown].".to_owned();
+    work.design = "Authenticate under /quotes with a bearer token. Identify the tenant by the \
+                   X-Tenant header. Permission is [unknown]."
+        .to_owned();
     let module = "crates/quotes/src/quotes.rs";
     let source = r#"use axum::{http::{HeaderMap, HeaderName, header}, routing::get};
 use omnia_sdk::{Handlers, Result, bad_request};
@@ -665,6 +667,7 @@ pub(crate) fn handlers() -> Handlers {
 }
 async fn authenticate(headers: &HeaderMap) -> Result<()> {
     headers.get(header::AUTHORIZATION).ok_or_else(|| bad_request!("identity"))?;
+    headers.get("x-tenant").ok_or_else(|| bad_request!("tenant"))?;
     headers.get(PROOF).ok_or_else(|| bad_request!("proof"))?;
     Ok(())
 }
@@ -737,7 +740,7 @@ async fn grounded_inputs() {
     let project = omnia_tree().await;
     let mut work = omnia_work();
     work.contract(0, "Route: GET /orders/{id}\nRequire the caller headers X-Client and X-Region.");
-    work.design = "Authenticate under /orders using the Authorization header. Reject missing credentials with 401.\n\n\
+    work.design = "Authenticate under /orders using a bearer token. Reject missing credentials with 401.\n\n\
                    The deployment configures the upstream address. In staging, read rates \
                    from https://staging.example/rates. Read RATES_LIMIT and CLIENT_KEY from settings."
         .to_owned();

@@ -88,7 +88,7 @@ impl<'a> Tree<'a> {
         findings.extend(self.default_decoders(scaffold));
         findings.extend(self.unconsumed_streams(scaffold));
         findings.extend(self.refused_skips(scaffold));
-        findings.extend(self.inputs().findings(standing, specification));
+        findings.extend(self.inputs().findings(standing, specification, scaffold));
         findings.extend(self.check_common()?);
         Ok(findings)
     }

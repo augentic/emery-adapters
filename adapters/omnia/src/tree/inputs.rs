@@ -8,7 +8,7 @@ use syn::punctuated::Punctuated;
 use syn::{BinOp, Expr, FnArg, Ident, Item, ItemFn, Pat, Stmt, Token, Type, UnOp};
 
 use super::{Module, Tree, pat_leads, settings};
-use crate::scaffold::{cited, sentences, texts_of};
+use crate::scaffold::{Scaffold, cited, sentences, texts_of};
 use crate::syntax::{self, path_ends};
 
 // A handler move is not a new prerequisite. Requiring the same input on a
@@ -49,7 +49,9 @@ impl Tree<'_> {
 }
 
 impl Inputs {
-    pub fn findings(&self, standing: &Self, specification: &Specification) -> Vec<String> {
+    pub fn findings(
+        &self, standing: &Self, specification: &Specification, scaffold: &Scaffold,
+    ) -> Vec<String> {
         let mut findings = Vec::new();
         for (route, handler) in &self.0 {
             if handler.headers.is_empty() && handler.address.is_none() {
@@ -69,6 +71,9 @@ impl Inputs {
                 ));
             }
             for (name, line) in &handler.headers {
+                if name == "authorization" && scaffold.gates(&route.path) {
+                    continue;
+                }
                 if !before.is_some_and(|old| old.headers.contains_key(name))
                     && handler.additional_header(&records, name)
                 {
