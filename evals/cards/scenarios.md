@@ -466,6 +466,32 @@ The failures, classified:
 
 That accounts for run 1's 46 failures (38 + 4 + 4) and run 3's 45 (38 + 4 + 3).
 
+**Where the column names were lost** ([#305](https://github.com/augentic/emery-adapters/issues/305)). The store's shape was traced offline through the card's saved artefacts for runs 1 and 3, with no turn spent. Each stage is a different kind of record:
+
+- **Extraction answers.** `run-N.evidence-typescript-{0..3}.json` hold the model's claims for each seam as the claim gate accepted them, before the adapter joins its own. They hold no `type` or `endpoint` claim.
+- **Joined extraction output.** This was not saved. The engine's log records only its counts: run 1 `claims=205`, of which `type=30` and `endpoint=12` are the code's. From the code, the types include the exported `Catalogue` and not `OrderRow`, which is not exported. A row type is a declaration, not a statement of which table holds its fields.
+- **Proposals.** `run-N.review.json` hold requirements alone: 81 and 68, with no decision and no contract. The log shows no design turn: survey, evidence, spec-draft and grouping.
+- **Candidates.** `a7cc423d` and `34afaecf` carry an empty `spec/design.json` and `spec/contracts.json`.
+
+Observed at each stage:
+
+| Table | Extraction answers | Proposal | Candidate query |
+| --- | --- | --- | --- |
+| `catalogue` | both runs: a `call` at `src/repositories/orders.ts#L53-L56` quoting `SELECT sku, description, unit_cents, weight_grams, active FROM catalogue …` | no catalogue column; `price_cents` appears once, as the shipping quote's field | run 1 `SELECT sku, cents, active`; run 3 `SELECT sku, price_cents, active` |
+| `orders`, insert | run 1: a `call` at `#L94-L114` listing all 14 columns; run 3: the same call abbreviated to `…, state, monetary columns, transitions, timestamps` | no column list; the stored fields described in words | run 1 `(id, customer_id, state, created_at, postcode, data)`; run 3 `(id, customer_id, state, body, created_at, updated_at)` |
+| `orders`, update and reads | run 1: the update as a paraphrased `excerpt`; run 3: no claim of it; both: `SELECT * FROM orders`, which names no column | no column list; run 3 names `updated_at` in its concurrency requirement | run 1 `SELECT data FROM orders`; run 3 `SELECT body FROM orders` and `UPDATE orders SET body` |
+| `customers` | both runs: all four statements quoted | no column list; the requirements name the email, name, tier and creation time in words | the source's columns on both runs |
+
+Reading:
+
+- **Neither proposal kept a table's columns.** No proposal carries a column list or ties a column to its table. A field named in a requirement's words is not a column of a table. The proposal is the first saved record after extraction, and it lacks the relationships the extraction answers quoted: the catalogue's on both runs, the order insert's on run 1, the customers' on both.
+- **The earlier omissions are the model's.** Run 3's extraction abbreviated the order insert and left out the update. These are returned answers, not the adapter's code.
+- **Run 3's `price_cents`.** Its catalogue `call` quoted `unit_cents`, and its candidate read `price_cents`.
+- **Inferred, not observed:** run 3 borrowed `price_cents` from the quote requirement, and the candidates' customer columns match because the requirements' words happen to name them.
+- **Limits.** The spec-draft request is not traced, so which claims it was given is unrecorded. The joined output is known only by its counts and the code.
+
+`typescript::query_columns` guards what the adapter supplies: each statement as written at its line in the extraction turn, and no code claim naming a table, an alias, or a computed column. Carrying the evidenced columns into the proposal is [augentic/emery#745](https://github.com/augentic/emery/issues/745).
+
 **Reading under the rule.**
 
 - **W1 holds, 2 of 3.** The build turn finished on runs 1 and 3, each after one correction round, with its tool calls and rounds not exhausted, and each left a candidate. Run 2's build turn was cut at the 1200 s cap. W1 names the build turn alone. The repair turns are recorded beside it: both runs that reached one hit the same cap. So does what the finished turns did: they covered 15 of 81 and 0 of 68 records, and their verifications failed every check (106, 94).

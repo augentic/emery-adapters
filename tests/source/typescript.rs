@@ -1492,6 +1492,94 @@ async fn assigned_types() {
     );
 }
 
+// A repository reading two tables that share the column names `id` and
+// `unit_cents`: a plain read, a computed column under an alias, and a count
+// under an alias over an interpolated filter.
+const STOCK: &str = "import type { Pool } from \"pg\";\n\nexport interface ItemRow {\n  id: string;\n  \
+                     name: string;\n  unit_cents: number;\n}\n\nexport class StockRepository {\n  \
+                     constructor(private readonly pool: Pool) {}\n\n  async items(): \
+                     Promise<ItemRow[]> {\n    const { rows } = await \
+                     this.pool.query<ItemRow>(\"SELECT id, name, unit_cents FROM items\");\n    \
+                     return rows;\n  }\n\n  async orderLines(orderId: string) {\n    return \
+                     this.pool.query(\"SELECT id, order_id, quantity * unit_cents AS line_cents FROM \
+                     lines WHERE order_id = $1\", [orderId]);\n  }\n\n  async count(filter?: string) \
+                     {\n    const where = filter === undefined ? \"\" : `WHERE ${filter}`;\n    return \
+                     this.pool.query(`SELECT count(*)::text AS total FROM lines ${where}`);\n  }\n}\n";
+
+// SQL is read by the model alone. The extraction turn carries each statement
+// as written, at its own line, so a table's columns, a result alias, and an
+// interpolated filter stay as the source spells them. The code adds only the
+// exported declarations: the row type is a declaration, not a table, and no
+// code claim names a table, an alias, or a computed column.
+#[tokio::test]
+async fn query_columns() {
+    let project = scratch();
+    modules(
+        &project,
+        &[
+            ("package.json", "{\"name\":\"stock\",\"main\":\"dist/index.js\"}\n"),
+            ("src/index.ts", "export { StockRepository } from \"./repository\";\n"),
+            ("src/repository.ts", STOCK),
+        ],
+    );
+    let survey =
+        inventory(&[("StockRepository", "src/repository.ts#L9-L25", "stock")], &["src/index.ts"]);
+    let answered = claim("stock.items");
+    let model = ScriptedModel::answering([&survey, &answered]);
+
+    let evidence = TYPESCRIPT.accepted(Input::Workspace(&project), &model).await;
+
+    check_evidence(&evidence);
+    model.assert_exhausted();
+    let turn = &model.seen()[1].messages[0];
+    inlined(turn, &["src/repository.ts"], &[]);
+    for (line, statement) in [
+        (13, "\"SELECT id, name, unit_cents FROM items\""),
+        (
+            18,
+            "\"SELECT id, order_id, quantity * unit_cents AS line_cents FROM lines WHERE order_id = $1\"",
+        ),
+        (22, "`WHERE ${filter}`"),
+        (23, "`SELECT count(*)::text AS total FROM lines ${where}`"),
+    ] {
+        let numbered = format!("{line}|");
+        assert!(
+            turn.lines().any(|text| text.starts_with(&numbered) && text.contains(statement)),
+            "{statement} is listed at L{line}: {turn}"
+        );
+    }
+
+    assert!(
+        evidence
+            .claims
+            .iter()
+            .filter(|claim| claim.kind != ClaimKind::Requirement)
+            .all(|claim| claim.kind == ClaimKind::Type),
+        "code adds declarations alone"
+    );
+    assert_eq!(declared(&evidence), ["ItemRow", "StockRepository"]);
+    for (name, anchor, synopsis, declaration) in [
+        (
+            "ItemRow",
+            "src/repository.ts#L3-L7",
+            "exported interface",
+            "interface ItemRow {\n  id: string;\n  name: string;\n  unit_cents: number;\n}",
+        ),
+        (
+            "StockRepository",
+            "src/repository.ts#L9-L25",
+            "exported class",
+            "class StockRepository {\n  constructor(private readonly pool: Pool) { .. }\n  async items(): Promise<ItemRow[]> { .. }\n  async orderLines(orderId: string) { .. }\n  async count(filter?: string) { .. }\n}",
+        ),
+    ] {
+        assert_eq!(
+            (table_claim(&evidence, name), signature(&evidence, name)),
+            ((Some(anchor), Some(synopsis)), declaration),
+            "`{name}` as declared"
+        );
+    }
+}
+
 // A surface registered by a verb serves a typed route: the verb uppercase,
 // the path under its mount, each parameter `{name}` however the framework
 // spelled it, anchored at the registration under the surface's id; the
