@@ -186,19 +186,23 @@ impl Address {
                 }
             }
         }
-        let path = self.suffix.split(['?', '#']).next().unwrap_or_default();
-        let literal = path
-            .split('/')
-            .skip(1)
-            .any(|part| !part.contains('{') && part.chars().any(|ch| ch.is_ascii_alphanumeric()));
+        let literal =
+            self.suffix.split('/').skip(1).any(|part| {
+                !part.contains('{') && part.chars().any(|ch| ch.is_ascii_alphanumeric())
+            });
         (specific || literal)
             && fixed.len() == 1
-            && fixed.first().is_some_and(|url| template(url).ends_with(&self.suffix))
+            && fixed.first().is_some_and(|url| path_template(url).ends_with(&self.suffix))
     }
 }
 
-fn template(url: &str) -> String {
-    let mut parts = url.split('{');
+fn path_template(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let path = match path.split_once("://") {
+        Some((_, host)) => host.find('/').map_or("", |at| &host[at..]),
+        None => path,
+    };
+    let mut parts = path.split('{');
     let mut path = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         path.push_str("{}");
@@ -261,18 +265,21 @@ impl Module {
                 ids,
                 ..Handler::default()
             };
-            let mut headers = header_map(handler);
-            for (index, stmt) in handler.block.stmts.iter().enumerate() {
-                if let Some(param) = headers
-                    && let Some((key, at)) = required_header(stmt, param)
-                {
-                    found.headers.entry(key).or_insert(at);
+            if let Some(headers) = header_map(handler) {
+                for stmt in header_uses(handler, headers) {
+                    found.read_header(file, stmt, headers);
+                    if let Some(helper) = checked_helper(file, stmt, headers)
+                        && let Some(param) = header_map(helper)
+                    {
+                        for check in header_uses(helper, param) {
+                            found.read_header(file, check, param);
+                        }
+                    }
                 }
+            }
+            for (index, stmt) in handler.block.stmts.iter().enumerate() {
                 let Stmt::Local(local) = stmt else { continue };
                 let Pat::Ident(binding) = &local.pat else { continue };
-                if headers == Some(&binding.ident) {
-                    headers = None;
-                }
                 let Some(init) = &local.init else { continue };
                 let Some(settings) = loaded(file, &init.expr) else { continue };
                 for (field, ty, key) in settings::keys(settings) {
@@ -300,7 +307,6 @@ impl Module {
 // entry point when no contract fixes one.
 fn routes<'a>(file: &'a syn::File, handlers: &ItemFn) -> Vec<(Route, &'a ItemFn)> {
     let mut routes = Vec::new();
-    let paths = syntax::Declared::of(file).paths;
     let Some(Stmt::Expr(expr, None)) = handlers.block.stmts.last() else { return routes };
     if !syntax::is_registration_chain(expr) {
         return routes;
@@ -311,26 +317,43 @@ fn routes<'a>(file: &'a syn::File, handlers: &ItemFn) -> Vec<(Route, &'a ItemFn)
         if call.method != "route" || call.args.len() != 2 {
             continue;
         }
-        let path = match &call.args[0] {
-            Expr::Path(path) => paths
-                .iter()
-                .find(|p| path.path.is_ident(p.constant.as_str()))
-                .map(|p| p.path.clone()),
-            expr => syntax::str_lit(expr).map(syn::LitStr::value),
+        let Some(path) = string_value(file, &call.args[0]) else { continue };
+        let mut register = |verb: &Ident, arg: Option<&Expr>| {
+            if let Ok(route) = Route::parse(&format!("{verb} {path}"))
+                && let Some(Expr::Path(arg)) = arg
+                && let Some(name) = arg.path.get_ident()
+                && let Some(handler) = syntax::fn_item(file, &name.to_string())
+            {
+                routes.push((route, handler));
+            }
         };
-        let Some(path) = path else { continue };
-        let Expr::Call(method) = &call.args[1] else { continue };
-        if let Expr::Path(func) = &*method.func
+        let mut methods = &call.args[1];
+        while let Expr::MethodCall(method) = methods {
+            register(&method.method, method.args.first());
+            methods = &method.receiver;
+        }
+        if let Expr::Call(method) = methods
+            && let Expr::Path(func) = &*method.func
             && let Some(verb) = func.path.segments.last()
-            && let Ok(route) = Route::parse(&format!("{} {path}", verb.ident))
-            && let Some(Expr::Path(arg)) = method.args.first()
-            && let Some(name) = arg.path.get_ident()
-            && let Some(handler) = syntax::fn_item(file, &name.to_string())
         {
-            routes.push((route, handler));
+            register(&verb.ident, method.args.first());
         }
     }
     routes
+}
+
+fn string_value(file: &syn::File, expr: &Expr) -> Option<String> {
+    let value = match expr {
+        Expr::Path(path) => {
+            let name = path.path.get_ident()?;
+            file.items.iter().find_map(|item| match item {
+                Item::Const(item) if item.ident == *name => Some(&*item.expr),
+                _ => None,
+            })?
+        }
+        _ => expr,
+    };
+    syntax::str_lit(value).map(syn::LitStr::value)
 }
 
 fn loaded<'a>(file: &'a syn::File, expr: &Expr) -> Option<&'a syn::ItemStruct> {
@@ -364,7 +387,7 @@ fn upstream(stmts: &[Stmt], binding: &Ident, field: &Ident) -> Option<String> {
             if found.is_some() {
                 return None;
             }
-            found = Some(match url {
+            found = Some(match url_value(url) {
                 Expr::Path(p) => urls.get(p.path.get_ident()?).cloned()?,
                 _ => base_url(url, binding, field)?,
             });
@@ -392,8 +415,9 @@ fn request_url(mut expr: &Expr) -> Option<&Expr> {
             Expr::MethodCall(call) => &call.receiver,
             Expr::Call(call) => {
                 let Expr::Path(func) = &*call.func else { return None };
-                if path_ends(&func.path, &["http", "get"])
-                    || path_ends(&func.path, &["http", "post"])
+                if ["get", "post", "put", "patch", "delete"]
+                    .iter()
+                    .any(|verb| path_ends(&func.path, &["http", verb]))
                 {
                     return call.args.first();
                 }
@@ -404,20 +428,26 @@ fn request_url(mut expr: &Expr) -> Option<&Expr> {
     }
 }
 
+fn url_value(mut expr: &Expr) -> &Expr {
+    loop {
+        expr = match expr {
+            Expr::Reference(reference) => &reference.expr,
+            Expr::MethodCall(call) if call.method == "as_str" || call.method == "clone" => {
+                &call.receiver
+            }
+            _ => return expr,
+        };
+    }
+}
+
 // Only the base of `format!("{}/...", settings.url)` is an address. A
 // field interpolated into the path of a fixed URL is not.
 fn base_url(expr: &Expr, binding: &Ident, field: &Ident) -> Option<String> {
-    match expr {
+    match url_value(expr) {
         Expr::Field(access) => (matches!(&access.member, syn::Member::Named(name) if name == field)
             && matches!(&*access.base, Expr::Path(base) if base.path.is_ident(binding)))
         .then(String::new),
-        Expr::Reference(reference) => base_url(&reference.expr, binding, field),
-        Expr::MethodCall(call)
-            if matches!(
-                call.method.to_string().as_str(),
-                "as_str" | "trim_end_matches" | "clone"
-            ) =>
-        {
+        Expr::MethodCall(call) if call.method == "trim_end_matches" => {
             base_url(&call.receiver, binding, field)
         }
         Expr::Macro(mac) if mac.mac.path.is_ident("format") => {
@@ -426,7 +456,7 @@ fn base_url(expr: &Expr, binding: &Ident, field: &Ident) -> Option<String> {
             let mut args = args.iter();
             let fmt = syntax::str_lit(args.next()?)?.value();
             let mut base = base_url(args.next()?, binding, field)?;
-            base.push_str(&template(fmt.strip_prefix("{}")?));
+            base.push_str(&path_template(fmt.strip_prefix("{}")?));
             Some(base)
         }
         _ => None,
@@ -437,12 +467,72 @@ fn header_map(handler: &ItemFn) -> Option<&Ident> {
     handler.sig.inputs.iter().find_map(|arg| {
         let FnArg::Typed(arg) = arg else { return None };
         let Pat::Ident(param) = &*arg.pat else { return None };
-        let Type::Path(ty) = &*arg.ty else { return None };
+        let ty = match &*arg.ty {
+            Type::Reference(reference) => &*reference.elem,
+            ty => ty,
+        };
+        let Type::Path(ty) = ty else { return None };
         path_ends(&ty.path, &["HeaderMap"]).then_some(&param.ident)
     })
 }
 
-fn required_header(stmt: &Stmt, headers: &Ident) -> Option<(String, usize)> {
+fn header_uses<'a>(function: &'a ItemFn, headers: &'a Ident) -> impl Iterator<Item = &'a Stmt> {
+    let mut shadowed = false;
+    function.block.stmts.iter().take_while(move |stmt| {
+        let visible = !shadowed;
+        shadowed = matches!(stmt, Stmt::Local(local)
+            if matches!(&local.pat, Pat::Ident(var) if var.ident == *headers));
+        visible
+    })
+}
+
+// Follow one local call only when the handler passes its own headers
+// and propagates the result. An ignored or recovered failure is no gate.
+fn checked_helper<'a>(file: &'a syn::File, stmt: &Stmt, headers: &Ident) -> Option<&'a ItemFn> {
+    let expr = match stmt {
+        Stmt::Local(local) => &*local.init.as_ref()?.expr,
+        Stmt::Expr(expr, _) => expr,
+        _ => return None,
+    };
+    let Expr::Try(tried) = expr else { return None };
+    let call = match &*tried.expr {
+        Expr::Await(awaited) => &*awaited.base,
+        expr => expr,
+    };
+    let Expr::Call(call) = call else { return None };
+    let Expr::Path(func) = &*call.func else { return None };
+    let Expr::Reference(arg) = call.args.first()? else { return None };
+    if call.args.len() != 1 || !matches!(&*arg.expr, Expr::Path(p) if p.path.is_ident(headers)) {
+        return None;
+    }
+    syntax::fn_item(file, &func.path.get_ident()?.to_string())
+}
+
+impl Handler {
+    fn read_header(&mut self, file: &syn::File, stmt: &Stmt, headers: &Ident) {
+        let Some(call) = required_header(stmt, headers) else { return };
+        let Some(arg) = call.args.first() else { return };
+        let name = match arg {
+            Expr::Path(p) if path_ends(&p.path, &["header", "AUTHORIZATION"]) => {
+                Some("authorization".to_owned())
+            }
+            Expr::Call(key)
+                if matches!(&*key.func, Expr::Path(p)
+                if path_ends(&p.path, &["HeaderName", "from_static"])) =>
+            {
+                key.args.first().and_then(|expr| string_value(file, expr))
+            }
+            _ => string_value(file, arg),
+        };
+        if let Some(name) = name {
+            self.headers
+                .entry(name.to_ascii_lowercase())
+                .or_insert_with(|| syntax::line(call.method.span()));
+        }
+    }
+}
+
+fn required_header<'a>(stmt: &'a Stmt, headers: &Ident) -> Option<&'a syn::ExprMethodCall> {
     let mut access = match stmt {
         Stmt::Local(local) => {
             let init = local.init.as_ref()?;
@@ -489,8 +579,7 @@ fn required_header(stmt: &Stmt, headers: &Ident) -> Option<(String, usize)> {
     {
         return None;
     }
-    let key = syntax::str_lit(call.args.first()?)?;
-    Some((key.value().to_ascii_lowercase(), syntax::line(call.method.span())))
+    Some(call)
 }
 
 fn propagated(expr: &Expr) -> Option<&Expr> {

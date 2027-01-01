@@ -498,15 +498,21 @@ async fn dangling_crate() {
 async fn fixed_upstream_setting() {
     let mut work = omnia_work();
     work.design = "REQ-001: Read the rate from `https://rates.example/{id}`.".to_owned();
-    fixed_address(&work, "/{id}").await;
+    fixed_address(&work, "/{id}", "get(url)").await;
     work.design = "Read the rate from `https://rates.example/rates/{id}`.".to_owned();
-    fixed_address(&work, "/rates/{id}").await;
+    fixed_address(&work, "/rates/{id}", "get(url)").await;
+    fixed_address(&work, "/rates/{id}?base=EUR", "get(url)").await;
+    work.design =
+        "Use the upstream address `https://rates.example/rates/{id}?base=EUR`.".to_owned();
+    for call in ["put(&url)", "patch(url.as_str())", "delete(url.clone())"] {
+        fixed_address(&work, "/rates/{id}", call).await;
+    }
     work.design.clear();
     work.contract_for(&[0], "Read the rate from `https://rates.example/{id}`.");
-    fixed_address(&work, "/{id}").await;
+    fixed_address(&work, "/{id}", "get(url)").await;
 }
 
-async fn fixed_address(work: &Work, path: &str) {
+async fn fixed_address(work: &Work, path: &str, call: &str) {
     let project = omnia_tree().await;
     let mut assignment = work.assignment();
     assignment.operations.retain(|op| op.id() != "ADR-001");
@@ -522,7 +528,7 @@ struct Rates {
     let load = "let rates = Rates::load().await?;";
     let read = format!(
         "    {load}\n    let url = format!(\"{{}}{path}\", rates.url.as_str().trim_end_matches('/'));\n    \
-         let _ = omnia_sdk::http::get(url).fetch().await?;\n    Ok(Json(ReadOutput {{}}))\n"
+         let _ = omnia_sdk::http::{call}.fetch().await?;\n    Ok(Json(ReadOutput {{}}))\n"
     );
     let seeded = r#"backends().await.config([("QUOTES_ENDPOINT", "https://rates.example")])"#;
     let candidate = OMNIA_MODULE
@@ -643,6 +649,87 @@ mod support;
     }
     assert_eq!(accepted.covered, Vec::<String>::new());
     assert!(!text(&project, module).contains("x-scope"));
+}
+
+#[tokio::test]
+async fn gated_methods() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["quotes.lookup"]);
+    work.design = "Requests carry the Authorization header. Permission is [unknown].".to_owned();
+    let module = "crates/quotes/src/quotes.rs";
+    let source = r#"use axum::{http::{HeaderMap, HeaderName, header}, routing::get};
+use omnia_sdk::{Handlers, Result, bad_request};
+const PROOF: &str = "X-Proof";
+pub(crate) fn handlers() -> Handlers {
+    Handlers::new().route("/quotes", get(lookup).post(place))
+}
+async fn authenticate(headers: &HeaderMap) -> Result<()> {
+    headers.get(header::AUTHORIZATION).ok_or_else(|| bad_request!("identity"))?;
+    headers.get(PROOF).ok_or_else(|| bad_request!("proof"))?;
+    Ok(())
+}
+fn scope(headers: &HeaderMap) -> Result<()> {
+    headers.get(HeaderName::from_static("x-scope")).ok_or_else(|| bad_request!("scope"))?;
+    Ok(())
+}
+pub(crate) async fn lookup(headers: HeaderMap) -> Result<()> {
+    authenticate(&headers).await?;
+    let _ = scope(&headers);
+    todo!("REQ-001 quotes.lookup: permission")
+}
+pub(crate) async fn place(headers: HeaderMap) -> Result<()> {
+    authenticate(&headers).await?;
+    scope(&headers)?;
+    headers.get("x-zone").ok_or_else(|| bad_request!("zone"))?;
+    todo!("REQ-001 quotes.lookup: permission")
+}
+"#;
+    let report =
+        r#"{"covered":[],"written":["crates/quotes/src/quotes.rs","crates/quotes/src/lib.rs"]}"#;
+    let model = ScriptedModel::answering([report, report])
+        .calling(
+            0,
+            [
+                write_files([File::new(module, source)]),
+                edit_files([Edit::new(
+                    "crates/quotes/src/lib.rs",
+                    "Handlers::from([])",
+                    "Handlers::from([quotes::handlers()])",
+                )]),
+            ],
+        )
+        .calling(
+            1,
+            [edit_files([
+                Edit::new(
+                    module,
+                    "    headers.get(PROOF).ok_or_else(|| bad_request!(\"proof\"))?;\n",
+                    "",
+                ),
+                Edit::new(module, "    scope(&headers)?;\n", ""),
+                Edit::new(
+                    module,
+                    "    headers.get(\"x-zone\").ok_or_else(|| bad_request!(\"zone\"))?;\n",
+                    "",
+                ),
+            ])],
+        );
+    OMNIA.build_work(&project, &model, &work).await.expect("gate corrected");
+    model.assert_exhausted();
+    let finding = correction(&model);
+    for method in ["GET", "POST"] {
+        assert!(
+            finding.contains(&format!("`x-proof` is not specified for {method} /quotes")),
+            "{finding}"
+        );
+    }
+    for name in ["x-scope", "x-zone"] {
+        assert!(
+            finding.contains(&format!("`{name}` is not specified for POST /quotes")),
+            "{finding}"
+        );
+    }
+    assert_eq!(finding.matches("required caller header").count(), 4, "{finding}");
 }
 
 #[tokio::test]
