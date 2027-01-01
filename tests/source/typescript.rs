@@ -1805,7 +1805,7 @@ async fn request_defaults() {
         "the call's result is only where its function returns it: {turn}"
     );
 
-    for claim in evidence.claims.iter().filter(|claim| claim.kind != ClaimKind::Requirement) {
+    for claim in &evidence.claims {
         let joined = serde_json::to_string(claim).expect("a claim serialises");
         assert!(!joined.contains("region-nearest"), "code infers no default: {joined}");
     }
