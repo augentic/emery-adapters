@@ -1,0 +1,60 @@
+[
+  {
+    "requirement": "REQ-NEW-2",
+    "name": "Export denied without an operator",
+    "description": "A JSON export request with no operator header is refused with 403 and reads no orders.",
+    "example": {
+      "when": {
+        "request": {
+          "method": "GET",
+          "path": "/orders/export/json"
+        }
+      },
+      "then": {
+        "response": {
+          "status": 403
+        }
+      }
+    }
+  },
+  {
+    "requirement": "REQ-NEW-4",
+    "name": "Visible orders read from upstream",
+    "description": "The owner's JSON export succeeds when the upstream answers the owner's visible orders.",
+    "example": {
+      "given": {
+        "http": [
+          {
+            "method": "GET",
+            "url": "https://orders.example.test/visible/owner",
+            "response": {
+              "status": 200,
+              "body": [
+                {
+                  "id": "a"
+                },
+                {
+                  "id": "b"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "when": {
+        "request": {
+          "method": "GET",
+          "path": "/orders/export/json",
+          "headers": {
+            "x-test-operator": "owner"
+          }
+        }
+      },
+      "then": {
+        "response": {
+          "status": 200
+        }
+      }
+    }
+  }
+]

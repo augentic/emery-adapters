@@ -1,0 +1,90 @@
+[
+  {
+    "requirement": "REQ-NEW-1",
+    "name": "Two orders exported and counted",
+    "description": "The owner exports both visible orders, and orderCount is 2.",
+    "example": {
+      "given": {
+        "http": [
+          {
+            "method": "GET",
+            "url": "https://orders.example.test/visible/owner",
+            "response": {
+              "status": 200,
+              "body": [
+                {
+                  "id": "a"
+                },
+                {
+                  "id": "b"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "when": {
+        "request": {
+          "method": "GET",
+          "path": "/orders/export/json",
+          "headers": {
+            "x-test-operator": "owner"
+          }
+        }
+      },
+      "then": {
+        "response": {
+          "status": 200,
+          "body": {
+            "orders": [
+              {
+                "id": "a"
+              },
+              {
+                "id": "b"
+              }
+            ],
+            "orderCount": 2
+          }
+        }
+      }
+    }
+  },
+  {
+    "requirement": "REQ-NEW-1",
+    "name": "No orders exported and counted",
+    "description": "An operator with no visible orders exports none, and orderCount is 0.",
+    "example": {
+      "given": {
+        "http": [
+          {
+            "method": "GET",
+            "url": "https://orders.example.test/visible/other",
+            "response": {
+              "status": 200,
+              "body": []
+            }
+          }
+        ]
+      },
+      "when": {
+        "request": {
+          "method": "GET",
+          "path": "/orders/export/json",
+          "headers": {
+            "x-test-operator": "other"
+          }
+        }
+      },
+      "then": {
+        "response": {
+          "status": 200,
+          "body": {
+            "orders": [],
+            "orderCount": 0
+          }
+        }
+      }
+    }
+  }
+]
