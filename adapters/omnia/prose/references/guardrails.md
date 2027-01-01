@@ -49,7 +49,7 @@ So a build never writes `crates/start/` and never adds `start` to `Cargo.toml`: 
 
 ## Secrets
 
-- No credential is written into the tree: no key, token, password, connection string, or `.env` file, and no test fixture holding one. A value the program needs is a field of the part's `Settings` struct, named for what it is (`RATES_URL`, `PAYMENTS_API_KEY`) and loaded at the moment of use, or exchanged through `omnia_sdk::identity`, and a test hands a placeholder through `Backends::config` or `FixedIdentity`.
+- No credential is written into the tree: no key, token, password, connection string, or `.env` file, and no test fixture holding one. When the records assign a credential to the deployment, load it at the moment of use through the part's `Settings` (for example, `PAYMENTS_API_KEY`) or exchange it through `omnia_sdk::identity`. A test supplies a placeholder through `Backends::config` or `FixedIdentity`.
 - Nothing of what a handler reads from the host is logged or answered back unless the requirement asks for it: a token fetched to call an upstream goes into that request's header and nowhere else.
 
 ## The files a build never edits

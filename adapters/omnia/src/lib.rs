@@ -4,6 +4,8 @@
 //! and gives each stem a member crate whose handlers the root component
 //! merges. Before the build turn it lays the skeleton of each requirement the
 //! tree's code does not hold yet, then holds the tree to the layout's rules.
+//! It asks for corrections when a build requires an unrequested caller
+//! header or replaces a fixed upstream address with a required setting.
 //! The build runs `cargo clippy`, `cargo test`, and the `wasm32-wasip3`
 //! check. The verification runs them itself, decides each scenario its test
 //! shows, and replays each recorded example over the built guest in a fresh
@@ -62,11 +64,18 @@ impl TargetAdapter for Adapter {
 async fn build(ctx: BuildContext) -> Result<Report, Error> {
     let root = Path::new(&ctx.workspace);
     let work = Work::of(&ctx.assignment, root)?;
-    let scaffold = Scaffold::plan(&work, root)?.write(root)?;
+    let plan = Scaffold::plan(&work, root)?;
+    let standing = Tree::read(root)?.inputs();
+    let scaffold = plan.write(root)?;
     tracing::info!(scaffolded = scaffold.written().len(), "scaffolded the build's skeleton");
     let ctx = ctx.with_scaffold(scaffold.prepare(PROSE));
     target::build(&ctx, PROSE, |report| {
-        Tree::read(Path::new(&ctx.workspace))?.check_build(&scaffold, report)
+        Tree::read(Path::new(&ctx.workspace))?.check_build(
+            &scaffold,
+            report,
+            &standing,
+            &ctx.assignment.specification,
+        )
     })
     .await
 }

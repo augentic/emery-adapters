@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use syn::ext::IdentExt as _;
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, Expr, ExprCall, ExprMatch, ExprMethodCall, Fields, Ident, ImplItemConst, ItemConst,
@@ -24,7 +25,8 @@ impl Tree<'_> {
             "a deployment setting a part requires is a field of its `#[derive(Settings)]` \
              struct, loaded once with `<Part>Settings::load().await?`, and never a \
              `pub(crate) const` key read through `config::require` or `config::get`, or a key \
-             spelled at the read: declare the struct, `#[setting(prefix = \"<PART>_\")]` over \
+             spelled at the read. For a fixed value, remove the read and use that value. \
+             For an approved deployment input, declare the struct, `#[setting(prefix = \"<PART>_\")]` over \
              the shared prefix or `#[setting(key = \"..\")]` per field, typed as its value \
              parses, and replace each read named through `edit_files`:\n{}",
             lines.join("\n")
@@ -337,18 +339,25 @@ impl<'ast> Visit<'ast> for FormatSettings<'_> {
     }
 
     fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
-        if !derives(&node.attrs, "Settings") {
-            return;
-        }
-        let prefix = setting_attr(&node.attrs, "prefix").unwrap_or_default();
-        let Fields::Named(fields) = &node.fields else { return };
-        for field in &fields.named {
-            let Some(ident) = &field.ident else { continue };
-            let key = setting_attr(&field.attrs, "key")
-                .unwrap_or_else(|| format!("{prefix}{}", ident.to_string().to_ascii_uppercase()));
+        for (ident, _, key) in keys(node) {
             self.key(syntax::line(ident.span()), &key);
         }
     }
+}
+
+pub fn keys(node: &ItemStruct) -> impl Iterator<Item = (&Ident, &syn::Type, String)> {
+    let prefix = setting_attr(&node.attrs, "prefix").unwrap_or_default();
+    let fields = match &node.fields {
+        Fields::Named(fields) if derives(&node.attrs, "Settings") => Some(&fields.named),
+        _ => None,
+    };
+    fields.into_iter().flatten().filter_map(move |field| {
+        let ident = field.ident.as_ref()?;
+        let key = setting_attr(&field.attrs, "key").unwrap_or_else(|| {
+            format!("{prefix}{}", ident.unraw().to_string().to_ascii_uppercase())
+        });
+        Some((ident, &field.ty, key))
+    })
 }
 
 fn setting_attr(attrs: &[Attribute], name: &str) -> Option<String> {

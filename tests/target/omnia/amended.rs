@@ -1,3 +1,4 @@
+use super::checks::corrections;
 use super::{
     OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER,
     assert_parses, omnia_tree, omnia_work, scaffold_work, scenario,
@@ -245,6 +246,91 @@ async fn amended_guard() {
     model.assert_exhausted();
     assert!(!text(&project, MODULE).contains("async fn read("), "the retired handler is gone");
     assert!(!text(&project, MODULE).contains("get(read)"), "and so is its route");
+}
+
+#[tokio::test]
+async fn standing_inputs() {
+    let project = omnia_tree().await;
+    let module = "crates/orders/src/orders.rs";
+    let held = first_build(&project).await;
+    let standing = r#"#[derive(omnia_sdk::Settings)]
+#[setting(prefix = "QUOTES_")]
+struct Rates {
+    rates_url: Option<String>,
+}
+
+// REQ-002 orders.quote
+pub(crate) async fn quote(headers: axum::http::HeaderMap) -> Result<Json<ReadOutput>> {
+    headers.get("x-client").ok_or_else(|| omnia_sdk::bad_request!("client"))?;
+    let rates = Rates::load().await?;
+    if let Some(url) = rates.rates_url {
+        omnia_sdk::http::get(url).fetch().await?;
+    }
+    Ok(Json(ReadOutput {}))
+}
+"#;
+    let gate = r#"    if headers.get("x-zone").is_none() {
+        return Err(omnia_sdk::bad_request!("zone"));
+    }
+"#;
+    let held = held
+        .replace("get(read))", "get(read)).route(\"/quotes\", get(quote))")
+        .replace("fn read(", "fn read(headers: axum::http::HeaderMap, ")
+        .replace(OMNIA_HANDLER_FILLED, &format!(
+            "    headers.get(\"x-client\").ok_or_else(|| omnia_sdk::bad_request!(\"client\"))?;\n{gate}{OMNIA_HANDLER_FILLED}"
+        ));
+    project.write(module, format!("{held}\n{standing}"));
+
+    let mut work = work_for(&["orders.read", "orders.quote"]);
+    work.requirements[0].statement =
+        "Require the X-Client caller header to read orders.".to_owned();
+    work.requirements[1].statement =
+        "Read quotes from https://rates.example/today for the X-Client caller header.".to_owned();
+    work.held.push("REQ-002".to_owned());
+    let mut assignment = work.assignment();
+    assignment.operations.retain(|op| op.id() != "REQ-001");
+    let load = "    let rates = Rates::load().await?;";
+    let optional = "if let Some(url) = rates.rates_url {\n        omnia_sdk::http::get(url).fetch().await?;\n    }";
+    let required = "omnia_sdk::http::get(&rates.rates_url).fetch().await?;";
+    let cloned = "omnia_sdk::http::get(rates.rates_url.clone()).fetch().await?;";
+    let report = r#"{"covered":[],"written":["crates/orders/src/orders.rs"]}"#;
+    let model = ScriptedModel::answering([report, report, report])
+        .calling(
+            0,
+            [edit_files([
+                Edit::new(module, load, format!("{gate}{load}")),
+                Edit::new(module, "rates_url: Option<String>", "rates_url: String"),
+                Edit::new(module, optional, required),
+            ])],
+        )
+        .calling(
+            1,
+            [edit_files([
+                Edit::new(module, format!("{gate}{load}"), load),
+                Edit::new(module, required, cloned),
+            ])],
+        )
+        .calling(
+            2,
+            [edit_files([
+                Edit::new(module, load, ""),
+                Edit::new(
+                    module,
+                    cloned,
+                    "omnia_sdk::http::get(\"https://rates.example/today\").fetch().await?;",
+                ),
+            ])],
+        );
+    let accepted =
+        OMNIA.build_assignment(&project, &model, assignment).await.expect("amended quote");
+    model.assert_exhausted();
+    let findings = corrections(&model);
+    let [first, second] = findings.as_slice() else { panic!("{findings:?}") };
+    assert!(first.contains("x-zone") && first.contains("QUOTES_RATES_URL"), "{first}");
+    assert!(!first.contains("GET /orders/"), "{first}");
+    assert!(!second.contains("x-zone") && second.contains("QUOTES_RATES_URL"), "{second}");
+    assert_eq!(accepted.written, [module]);
+    assert!(text(&project, module).starts_with(&held));
 }
 
 // Builds `omnia_work` over `project` with its markers filled, answering the

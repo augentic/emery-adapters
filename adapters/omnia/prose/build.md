@@ -29,6 +29,16 @@ Then run the one check command, repair what it prints, and answer with one JSON 
 - **A contract** added or changed: make the requirements it applies to honour its definition exactly, kept ones among them, and bring each of their scenario tests to assert the definition the proposed contract holds. Retired: drop what only it fixed.
 - **A recorded example** added or changed: make the requirement it names answer its request, or handle its message, exactly as it records: the status, each header it names, the JSON body, each record it names under its store and key, and the exact messages sent where it lists them, none where the list is empty. Take each expected value from the example, never from what the code does now. It needs no test of its own, and the adapter lays nothing from it: where no contract fixes the route or topic its request or message reaches, register it yourself, as for a requirement no contract fixes.
 
+### Inputs the caller or deployment must supply
+
+Use the proposed requirements, scenarios, standing decisions and applicable contracts, not just the changed records or the skeleton.
+Keep a fixed upstream address fixed. Use a setting when the records give the deployment that choice, even if they leave the key's spelling to you.
+An unstated value is `[unknown]`, not a reason to require a setting. See [translation](references/translation.md).
+
+Require only the caller headers the records call for. A credential sent upstream is not a credential the caller must send.
+Identifying a caller does not decide permission. If the records leave permission `[unknown]`, invent neither a grant nor a denial, an allowlist, or another header.
+Leave an obligation you cannot implement out of `covered`.
+
 ## How to work
 
 Work in this order. Do not skip ahead.
@@ -200,7 +210,7 @@ Replace the block the brief quotes with the filled test, as [testing](references
 - The arrangement is over `omnia_test::host::Backends` and its doubles, booted through `support::boot(backends).await` and closed with `runtime.shutdown()`. A service the tree does not run is a double on `Backends`, never a live connection.
 - The act stays as laid, with the parameter, the body, or the payload the scenario states in place of the placeholders.
 - The assertions are the scenario's: the status, the body, and what the doubles hold after.
-- Where your part has settings, the prelude's `backends()` seeds each key with a `"<value>"` placeholder. Replace each with the value the scenarios run under.
+- Where your part has settings, replace the `"<value>"` seeds in `backends()` with the values the scenarios run under. Neither a test seed nor a header your test sends justifies requiring it in production.
 - A scenario the specification gives you is a test. Invent none. Delete none.
 - A scenario you cannot yet satisfy keeps its ignored test as scaffolded. Its requirement stays out of `covered`.
 
@@ -330,6 +340,7 @@ The rules are the layout's. The [handlers](references/handlers.md), [testing](re
 - A stem's `handlers()` that the root's array does not list. A module under a stem's `src/` that no `pub mod` line of its `lib.rs` declares, or a handler, a type, or a constant standing in the entry itself.
 - A store read under a constant key that answers its miss as an empty collection or a default. A `Deserialize` struct wrapping a response in one `data` field.
 - A refusal answered `Ok(())` from inside a catch. A setting whose name spells a format.
+- A handler newly requires a setting instead of a fixed upstream address, or refuses requests without an extra caller header. Remove the unsupported prerequisite from the implementation and its tests.
 - A required setting read through `config::require`, `config::get`, or `config::parse` under a `pub(crate) const` key or a key spelled at the read, in place of a field of the part's `Settings` struct.
 
 Repair a finding through `edit_files` where it is a change within a file, `delete` where a file goes. Then answer again. The report is yours once the tree stands.

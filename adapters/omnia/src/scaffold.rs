@@ -19,7 +19,7 @@ use emery_sdk::target::{Guarded, Marker};
 use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole};
 
 use self::lists::{Lists, Placement, Topics};
-pub use self::reference::{Gate, Inbound, Wire, registration};
+pub use self::reference::{Gate, Inbound, Wire, cited, registration, sentences, texts_of};
 use self::reference::{Homes, Idiom, Role, Rules};
 use self::stem::{Kind, Stem, lines_of};
 pub use self::work::Work;

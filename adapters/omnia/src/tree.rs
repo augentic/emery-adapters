@@ -1,5 +1,6 @@
 //! Holds the lent tree to the layout's rules before a report or verdict is accepted.
 
+mod inputs;
 mod lists;
 mod misses;
 mod process;
@@ -11,12 +12,14 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use emery_sdk::Error;
+use emery_sdk::spec::Specification;
 use emery_sdk::target::Report;
 use omnia_template::Manifest;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, ExprLit, ItemFn, Lit, LitStr, Local, Macro, Pat, Token};
 
+use self::inputs::Inputs;
 use crate::layout::{self, StemCrate, Toml, TopicTable};
 use crate::scaffold::{Gate, Scaffold, Wire, registration};
 use crate::syntax::{self, Mentions, TodoMarker, Unparsed, path_ends};
@@ -71,7 +74,10 @@ impl<'a> Tree<'a> {
         })
     }
 
-    pub fn check_build(&self, scaffold: &Scaffold, report: &Report) -> Result<Vec<String>, Error> {
+    pub fn check_build(
+        &self, scaffold: &Scaffold, report: &Report, standing: &Inputs,
+        specification: &Specification,
+    ) -> Result<Vec<String>, Error> {
         let mut findings = self.static_drift()?;
         findings.extend(self.split_stems(scaffold));
         findings.extend(self.strays(scaffold)?);
@@ -82,6 +88,7 @@ impl<'a> Tree<'a> {
         findings.extend(self.default_decoders(scaffold));
         findings.extend(self.unconsumed_streams(scaffold));
         findings.extend(self.refused_skips(scaffold));
+        findings.extend(self.inputs().findings(standing, specification));
         findings.extend(self.check_common()?);
         Ok(findings)
     }
