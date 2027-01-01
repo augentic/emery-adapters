@@ -12,6 +12,10 @@ This authorization does not include pushing directly to `main` or a release bran
 
 Leave `RELEASES.md` to the release workflows. Describe user-visible changes, breaking changes and migration steps in the PR summary. Review generated notes on the release branch before publication.
 
+## Issues
+
+Require independent issue approval before `/code` claims or implements an issue. Approval label: `approved`.
+
 ## Map
 
 | Path | Role |
