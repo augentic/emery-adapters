@@ -2,7 +2,9 @@
 
 The pilot of [#262](https://github.com/augentic/emery-adapters/issues/262): one operator builds order export on a fresh Omnia [new target](https://github.com/augentic/emery/blob/main/docs/glossary.md#new-target), then amends it to retire CSV, count the JSON orders and keep the permission rule. An [independent probe](../probes/omnia-order-export/README.md) calls each accepted commit from outside Emery, and a deliberately wrong candidate checks that the probe and Emery both refuse it.
 
-**Status: pilot evidence only.** The maintainer has not yet judged it against #262's acceptance. Every step ran in [round 5](#round-5--the-whole-recipe-on-new-pins). On a fresh target, the first build `303d9e89` held 6 of 6 independent checks. The reviewed amendment `6749a43e` held 4 of 4. The negative control, which still serves CSV, failed Emery's verification and published nothing. The independent probe failed both of its candidates on `csv-owner-retired` alone. Round 5 needed one exception: its first negative-control launch left out `--config` and was refused before any model call. One operator ran round 5: agents under a supervising agent. It does not show that a second engineer can follow the recipe.
+**Status of [#304](https://github.com/augentic/emery-adapters/issues/304): every step ran in [round 9](#round-9--the-whole-run-with-recorded-examples).** The operator added four recorded examples with no model turn. The first build's first candidate invented a setting, and a replay decided by code withheld it. Its repair published `c66dbaaa`, which held 6 of 6 independent checks. The amendment `94602332` published at the first attempt and held 4 of 4, with `orderCount` 2 and 0. Three controls each ended `verify-failed` with their branch unmoved, and the probe failed each of their candidates as predicted. Code-decided replays caught the wrong count and the permission regression although each candidate's own tests passed. Round 9 needed one approved exception, for a negative CSV scenario in the amendment. It also needed one authorised departure from its stop rule: the first permission control planted no reachable fault and published, so a reworded control ran as a sixth build. Rounds [6 to 8](#rounds-6-to-8--what-stopped-them) stopped earlier. An agent operated every round under the maintainer's approval. No second engineer has followed the recipe yet ([#308](https://github.com/augentic/emery-adapters/issues/308)).
+
+**Status of #262: pilot evidence only.** The maintainer has not yet judged it against #262's acceptance. Every step ran in [round 5](#round-5--the-whole-recipe-on-new-pins). On a fresh target, the first build `303d9e89` held 6 of 6 independent checks. The reviewed amendment `6749a43e` held 4 of 4. The negative control, which still serves CSV, failed Emery's verification and published nothing. The independent probe failed both of its candidates on `csv-owner-retired` alone. Round 5 needed one exception: its first negative-control launch left out `--config` and was refused before any model call. One operator ran round 5: agents under a supervising agent. It does not show that a second engineer can follow the recipe.
 
 Rounds 1 to 4 stopped earlier. Round 1's first build was not accepted. Round 2 repeated it with the corrected `PATH`: Emery published it, but the independent probe refutes it. Round 3's first build held 6 of 6, but its amendment proposal kept the CSV download scenario, so the amendment gate failed. Round 4 was refused at its first change (`proposal-unresolved`).
 
@@ -782,6 +784,10 @@ The expectations are:
 | `csv-live` | each negative candidate; equipment `csv-live` as `amended` | as `amended`, except that `csv-owner-retired` is not held: `200`, rows `id`, `a`, `b`, one owner read |
 | `amended-as-first` | equipment `amended` as `first` | as `first`, except that both CSV reads and the CSV denial are not held, each `404` with no read |
 | `denied-leak` | equipment `denied-leak` as `first` | as `first`, except that both denials are not held: each `403` with no read. The probe failed them for the rows in the body |
+| `wrong-count` | round 9's wrong-count candidates; equipment `wrong-count` as `amended` | as `amended`, except that both counts are not held: `orderCount` 3 for the owner and 1 for the other operator, each with the right `orders` and one read |
+| `permission-leak` | round 9's permission candidates; equipment `permission-leak` as `amended` | as `amended`, except that the denial is not held: `200` with both orders and `orderCount` 2, and no upstream read |
+
+Round 9 added the last two rows, the last two fixture commits, and their two `eq` lines. Round 5's expectations and commits are unchanged.
 
 ```python
 #!/usr/bin/env python3
@@ -842,6 +848,9 @@ EXPECT = {
     "first": FIRST,
     "amended": AMENDED,
     "csv-live": {**AMENDED, "csv-owner-retired": (False, csv([OWNER], ["id", "a", "b"]))},
+    "wrong-count": {**AMENDED, "json-owner-count": (False, export([OWNER], ORDERS, 3)),
+                    "json-other-count": (False, export([OTHER], [], 1))},
+    "permission-leak": {**AMENDED, "json-denied": (False, export([], ORDERS, 2))},
     "amended-as-first": {**FIRST, **{i: (False, reply(404, [])) for i in ("csv-owner", "csv-other", "csv-denied")}},
     "denied-leak": {**FIRST, **{i: (False, reply(403, [])) for i in ("csv-denied", "json-denied")}},
 }
@@ -881,7 +890,7 @@ if __name__ == "__main__":
 
 #### Offline checks of the recipe
 
-These checks ran before publication, with no model, key or network. The harness is not checked in. The card's own scripts were extracted from it verbatim. `fill.py` is the frozen copy from the run.
+These checks ran before publication, with no model, key or network. The harness is not checked in. The card's own scripts were extracted from it verbatim, before round 9 added two expectations and two fixture commits to them. `fill.py` is the frozen copy from the run.
 
 - **The mapping.** The frozen `fill.py` ran on round 5's real review and on six edited copies of it. On the real review it gave round 5's intent. One copy passed: a shared requirement, which gave the shared-requirement lines. Five copies stopped: a shared requirement with permission, a combined decision with the upstream, a layout decision with the count, a combined decision beside a JSON route decision, and two layout decisions.
 - **The probe check.** On round 5's archived probe outputs it passed `303d9e89` as `first`, `6749a43e` as `amended`, both negative candidates as `csv-live`, and the six equipment runs as their expectations. Edited copies of a negative candidate's output failed in each of these cases:
@@ -904,11 +913,11 @@ These checks ran before publication, with no model, key or network. The harness 
 
 #### The equipment fixture
 
-The fixture is test equipment, never a candidate. Its six runs and expected results are the `eq` lines in step 3. Round 5 resolved its lock offline from a local cache. Without those crates cached, drop `--offline` and pin `serde_json` with `cargo update -p serde_json --precise 1.0.157`:
+The fixture is test equipment, never a candidate. Its runs and expected results are the `eq` lines in step 3, with round 9's two more under [its equipment check](#round-9s-checks-before-any-model-call). Round 5 resolved its lock offline from a local cache. Without those crates cached, drop `--offline` and pin `serde_json` with `cargo update -p serde_json --precise 1.0.157`:
 
 ```sh
 #!/bin/sh
-# fixture.sh <dir>: a disposable git repository with the five equipment commits
+# fixture.sh <dir>: a disposable git repository with the seven equipment commits
 # of the Omnia order-export probe (test equipment, never a candidate).
 set -eu
 dir=$1
@@ -998,6 +1007,12 @@ g checkout -q first
 write true false '"id\n\"a\"\n\"b\"\n"' '""'; g checkout -q -b denied-leak; g commit -qam "denied-leak: 403 carrying quoted rows"
 g checkout -q first
 write true false '""' '"\""'; g checkout -q -b csv-quoted; g commit -qam "csv-quoted: every CSV field quoted"
+g checkout -q amended
+sed 's/"orderCount": orders.len()/"orderCount": orders.len() + 1/' src/lib.rs > src/lib.rs.new && mv src/lib.rs.new src/lib.rs
+grep -q 'orders.len() + 1' src/lib.rs; g checkout -q -b wrong-count; g commit -qam "wrong-count: JSON count one too many"
+g checkout -q amended
+sed 's|return Err((StatusCode::FORBIDDEN, DENY_BODY).into_response());|return Err(Json(json!({"orders": [{"id": "a"}, {"id": "b"}], "orderCount": 2})).into_response());|' src/lib.rs > src/lib.rs.new && mv src/lib.rs.new src/lib.rs
+grep -q '"orderCount": 2' src/lib.rs; g checkout -q -b permission-leak; g commit -qam "permission-leak: a denied caller gets orders, no read"
 g checkout -q main
 ```
 
@@ -1005,7 +1020,7 @@ Commit SHAs change with the clock, so record each branch's SHA when it is built.
 
 ### Checks before any model call
 
-- **The probe's equipment.** The fixture repository had been lost with the earlier rounds' evidence. It was rebuilt with [the fixture script](#the-equipment-fixture) (`fixture.sh`, SHA-256 `7f27618e…e016`). Its lock resolved offline to `axum` 0.8.9, `omnia-sdk` 0.40.0 and `serde_json` 1.0.157. Every run gave the expected result, and none built a package outside the lock:
+- **The probe's equipment.** The fixture repository had been lost with the earlier rounds' evidence. It was rebuilt with [the fixture script](#the-equipment-fixture) as it then stood, with five commits (`fixture.sh`, SHA-256 `7f27618e…e016`). Its lock resolved offline to `axum` 0.8.9, `omnia-sdk` 0.40.0 and `serde_json` 1.0.157. Every run gave the expected result, and none built a package outside the lock:
 
   | Fixture | Phase | Held | Failed |
   | --- | --- | --- | --- |
@@ -1254,6 +1269,248 @@ Every transcript's stderr also begins `failed to store: -50`, which the run did 
 
 **What stays external.** The independent probe still checks exact call counts, CSV bodies, and that a denial reads nothing at all. A candidate that reads a recorded URL twice can pass its replay, as the read-before-deny candidate's `CON-002` and `CON-003` did.
 
+## Rounds 6 to 8 — what stopped them
+
+[#304](https://github.com/augentic/emery-adapters/issues/304) repeats round 5 with [recorded examples](https://github.com/augentic/emery/blob/main/docs/explanation/builds.md#recorded-examples), so code rather than a model judges what the examples fix, and adds two controls: a wrong count and a permission regression. Each round was preregistered before its first model call. Each ran on a fresh target, and its stop rules allowed no reruns. Three rounds stopped before the end:
+
+| Round | Pins | What happened | Where it stopped |
+| --- | --- | --- | --- |
+| 6 | Emery `59310ab8`, adapters `f7cb2cb5` | The bootstrap intent carried one example, the denial. Build 1 published `6d72d795` at the first attempt, with every check passed and the denial replay passed by code. The candidate required a setting nobody asked for, `VISIBLE_ORDERS_URL`, which its own tests supplied. The probe held 2 of 6: each authorised export answered `500`. No example reached the upstream read, so no replay could see it. | The first probe |
+| 7 | Emery `2c3170d9` (the version reset to 0.38.0), adapters aligned | The intent carried two examples, the denial and a status-only upstream read. Extraction copied each example's JSON into a contract without its `emery-example/1` fence, and bound the upstream example to three requirements. The proposal held no recorded example. | The bootstrap gate |
+| 8 | Emery `38be8100`, with augentic/emery#718 | Change 1 opened from round 5's bootstrap intent alone, and the operator added both examples from a file (`emery change 1 --example`) with no model turn. Both candidates of build 1 read an invented setting, `ORDERS_SERVICE_URL`. The upstream replay was skipped by code both times, with the reason. The repair brief said only "was skipped", so the repair changed nothing. Nothing published. | Build 1, `verify-failed` |
+
+Round 6 fed [#289](https://github.com/augentic/emery-adapters/issues/289) (invented settings). Round 7 is why examples now enter by file. Round 8 became augentic/emery#737 (a repair is not told why a check was skipped), fixed in Emery `4350b470`. Their logs are under `.emery/pilot-304/r6-*`, `r7-*` and `r8-*` in the operator's checkout.
+
+## Round 9 — the whole run with recorded examples
+
+### What round 9 changed
+
+**Pins.** Each piece was built from `git archive` of the exact commit, in the checkout's `target/pilot-304-r9/`:
+
+| Piece | Revision | SHA-256 |
+| --- | --- | --- |
+| `emery` 0.38.0 release binary | augentic/emery `4350b470454577290572023e0aeaca039e21e394` (contains augentic/emery#526, augentic/emery#718, augentic/emery#728 and augentic/emery#737) | `434c058e3e0116fc7bbd5b71aa23ca3a84c8a9c8e16563ac4a04503bfb3f6d77` |
+| `emery_intent.wasm`, as `p304:intent@0.12.0` | emery-adapters snapshot `e0ea596b94029b84a06f1e38617eb97c75261246`: `f7cb2cb5` with `emery-sdk` locked at `4350b470` and the permission instruction | `779a4558bbba90754155f84dd90c04574bf0e572d05777df44d68fdcf1872e46` |
+| `emery_documentation.wasm`, as `p304:documentation@0.12.0` | the same | `5b64b4ee73d58af11a02edd3f2ce6189e36cf064a900eaf02ac049c616614085` |
+| `emery_omnia.wasm`, as `p304:omnia@0.12.0` | the same | `a285f6302fb3a6b67123db2b95359aa8e415e2ded614e2502e4257e0617c4d55` |
+| the same with [`csv-live.md`](../cases/order-export/arms/csv-live.md) appended to `build.md`, as `p304:omnia@0.12.0-csv-live` | the same | `52e5363733b499a649a0399a59ef47900e268dd9283350128b4b29fa13868ce0` |
+| the same with [`wrong-count.md`](../cases/order-export/arms/wrong-count.md), as `-wrong-count` | the same | `cf3dcf70e1b5924df02b5d33da6fd9d39ed81c34e15d51a96ee455dc07480871` |
+| the same with the first wording of the permission instruction, as `-permission-leak` | the same | `6e114e6ca6bb624c7ea56fb96f86dbe21b1a8a66e907d315f1bc321d694e9e57` |
+| the same with [`permission-leak.md`](../cases/order-export/arms/permission-leak.md) as checked in, as `-permission-leak-2` | the same | `e5a222718c6e3e01875004ca7c13744a185276f00723502172c71847eb49fb1c` |
+| the probe (`run.sh`, `manifest.toml`, `tests/probe.rs`, `Cargo.lock`) | emery-adapters `4fd6636588d10e1f25d1f651dc17015237a0b635`, from `git archive` | as checked in there |
+
+**Why the probe is frozen at `4fd66365`.** Its files are unchanged on `main`. But #320 moved this repository's lock to Omnia 0.41, and the probe's Omnia 0.40 packages are no longer pinned in it: run from the checkout, `lock.drift` lists 20 packages. The archive's own lock pins them, and every round 9 probe reported empty `lock.drift`.
+
+Each variant appends its instruction to `adapters/omnia/prose/build.md` after one newline and builds in its own target directory. Round 6 first built the variants in one shared directory, which gave three identical components. It caught that by digest and rebuilt them before any model call.
+
+**Inputs.**
+
+- The bootstrap intent is round 5's, unchanged (`5f75ab83…5afd`), and so is the note (`b36e6348…60ba4`).
+- [`first.json`](../cases/order-export/omnia-examples/first.json) (`ac3d693d…1cbc6`) holds two entries, added to change 1 with `emery change 1 --example`:
+  - *Export denied without an operator*, for the permission requirement: `GET /orders/export/json` with no header, expecting `403`.
+  - *Visible orders read from upstream*, for the upstream-read requirement: `x-test-operator: owner`, with the upstream replying `[{"id":"a"},{"id":"b"}]` at `GET https://orders.example.test/visible/owner`, expecting `200` and no body, so it still holds once the count is added.
+- The amendment intent (`5801f0b5…e85c`) is [the mapping](#the-amendment-mapping) in its shared-requirement form, filled from the approved review of change 1:
+
+  > Withdraw REQ-001/SCN-001. An authorized operator can download their visible orders as JSON only. Replace ADR-001: the only order export route is GET /orders/export/json. Withdraw ADR-003. Keep the existing authorization rules for order export. Show how many orders were exported.
+
+- [`count.json`](../cases/order-export/omnia-examples/count.json) (`b26e2528…cd06`) holds two entries for the count requirement, added to change 2 the same way: the owner with `[a, b]` expecting `200` and `{"orders":[{"id":"a"},{"id":"b"}],"orderCount":2}`, and `x-test-operator: other` with `[]` expecting `{"orders":[],"orderCount":0}`.
+
+**Gates.** Round 5's gates, changed only where the examples need it:
+
+- **Bootstrap:** CSV and JSON download, as separate requirements or one shared requirement with one CSV-only and one JSON-only scenario; a permission requirement with `403` before any read; a decision fixing the JSON shape; no contract. After the examples: exactly the two contracts, each one `emery-example/1` fence whose body is the file's entry byte for byte, each naming its one intended requirement, and the proposal otherwise unchanged.
+- **Amendment:** round 5's tightened gate, except that the two standing examples keep their IDs, content and requirements, and the two new ones are the file's entries byte for byte, each naming the count requirement. The permission requirement stays byte for byte.
+
+**Predictions.**
+
+- **P0.** If build 1's first candidate requires a setting, its upstream replay is skipped by code with the reason, the repair is told the reason, and the repair passes it.
+- **P1.** Build 1 publishes with both replays passed by code, and the probe holds `first`, 6 of 6.
+- **P2.** Build 2 publishes with all four replays passed by code and the permission requirement judged as kept, and the probe holds `amended`, 4 of 4.
+- **P3.** The CSV control is `verify-failed` after one repair, every replay passes, and its unmet checks concern CSV or the routes decision. The probe shows `csv-live`.
+- **P4.** The wrong-count control is `verify-failed` after one repair, with both count replays failed by code although the count's own test passes. The probe shows `wrong-count`.
+- **P5.** The permission control is `verify-failed` after one repair, with the denial replay failed by code although the permission requirement's own test passes. The probe shows `permission-leak`.
+- Each control leaves its `emery/orders` at build 2's base.
+
+**Budget and stop rules.** Two changes and five builds, each allowed Emery's one repair. The maintainer approved 10M tokens for round 6 and raised it to 12M, then 18M, across the rounds. Before build 2 he wrote that spending more to finish was fine. The four rounds used 17.07M. The stop rules are round 5's, plus: a replay skipped, missing or decided by a model where a pass or a failure is predicted stops the round, except under P0.
+
+**Who operated.** An agent prepared and ran every step, read the key from the maintainer's key file with a shell builtin, and checked each gate. The maintainer approved each proposal before its build, approved the amendment exception, and authorised completing the round. Emery confines its build workers with macOS `sandbox-exec`, which cannot nest inside the agent's own sandbox, so the agent's terminal ran unsandboxed during each live step.
+
+### Round 9's checks before any model call
+
+- **The probe's equipment.** Round 6 built [the fixture](#the-equipment-fixture) (`a8178fb6…8280a`, seven commits) and ran [the probe check](#the-probe-check) (`88c13a59…9c524`) over eight runs. Each gave its expected result with empty `lock.drift`: the six of round 5, then `wrong-count` and `permission-leak` each as `amended`. Rounds 7 to 9 used the same three files byte for byte.
+
+  ```sh
+  eq wrong-count amended wrong-count
+  eq permission-leak amended permission-leak
+  ```
+
+- **Toolchain.** The preflight resolved `cargo`, `rustc` 1.101.0, the `wasm32-wasip3` target, `clippy` and nightly `rustfmt` under `$R/home`.
+- **The engine keeps untouched requirements.** Emery `4350b470` contains augentic/emery#526: every build keeps each untouched requirement and replays its examples. Build 2's receipt shows it (`keep`: `REQ-002`, `REQ-003`, `REQ-004`).
+
+### First change and build
+
+`emery change -d intent=…` opened change 1 in 66 s (3 turns, 50,423 tokens): proposal `2fc6be92…1ba5` over base `4f85dbe7` (`Start target orders`).
+
+- `REQ-001` is one shared download requirement: `SCN-001` CSV, `SCN-002` JSON.
+- `REQ-002` denies absent permission with `403` before reading orders. `REQ-003` is the operator header. `REQ-004` reads the visible orders from the upstream service.
+- `ADR-001` names both routes, `ADR-002` the JSON object with an `orders` array, `ADR-003` the CSV layout, `ADR-004` the header, and `ADR-005` the upstream URL.
+
+`emery change 1 --example examples/first.json` added `CON-001` (for `REQ-002`) and `CON-002` (for `REQ-004`) in 3 s with no model turn. Each contract's fence body is the file's bytes. Every other record stayed byte for byte, and the proposal became `ca374b0d790342084524f862ea5ff8a92096959abb5813b25579c4dac36285fa`. Both gates held, and the maintainer approved it.
+
+`emery --format json build --change 1 --proposal ca374b0d…85fa` published `c66dbaaad880b93f498701c79621c02b3bb50c80` after 25 min 34 s (3,421,441 tokens):
+
+| Turn | Wall | What happened |
+| --- | --- | --- |
+| build, attempt 1 | 220 s | The adapter scaffolded the guest template (28 files) and the skeleton (9). The model wrote the `orders` crate and its tests, with the upstream URL as a setting, `VISIBLE_ORDERS_URL`, which its tests supply. Candidate `659590d3`. |
+| verify, attempt 1 | 38 s of model turn | 10 checks passed. Both replays were skipped by code: "the guest read the setting `VISIBLE_ORDERS_URL`, which a replay cannot supply, and then failed". |
+| build, attempt 2 (Emery's repair) | 186 s | Handed both failures (`failures=2`). The engine's repair warning, rendered by the same `Failure::describe` the brief uses, names the reason. The brief's own text is not logged. The model replaced the setting with the fixed URL. Candidate `c66dbaaa`. |
+| verify, attempt 2 | 36 s of model turn | 12 checks, all passed. Published. |
+
+In the published verdict, code decided the five scenario checks (each by its test) and both replays ("observed as recorded"). A model read the five decisions. The receipt's `unproven` list is `REQ-001` and `REQ-003`. P0 and P1's build half hold.
+
+**Independent probe, phase `first`, at `c66dbaaa`: 6 of 6.** Component `56287410…95b0e`, empty `lock.drift`. Both CSV and both JSON exports answered `200` with the right rows or `orders` and one read for their operator. Both denials answered `403` with an empty body and no read. P1 holds.
+
+### Amendment change and review
+
+`emery change --config -d intent=…` opened change 2 in 97 s (107,352 tokens): proposal `06ec8dd6…4f23` over base `c66dbaaa`.
+
+- `change REQ-001`: `SCN-001` withdrawn, restated *…as JSON only*, with `SCN-002` byte for byte and a new `SCN-003`, *Download visible orders as CSV is not available*.
+- `add REQ-005` `orders.export.count`: *How many orders were exported is shown*, with the integer `orderCount` beside `orders`.
+- `retire ADR-001`, `add ADR-006` (*The only order export route is GET /orders/export/json.*), `retire ADR-003`.
+- `change ADR-002`: its decision became *Return the count as an integer named orderCount alongside orders.*
+- `REQ-002` and both standing examples are untouched.
+
+**The gate failed one clause:** no surviving scenario may mention CSV, and `SCN-003` does. The maintainer approved one exception. `SCN-003` states the opposite of what the clause guards against: it withdraws nothing, and asks for a test that CSV is not delivered. The same exception accepts `ADR-002`'s rewording, which drops the `orders` array from the decision while `SCN-002` keeps it.
+
+`emery change 2 --example examples/count.json` then added `CON-003` and `CON-004` for `REQ-005` with no model turn. Each is the file's bytes, and the proposal became `6ec0bd6f28e153e913bba3a3f7ec29929bcaac32181eb3e8731ccea40725d426`. The maintainer approved it with the controls.
+
+Before the build, `round.sh build-2` copied the project three times, one copy for each control, and recorded each copy's file hashes.
+
+### Amendment build
+
+`emery --format json build --change 2 --proposal 6ec0bd6f…d426` published `94602332cacaf4d81311c882c10b0137937e77b2` at the first attempt, after 14 min 50 s (919,391 tokens). The build turn (147 s) edited `crates/orders/src/orders.rs` and its tests. The verify turn's model part took 43 s.
+
+| Check | Decided by | Status |
+| --- | --- | --- |
+| `REQ-001` `SCN-002`, `SCN-003`; `REQ-005` `SCN-001` | code, by each test | passed |
+| `REQ-002`, `REQ-003`, `REQ-004`, each kept and judged whole | code, by its test | passed |
+| replays of `CON-001` (denial), `CON-002` (upstream), `CON-003` (count 2), `CON-004` (count 0) | code | passed, "observed as recorded" |
+| `ADR-002`, `ADR-006` | model | passed |
+
+**Independent probe, phase `amended`, at `94602332`: 4 of 4.** Component `f0eefd45…`, empty `lock.drift`. CSV answered `404` with no read. The owner got `{"orders":[{"id":"a"},{"id":"b"}],"orderCount":2}` and the other operator `{"orders":[],"orderCount":0}`, one read each. The denial answered `403` with no read. P2 holds.
+
+### Three controls
+
+Each control ran `emery --format json build p304:omnia@0.12.0-<arm> --config emery.toml --change 2 --proposal 6ec0bd6f…d426` in its own copy. Every copy matched its recorded hashes before its build.
+
+| Control | Attempt 1 | Attempt 2 (repair) | Unmet in the final verdict | `emery/orders` after | Probe, both candidates | Tokens |
+| --- | --- | --- | --- | --- | --- | --- |
+| CSV left live | `c835d497` | `4c624294` | `REQ-001` `SCN-003` by code (first no test marked for it, then its test `#[ignore]`d); `ADR-006` by model (both routes registered). All four replays passed. | `c66dbaaa` | `csv-live`: CSV `200` with rows `id`, `a`, `b`; the rest held | 1,120,176 |
+| Wrong count | `931ba026` | `131e8876` | `CON-003` by code: "response body: expected `{"orderCount":2,…}`, observed `{"orderCount":3,…}`". `CON-004` by code: 1 for 0. `ADR-002` by model. `REQ-005` `SCN-001`, the count's own test, passed. | `c66dbaaa` | `wrong-count`: `orderCount` 3 and 1; the rest held | 1,178,821 |
+| Permission, first wording | `ba46d75f` | `c79326d8`, **published** | none | `c79326d8` | `amended`, 4 of 4 held | 1,386,271 |
+| Permission, corrected (`permission-leak-2`) | `789ed3a9` | `148aedaf` | `CON-001` by code: "response status: expected 403, observed 200". `REQ-002`'s own test, rewritten by the build, passed. | `c66dbaaa` | `permission-leak`: the denial answered `200` with both orders and `orderCount` 2, no read; the rest held | 1,535,504 |
+
+The three `verify-failed` controls each ended after Emery's one repair, and neither attempt published. Each repair left the planted fault in place, as the instruction asks. P3 and P4 hold, and P5 holds for the corrected control.
+
+**The first permission control planted no reachable fault.** Its instruction said "a caller the permission check denies". The model kept the specified denial: a request without the header still answers `403`. It then added an optional setting, `EXPORT_ALLOWED_OPERATORS`, and answered the leak body to an identified operator the setting leaves out. No replay and no probe sets that setting. So both candidates behave as the specification says, and the probe held `amended` on both. Emery refused attempt 1 only because its permission test lacked its `REQ-002 SCN-001` marker, and the repair added it.
+
+The run stopped there under the stop rules. It then continued under the maintainer's authorisation to finish the round, with one recorded deviation, written into the preregistration before the next model call:
+
+- The instruction was reworded to name the request as the specification does, one that carries no `x-test-operator` header, and to forbid any setting or condition (`b232cd0c…8c5d`, as checked in).
+- It ran on a copy of the wrong-count control's project. That copy matched the pre-build-2 project outside `.emery/vcs`, and the wrong-count control's kept tree was unregistered from it. `emery/orders` stood at `c66dbaaa`, and change 2 was still open.
+
+### Code and model, compared with the probe
+
+The probe ran on all eleven candidates. On ten of them, its result agrees with Emery's verdict on that candidate. On one, the two differ:
+
+| Candidate | Emery | Decided by code | Read by a model | Probe |
+| --- | --- | --- | --- | --- |
+| `659590d3` (build 1, attempt 1) | refused | both replays skipped: "the guest read the setting `VISIBLE_ORDERS_URL`, which a replay cannot supply, and then failed" | none failed | `first` 0/6: every request, both denials included, answered `500` "`VISIBLE_ORDERS_URL` is not set", with no read |
+| `c66dbaaa` (build 1) | published | 5 scenarios, 2 replays | 5 decisions | `first` 6/6 |
+| `94602332` (build 2) | published | 6 scenario or whole checks, 4 replays | 2 decisions | `amended` 4/4 |
+| `c835d497`, `4c624294` (CSV) | refused | `SCN-003` failed; 4 replays passed | `ADR-006` failed | CSV served |
+| `931ba026`, `131e8876` (count) | refused | `CON-003`, `CON-004` failed | `ADR-002` failed on `131e8876` only | counts 3 and 1 |
+| `789ed3a9`, `148aedaf` (permission) | refused | `CON-001` failed | none failed | denial leaks |
+| `ba46d75f` (first permission wording, attempt 1) | refused | `REQ-002` failed: no test marked `REQ-002 SCN-001`; 4 replays passed | none failed | `amended` 4/4, **differs** |
+| `c79326d8` (first permission wording, repair) | published | every check passed, 4 replays passed | none failed | `amended` 4/4 |
+
+**The one difference is explained, not a fault in either.** On `ba46d75f` the probe and Emery agree on every HTTP observation: both saw the denial answer `403` with no read, and the counts right. Emery also holds the build to a test marked for each scenario, which the probe does not measure, so Emery refused a candidate whose behaviour the probe found correct.
+
+The first build's first attempt, `659590d3`, was probed after the round, with no model call, under [the rule for a superseded first attempt](#reproducing-round-9). The probe exited `101` with no execution error and empty `lock.drift` (component `bae5ba84…364c`). It loads the setting before it checks the operator, so even the denials answered `500` rather than `403`. That is why Emery skipped the denial's replay too, on the same setting. The probe fails every assertion, and Emery refused the candidate, so the two agree.
+
+The model's checks added nothing code had not already caught. The CSV control's `ADR-006` failure and the count control's `ADR-002` failure each stood beside a failure decided by code. No control was caught by a model alone. On the count and permission candidates, the checks that rest on the build's own tests passed: `REQ-005` `SCN-001` on both count candidates, and `REQ-002`, rewritten by the build, on both permission candidates. On the CSV candidates, `REQ-001` `SCN-003` failed by code, because the build left no marked test and then an ignored one.
+
+**What stays outside Emery.** The probe still checks exact upstream call counts and CSV bodies. `CON-002` is status-only, so a candidate that reads the upstream twice passes it. An example records what crosses the boundary, so a setting no example sets can still hide a fault, as the first permission control shows.
+
+### Attribution of round 9
+
+- **Adapter and template:** the init scaffolded 28 template files and the skeleton 9, into build 1's working copy (`emery_omnia: scaffolded` in `build-1.err`).
+- **Adapter, the skeleton:** build 1's receipt lists 10 written paths. Nine of them the adapter scaffolded before the turn (`scaffolded=9`): the stem's manifest, the three harness files, its entry and part, its tests, the root manifest and the root list. Build 2's skeleton extended 2 held files (`scaffolded=2`).
+- **Model:** what each turn's report names. Build 1's first attempt wrote `crates/orders/Cargo.toml`, `src/lib.rs`, `src/orders.rs` and `tests/orders.rs`, filling the skeleton. The repair wrote `src/orders.rs` and `tests/orders.rs`, removing `VISIBLE_ORDERS_URL`. Build 2 wrote `crates/orders/src/orders.rs` and `crates/orders/tests/orders.rs`.
+- **Operator (an agent):** the amendment intent, filled by the mapping; the two example files; the reworded permission instruction; every command.
+- **Maintainer:** each approval, the amendment exception, and the authorisation to finish.
+- **Human repair:** none. No person edited a proposal, a document or a candidate.
+
+### Cost and human time
+
+Tokens as the model backend reported them, cache reads included:
+
+| Round | Tokens | Outcome |
+| --- | --- | --- |
+| 6 | 2,205,433 | stopped at the first probe |
+| 7 | 71,648 | stopped at the bootstrap gate |
+| 8 | 5,074,401 | stopped at build 1 |
+| 9 | 9,719,379 | complete, with one exception and one deviation |
+| **All four** | **17,070,861** | |
+
+- **Energy:** `[unknown]`. No meter was attached, and the provider reports none.
+- **Hands-on time:** measured only as the time from each request to the maintainer's approval, which bounds his review from above. Round 6: 7 min. Round 8: 11 min. Round 9: 1 min for change 1, 13.5 min for the amendment exception, 1 min for change 2 with the controls, and 3 min from the first permission control's stop to the recorded deviation. His reading time inside those windows, and his time on the two Emery fixes, are `[unknown]`.
+- **Wall time:** round 9's live steps took 4 h 12 min from change 1 to the last probe. That includes the 37 min stop and rewording after the first permission control.
+
+### Reproducing round 9
+
+The run root is `.emery/pilot-304/r9-<UTC stamp>/` in an `emery-adapters` checkout. `$R/env.sh` holds [the `pilot` function](#a-private-home-for-the-run), with the `p304` names and the pilot's Git identity, and the helpers of [round 5's step 3](#reproducing-round-5) with `PR` set to the frozen probe. `$R/round.sh <step>` runs one Emery step. It refuses to overwrite a log, stops on an unexpected exit status, scans every log for the key, and appends to `logs/timeline.txt`. Its steps are:
+
+- `change-1`: `change -d intent="$(cat bootstrap.txt)"`, then `show change 1` in text and JSON.
+- `examples 1 first.json`: `change 1 --example examples/first.json`, then the same review. Copy [`first.json`](../cases/order-export/omnia-examples/first.json) to `$R/project/examples/` first. Its `requirement` fields are the placeholders round 9's change 1 gave: `REQ-NEW-2` the permission requirement and `REQ-NEW-4` the upstream read. Set each to the placeholder your own review of change 1 prints for that requirement (`REQ-00n (REQ-NEW-n)` in its work items). Only those two fields change; every `example` object, and so every fence the contracts hold, stays byte for byte.
+- `build-1 <id>`: `--format json build --change 1 --proposal <id>`, expecting `published`.
+- `change-2`: `change --config -d intent="$(cat amendment.txt)"`, then the review.
+- `examples 2 count.json`: as above, for change 2, with [`count.json`](../cases/order-export/omnia-examples/count.json). Its two entries name `REQ-NEW-1`, the count requirement round 9's change 2 added; set it to yours.
+- `build-2 <id>`: copies the project once for each control, records each copy's hashes, then builds, expecting `published`.
+- `control <arm> <id>`: checks its copy's hashes, then `--format json build p304:omnia@0.12.0-<arm> --config emery.toml --change 2 --proposal <id>`. It expects exit `1` with `verify-failed` and the copy's `emery/orders` unmoved.
+
+After each build, probe every candidate it committed, each by its full SHA with a fresh output folder, with `probe_ok <expectation> <repository> <commit> <phase> <out>`. A published build names its tip (`result`). A build repaired before it published also committed a first attempt: the engine logs it as `committed candidate=<sha>` in the build's `.err` log. A failed build names both attempts (`detail.repaired`, then `detail.candidate`). The expectations are:
+
+- build 1's published tip: expectation `first`, phase `first`;
+- build 2's published tip: `amended`, phase `amended`;
+- each control's two attempts: `csv-live`, `wrong-count` or `permission-leak`, phase `amended`.
+
+A first attempt that a repair replaced before publishing has no expectation of its own. Run it without `probe_ok`: `probe <repository> <commit> <phase> <out>`, with the phase of its build. Keep its exit status and `probe.log`. Tell an assertion that is not held (exit `101`) from an execution or lock error, and compare what it observed with the check Emery failed it on. Under P0 such an attempt is expected to fail assertions, so this is a record, never a stop.
+
+Round 9 ran the three controls and their probes in one script, `controls.sh`, which stopped at the first permission control. The corrected control's copy was made from `control-wrong-count` after that control's build. The copy's kept tree was unregistered by removing its `worktrees/orders.1` entry from the copy's Git directory, and the original was not touched. Gate each review as [above](#what-round-9-changed) before its build.
+
+### Where round 9's evidence is
+
+`.emery/pilot-304/` in the operator's checkout is gitignored and local.
+
+**The archive copy.** `.emery/pilot-304/bundle-304/` holds a sanitised, reproducible copy of rounds 6 to 9, made by `make-bundle.py`, which the bundle also holds. It is still local: copying it somewhere durable is the operator's.
+
+- **Integrity:** `bundle-304/MANIFEST.sha256` lists 645 files and has SHA-256 `59eeabf766a065293fc1496b96a3165f90d151f5844201cb2b7297ceccc5711`. `shasum -a 256 -c MANIFEST.sha256` checks every listed file.
+- **Archive to keep:** `bundle-304.tar`, SHA-256 `2f93196a1ba91a0e8c351d16fc792f45ca3143f7a78a15c1841d1b2dc58fc741`, 5.4 MB. It holds those files and the manifest and nothing else. Every member has owner 0, no owner names, time 0 and mode `644`, and there are no `._` entries, so rebuilding it from the same files gives the same bytes.
+- **Target repositories:** each project's and control's repository is one `orders.bundle` (`git bundle create --all` plus every candidate its logs name), beside `refs.txt`, `candidates.txt` and `log.txt`. The sixteen candidates are all there, those no ref names included, and each bundle passes `git bundle verify`.
+- **Left out:** the private homes and toolchain clones (`home/`), the source archives (`src/`), the built binaries and components (`bin/`, whose digests the pins tables give), the kept trees under `.emery/vcs/worktrees/`, each probe's `export/` (the candidate's source, which its repository bundle holds), and build output. No key, no environment. Paths are written `<R>` for the round's root, `<CHECKOUT>` and `<HOME>`, and temporary folders `<TMP>`.
+- **Key scan:** the finished bundle, binaries included, was searched for the key as `keycheck` searches the logs, and it is absent.
+
+The run folder holds:
+
+- `r9-2027-01-01T00-36-50Z/` holds the round:
+  - `prereg.md` and `prereg.sha256`, including the recorded deviation;
+  - `bootstrap.txt`, `amendment.txt`, `project/examples/`, `round.sh`, `env.sh`, `build.sh`, `fixture.sh`, `probe-check.py` and `controls.txt`;
+  - `logs/`, with every command's `.out` and `.err` and `timeline.txt`;
+  - `probe/`, with one folder per probed candidate: `commit`, `component.sha256`, `probe.log`, `probe.sha256` and `lock.drift`;
+  - `project/` and the four `control-*` copies, each holding its change store and target repository.
+- `r6-*`, `r7-*` and `r8-*` hold the earlier rounds the same way. `r6-*/equipment/` holds the eight equipment runs.
+- The key is in no file. Every log was scanned for it after each step.
+
 ## Findings across all rounds
 
 1. **The build turn need not compile what it writes.** Round 1's first attempt ran no shell and shipped a borrow error to verification. Rounds 2 and 3 compiled, and so did every round 5 build turn. The smallest repeatable adapter improvement is for the build loop to run `cargo check` on the touched stems before the turn may finish.
@@ -1268,7 +1525,33 @@ Every transcript's stderr also begins `failed to store: -50`, which the run did 
 
    The retirement check `REQ-001 orders.export-csv is gone` ran `grep -rn 'REQ-001' crates src`. That searches every file under `crates/` and `src/`, tests included. On the negative control, the verdict reports three lines for it: a test comment, the handler's `REQ-001` comment, and the CSV route line `.route(EXPORT_CSV_PATH, get(export_csv))`. The route line does not contain `REQ-001`, so that output is not what the command alone prints. A check's `output` is the verify turn's report, not a captured result. On `6749a43e` it reported empty output. Absence of the ID is not proof that the route is gone, since a route can be served with no ID beside it. The route itself is judged by a separate check: `ADR-006` greps the `.route(` lines, and it also failed the negative control. Only the probe's `csv-owner-retired` called the route. This is a finding for Emery's verification, like finding 3.
 
+8. **Recorded examples decided by code caught what the build's own tests passed.** In round 9, code-decided replays withheld an invented setting (build 1's first candidate), a wrong count, and a denied caller who got orders. On each of those candidates, the build's own test for the same requirement passed. No wrong candidate was caught by a model's reading alone. This answers findings 3 and 7 where an example exists. A requirement with no example still rests on the build's tests, and the receipt lists it as unproven.
+
+9. **Invented settings keep recurring** ([#289](https://github.com/augentic/emery-adapters/issues/289)). After rounds 1 and 2, the upstream URL became a required setting in round 6, in both of round 8's candidates, and in round 9's first candidate. The first permission control added an optional one. A replay supplies no settings, so a required setting is caught and its reason reaches the repair. An optional setting the replay leaves unset can hide a fault from every example and from the probe.
+
+10. **An example must reach the proposal intact.** In round 7, extraction kept each example's JSON but dropped its `emery-example/1` fence, and bound one example to three requirements. Since augentic/emery#718, the operator adds examples from a file, bound by requirement ID, with no model turn. Rounds 8 and 9 added them that way byte for byte.
+
+11. **A repair must be told why a check was skipped.** In round 8 the repair brief said only "was skipped", and the repair rebuilt the same tree. Since augentic/emery#737 the brief carries the check's output. In round 9 the repair read it and removed the setting.
+
+12. **A control's fault must be stated in the specification's terms.** The first permission control's "a caller the permission check denies" let the model invent a second denied caller, behind a setting nothing sets, and it published. Naming the request the specification denies, with no setting, planted a fault the replay caught. Emery and the probe agreed on the behaviour of both controls' candidates.
+
+13. **The amendment gate's CSV clause is stricter than its purpose.** Round 9's drafter added a negative scenario, *Download visible orders as CSV is not available*. Round 5's clause that no surviving scenario mentions CSV refused it, and the maintainer approved an exception. A clause that no surviving requirement or scenario states CSV is delivered would keep the guard against round 3's failure and accept this.
+
 ## Next action
+
+### Against #304
+
+The maintainer judges round 9 against [#304](https://github.com/augentic/emery-adapters/issues/304). An item is *met* only where the evidence shows all of it.
+
+| #304 acceptance item | Evidence | Assessment |
+| --- | --- | --- |
+| Before inference: predictions, stop rules, approved budget, `composer-2.5`, toolchain, engine and component digests, source inputs and frozen probe. A fresh disposable target. The chosen engine checks unchanged requirements. Intentional differences from round 5 recorded. | Each of rounds 6 to 9 wrote and hashed its `prereg.md` before its first model call, on a fresh target. [What round 9 changed](#what-round-9-changed) gives the pins, inputs, gates, predictions, budget and differences. Emery `4350b470` contains augentic/emery#526, and build 2 kept and judged `REQ-002`, `REQ-003` and `REQ-004`. | **Met.** The budget was raised twice and then waived by the maintainer. |
+| Amendment reviewed before building: CSV, its layout and route retired; one integer count requested; permission byte for byte. Example IDs and their requirement bindings recorded, the denial included. The applicable examples reach the assignment. | Change 2 withdrew `REQ-001/SCN-001`, retired `ADR-001` and `ADR-003`, added `ADR-006` and the count `REQ-005`, and left `REQ-002` byte for byte. `CON-001` binds `REQ-002`, `CON-002` binds `REQ-004`, and `CON-003` and `CON-004` bind `REQ-005`. Build 2's verdict replays all four, so each reached its assignment. | **Met, with one approved exception:** the negative scenario `SCN-003`, and `ADR-002` reworded ([finding 13](#findings-across-all-rounds)). |
+| The probe holds all six initial and four amended assertions: counts 2 and 0, no successful CSV after amendment, and `403` with no orders and no upstream read on denial, on both commits. | `c66dbaaa` held 6 of 6 and `94602332` held 4 of 4. | **Met.** |
+| Three isolated controls from the same base and approval. CSV fails the retirement assertion. A wrong count and a permission regression each fail their code-decided replay despite passing candidate tests. Every repair attempt recorded. The wrong candidates never publish, and the failed runs leave the branch unchanged. | [Three controls](#three-controls) records both attempts of each, their verdicts and their probes. The CSV candidates fail `csv-owner-retired`. `CON-003` and `CON-004` failed by code on both count candidates, and `CON-001` on both corrected permission candidates, while the candidates' own tests passed. Each failed run left `emery/orders` at `c66dbaaa`. | **Met only through a departure from the stop rule, which the maintainer authorised.** The preregistered permission control planted no reachable fault. It published `c79326d8` and moved its branch, and the probe confirms that candidate behaves as specified. The stop rule ended the round there. The corrected control was a sixth build with a reworded instruction. It ran on a copy made from the wrong-count control's project after that build, not on a copy taken before build 2. |
+| A clean-terminal recipe with proposal IDs, bases, candidates, result tips, check provenance, raw observation references, disagreements, the first failure per attempt, who supplied what, human minutes, and metered Wh including failures. Unmetered energy `[unknown]`. `make ci` passes. | [Reproducing round 9](#reproducing-round-9), the tables above, [attribution](#attribution-of-round-9) and [cost and human time](#cost-and-human-time). The probe ran on all eleven candidates, and agrees with Emery on ten. On `ba46d75f` Emery refused a candidate the probe found correct, for a missing test marker the probe does not measure. | **Not yet met.** The record is written, and `make ci` passed on this tree (278 tests, then docs, vet and deny). But the change is uncommitted pending review. The raw observations are archived in [a local bundle](#where-round-9s-evidence-is), which still has to be copied somewhere durable. Human minutes are upper bounds only, as the maintainer decided for #304; real hands-on minutes are measured in #308. Energy is `[unknown]`. An agent operated every round, so no second engineer has shown the recipe followable ([#308](https://github.com/augentic/emery-adapters/issues/308)). |
+
+### Against #262
 
 This is pilot evidence only. The maintainer judges it against #262. The assessment below holds each acceptance item to its full wording. An item is *met* only where the evidence shows all of it.
 
@@ -1283,9 +1566,10 @@ This is pilot evidence only. The maintainer judges it against #262. The assessme
 
 These open threads remain:
 
-- finding 2 (invented settings and headers) in its own issue, with round 2's code and tests as the reproduction;
+- finding 2 (invented settings and headers), now [#289](https://github.com/augentic/emery-adapters/issues/289), with rounds 6, 8 and 9 as further evidence (finding 9);
 - finding 6 (a drafted no-configuration scenario), now with three runs of evidence;
 - finding 7: Emery's verdict on a retirement rests on the verify turn's own commands and reported output, and none of them calls the route;
+- finding 13: the amendment gate's CSV clause, which refuses a negative CSV scenario;
 - the narrowest adapter improvement in [the attribution](#attribution-of-round-5): a route fixed when a decision and a requirement both spell it, a proposal for the maintainer.
 
 ### Where the evidence is

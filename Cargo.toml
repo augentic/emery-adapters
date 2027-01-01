@@ -86,7 +86,7 @@ wasip3 = "0.12.0"
 
 test-programs = { path = "crates/test-programs" }
 
-emery-sdk = "0.39.0"
+emery-sdk = "0.38.0"
 # The engine's `emery:toolchain` host, from the engine revision the SDK patch
 # pins: the suites link it, or a scripted stand-in over its bindings.
 emery-toolchain-host = { git = "https://github.com/augentic/emery" }
