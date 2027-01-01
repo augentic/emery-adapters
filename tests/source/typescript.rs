@@ -1557,6 +1557,7 @@ async fn query_columns() {
             .all(|claim| claim.kind == ClaimKind::Type),
         "code adds declarations alone"
     );
+    assert_eq!(required(&evidence), ["stock.items"], "the script's requirement alone");
     assert_eq!(declared(&evidence), ["ItemRow", "StockRepository"]);
     for (name, anchor, synopsis, declaration) in [
         (
