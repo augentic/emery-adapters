@@ -199,7 +199,7 @@ pub fn pub_consts(file: &syn::File) -> Vec<Const> {
         .collect()
 }
 
-const fn str_lit(expr: &Expr) -> Option<&LitStr> {
+pub const fn str_lit(expr: &Expr) -> Option<&LitStr> {
     match expr {
         Expr::Lit(ExprLit {
             lit: Lit::Str(lit), ..
@@ -556,7 +556,7 @@ pub fn chain_end(text: &str, file: &syn::File, name: &str) -> Option<usize> {
     byte_offset(text, end.line, end.column)
 }
 
-fn is_registration_chain(mut expr: &Expr) -> bool {
+pub fn is_registration_chain(mut expr: &Expr) -> bool {
     while let Expr::MethodCall(call) = expr {
         if !REGISTRATIONS.iter().any(|method| call.method == method) {
             return false;
@@ -811,7 +811,7 @@ fn is_response_type(ty: &Type) -> bool {
     )
 }
 
-fn first_type_arg<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
+pub fn first_type_arg<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
     let Type::Path(type_path) = ty else { return None };
     let segment = type_path.path.segments.last()?;
     if segment.ident != wrapper {

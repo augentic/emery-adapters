@@ -19,7 +19,7 @@ use emery_sdk::target::{Guarded, Marker};
 use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole};
 
 use self::lists::{Lists, Placement, Topics};
-pub use self::reference::{Gate, Inbound, Wire, registration};
+pub use self::reference::{Gate, Inbound, Wire, cited, registration, sentences, texts_of};
 use self::reference::{Homes, Idiom, Role, Rules};
 use self::stem::{Kind, Stem, lines_of};
 pub use self::work::Work;
@@ -269,6 +269,11 @@ impl Scaffold {
     // where it lists one.
     pub const fn inbound(&self) -> Option<&Inbound> {
         self.plan.inbound.as_ref()
+    }
+
+    // The design's prefix applies even when the builder chooses the route.
+    pub fn gates(&self, path: &str) -> bool {
+        self.plan.gate.as_ref().is_some_and(|gate| gate.under(path))
     }
 
     // The gate the build's handlers under its prefix call, where the design

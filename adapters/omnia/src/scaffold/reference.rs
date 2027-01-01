@@ -63,7 +63,7 @@ fn choice(paragraph: &str) -> &str {
 // The sentences of `text`'s choice: each line cut after a full stop, a semicolon, a
 // question mark, or an exclamation mark that a space or the line's end
 // follows, so a dot within a path or a version continues its sentence.
-fn sentences(text: &str) -> impl Iterator<Item = &str> {
+pub fn sentences(text: &str) -> impl Iterator<Item = &str> {
     choice(text).lines().flat_map(|line| {
         let mut sentences = Vec::new();
         let mut start = 0;
@@ -95,7 +95,7 @@ fn own_texts(work: &Work) -> impl Iterator<Item = &str> {
     texts_of(&work.touched)
 }
 
-fn texts_of<'r>(
+pub fn texts_of<'r>(
     requirements: impl IntoIterator<Item = &'r Requirement>,
 ) -> impl Iterator<Item = &'r str> {
     requirements.into_iter().flat_map(|requirement| {
@@ -127,7 +127,7 @@ fn spell(text: &str, into: &mut BTreeSet<String>) {
 
 // The requirement ids the paragraph cites, a `REQ-a through REQ-b` range
 // expanded to every id within it.
-fn cited(paragraph: &str) -> Vec<String> {
+pub fn cited(paragraph: &str) -> Vec<String> {
     const ID: &str = "REQ-";
     const THROUGH: &str = " through REQ-";
     let mut ids = Vec::new();

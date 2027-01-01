@@ -6,8 +6,8 @@ use super::{
     omnia_tree, omnia_work, scaffold_work,
 };
 use crate::{
-    Edit, ErrorKind, File, OMNIA, Scratch, ScriptedModel, correction, delete_files, edit_files,
-    files_under, no_work, text, work, work_for, write_files,
+    Edit, ErrorKind, File, OMNIA, Scratch, ScriptedModel, Work, correction, delete_files,
+    edit_files, files_under, no_work, recorded_example, text, work, work_for, write_files,
 };
 
 const FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "cargo test --workspace", "status": "failed", "output": "crates/orders/tests/orders.rs: `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"}]}"#;
@@ -43,7 +43,7 @@ fn declare_module(stem: &str, part: &str, module: &str) -> (String, String) {
     )])
 }
 
-fn corrections(model: &ScriptedModel) -> Vec<String> {
+pub fn corrections(model: &ScriptedModel) -> Vec<String> {
     model
         .exchanges()
         .into_iter()
@@ -492,6 +492,379 @@ async fn dangling_crate() {
         omnia_manifest_with_orders(),
         "the dangling line is gone and the stem's stands"
     );
+}
+
+#[tokio::test]
+async fn fixed_upstream_setting() {
+    let mut work = omnia_work();
+    work.design = "REQ-001: Read the rate from `https://rates.example/{id}`.".to_owned();
+    fixed_address(&work, "/{id}", "get(url)").await;
+    work.design = "Read the rate from `https://rates.example/rates/{id}`.".to_owned();
+    fixed_address(&work, "/rates/{id}", "get(url)").await;
+    fixed_address(&work, "/rates/{id}?base=EUR", "get(url)").await;
+    work.design =
+        "Use the upstream address `https://rates.example/rates/{id}?base=EUR`.".to_owned();
+    for call in ["put(&url)", "patch(url.as_str())", "delete(url.clone())"] {
+        fixed_address(&work, "/rates/{id}", call).await;
+    }
+    work.design.clear();
+    work.contract_for(&[0], "Read the rate from `https://rates.example/{id}`.");
+    fixed_address(&work, "/{id}", "get(url)").await;
+}
+
+async fn fixed_address(work: &Work, path: &str, call: &str) {
+    let project = omnia_tree().await;
+    let mut assignment = work.assignment();
+    assignment.operations.retain(|op| op.id() != "ADR-001");
+    let module = "crates/orders/src/orders.rs";
+    let tests = "crates/orders/tests/orders.rs";
+    let settings = r#"#[derive(omnia_sdk::Settings)]
+#[setting(prefix = "RATE_")]
+struct Rates {
+    #[setting(key = "QUOTES_ENDPOINT")]
+    url: String,
+}
+"#;
+    let load = "let rates = Rates::load().await?;";
+    let read = format!(
+        "    {load}\n    let url = format!(\"{{}}{path}\", rates.url.as_str().trim_end_matches('/'));\n    \
+         let _ = omnia_sdk::http::{call}.fetch().await?;\n    Ok(Json(ReadOutput {{}}))\n"
+    );
+    let seeded = r#"backends().await.config([("QUOTES_ENDPOINT", "https://rates.example")])"#;
+    let candidate = OMNIA_MODULE
+        .replace(OMNIA_HANDLER_MARKER, &read)
+        .replace("pub struct ReadOutput {}", &format!("pub struct ReadOutput {{}}\n\n{settings}"));
+    let report = r#"{"covered":["REQ-001"],"written":["crates/orders/src/orders.rs","crates/orders/tests/orders.rs"]}"#;
+    let model = ScriptedModel::answering([report, report])
+        .calling(
+            0,
+            [write_files([
+                File::new(module, &candidate),
+                File::new(
+                    tests,
+                    OMNIA_TESTS
+                        .replace(OMNIA_TEST_MARKER, OMNIA_TEST_FILLED)
+                        .replace("boot(backends().await)", &format!("boot({seeded})")),
+                ),
+            ])],
+        )
+        .calling(
+            1,
+            [edit_files([
+                Edit::new(module, load, "const BASE: &str = \"https://rates.example\";"),
+                Edit::new(module, "rates.url.as_str().trim_end_matches('/')", "BASE"),
+                Edit::new(module, settings, ""),
+                Edit::new(tests, seeded, "backends().await"),
+            ])],
+        );
+
+    let accepted = OMNIA.build_assignment(&project, &model, assignment).await.expect("fixed URL");
+    model.assert_exhausted();
+    let finding = correction(&model);
+    let at = line_of(&candidate, load);
+    assert!(
+        finding.contains(&format!("{module}:{at}: required setting `QUOTES_ENDPOINT`")),
+        "{finding}"
+    );
+    assert!(!finding.contains(&format!("{tests}:")), "{finding}");
+    assert_eq!(accepted.covered, ["REQ-001"]);
+    assert!(text(&project, module).contains("const BASE: &str = \"https://rates.example\";"));
+    assert!(!text(&project, tests).contains("QUOTES_ENDPOINT"));
+}
+
+#[tokio::test]
+async fn additional_caller_header() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["quotes.lookup"]);
+    work.requirements[0].statement =
+        "Identify the caller by the X-Client header. Permission to read quotes is [unknown]."
+            .to_owned();
+    work.design = "Send the X-Scope header upstream.".to_owned();
+    let module = "crates/quotes/src/quotes.rs";
+    let tests = "crates/quotes/tests/quotes.rs";
+    let source = r#"use axum::{http::HeaderMap, routing::get};
+use omnia_sdk::{Handlers, Result, bad_request};
+pub(crate) fn handlers() -> Handlers {
+    Handlers::new().route("/quotes", get(lookup))
+}
+// REQ-001 quotes.lookup
+pub(crate) async fn lookup(headers: HeaderMap) -> Result<()> {
+    let _client = headers.get("x-client").ok_or_else(|| bad_request!("client"))?;
+    if !headers.contains_key("x-scope") {
+        return Err(bad_request!("scope"));
+    }
+    Ok(())
+}
+"#;
+    let test = r#"#[tokio::test]
+async fn lookup() {
+    let request = axum::http::Request::get("/quotes")
+        .header("X-Client", "west").header("X-Scope", "read")
+        .body(bytes::Bytes::new()).unwrap();
+    let runtime = support::boot(omnia_test::host::Backends::defaults().await).await;
+    let response = omnia_test::host::send(&runtime, request).await.unwrap();
+    assert!(response.status().is_success());
+}
+mod support;
+"#;
+    let report = r#"{"covered":[],"written":["crates/quotes/src/quotes.rs","crates/quotes/tests/quotes.rs","crates/quotes/src/lib.rs"]}"#;
+    let presence = r#"!headers.contains_key("x-scope")"#;
+    let value = r#"headers.get("x-scope").filter(|v| !v.is_empty()).map(|v| v.as_bytes()) != Some(b"read".as_slice())"#;
+    let model = ScriptedModel::answering([report, report, report])
+        .calling(
+            0,
+            [
+                write_files([File::new(module, source), File::new(tests, test)]),
+                edit_files([Edit::new(
+                    "crates/quotes/src/lib.rs",
+                    "Handlers::from([])",
+                    "Handlers::from([quotes::handlers()])",
+                )]),
+            ],
+        )
+        .calling(1, [edit_files([Edit::new(module, presence, value)])])
+        .calling(
+            2,
+            [edit_files([
+                Edit::new(
+                    module,
+                    source[source.find("    if !").unwrap()..].replace(presence, value),
+                    "    todo!(\"REQ-001 quotes.lookup: permission\")\n}\n",
+                ),
+                Edit::new(tests, test, "mod support;\n"),
+            ])],
+        );
+
+    let accepted = OMNIA.build_work(&project, &model, &work).await.expect("permission left open");
+    model.assert_exhausted();
+    let findings = corrections(&model);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    let at = line_of(source, "contains_key");
+    for finding in findings {
+        assert!(
+            finding.contains(&format!("{module}:{at}: required caller header `x-scope`")),
+            "{finding}"
+        );
+        assert!(!finding.contains("x-client"), "{finding}");
+    }
+    assert_eq!(accepted.covered, Vec::<String>::new());
+    assert!(!text(&project, module).contains("x-scope"));
+}
+
+#[tokio::test]
+async fn gated_methods() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&["quotes.lookup"]);
+    work.design = "Authenticate under /quotes with a bearer token. Identify the tenant by the \
+                   X-Tenant header. Permission is [unknown]."
+        .to_owned();
+    let module = "crates/quotes/src/quotes.rs";
+    let source = r#"use axum::{http::{HeaderMap, HeaderName, header}, routing::get};
+use omnia_sdk::{Handlers, Result, bad_request};
+const PROOF: &str = "X-Proof";
+pub(crate) fn handlers() -> Handlers {
+    Handlers::new().route("/quotes", get(lookup).post(place))
+}
+async fn authenticate(headers: &HeaderMap) -> Result<()> {
+    headers.get(header::AUTHORIZATION).ok_or_else(|| bad_request!("identity"))?;
+    headers.get("x-tenant").ok_or_else(|| bad_request!("tenant"))?;
+    headers.get(PROOF).ok_or_else(|| bad_request!("proof"))?;
+    Ok(())
+}
+fn scope(headers: &HeaderMap) -> Result<()> {
+    headers.get(HeaderName::from_static("x-scope")).ok_or_else(|| bad_request!("scope"))?;
+    Ok(())
+}
+pub(crate) async fn lookup(headers: HeaderMap) -> Result<()> {
+    authenticate(&headers).await?;
+    let _ = scope(&headers);
+    todo!("REQ-001 quotes.lookup: permission")
+}
+pub(crate) async fn place(headers: HeaderMap) -> Result<()> {
+    authenticate(&headers).await?;
+    scope(&headers)?;
+    headers.get("x-zone").ok_or_else(|| bad_request!("zone"))?;
+    todo!("REQ-001 quotes.lookup: permission")
+}
+"#;
+    let report =
+        r#"{"covered":[],"written":["crates/quotes/src/quotes.rs","crates/quotes/src/lib.rs"]}"#;
+    let model = ScriptedModel::answering([report, report])
+        .calling(
+            0,
+            [
+                write_files([File::new(module, source)]),
+                edit_files([Edit::new(
+                    "crates/quotes/src/lib.rs",
+                    "Handlers::from([])",
+                    "Handlers::from([quotes::handlers()])",
+                )]),
+            ],
+        )
+        .calling(
+            1,
+            [edit_files([
+                Edit::new(
+                    module,
+                    "    headers.get(PROOF).ok_or_else(|| bad_request!(\"proof\"))?;\n",
+                    "",
+                ),
+                Edit::new(module, "    scope(&headers)?;\n", ""),
+                Edit::new(
+                    module,
+                    "    headers.get(\"x-zone\").ok_or_else(|| bad_request!(\"zone\"))?;\n",
+                    "",
+                ),
+            ])],
+        );
+    OMNIA.build_work(&project, &model, &work).await.expect("gate corrected");
+    model.assert_exhausted();
+    let finding = correction(&model);
+    for method in ["GET", "POST"] {
+        assert!(
+            finding.contains(&format!("`x-proof` is not specified for {method} /quotes")),
+            "{finding}"
+        );
+    }
+    for name in ["x-scope", "x-zone"] {
+        assert!(
+            finding.contains(&format!("`{name}` is not specified for POST /quotes")),
+            "{finding}"
+        );
+    }
+    assert_eq!(finding.matches("required caller header").count(), 4, "{finding}");
+}
+
+#[tokio::test]
+async fn grounded_inputs() {
+    let project = omnia_tree().await;
+    let mut work = omnia_work();
+    work.contract(0, "Route: GET /orders/{id}\nRequire the caller headers X-Client and X-Region.");
+    work.design = "Authenticate under /orders using a bearer token. Reject missing credentials with 401.\n\n\
+                   The deployment configures the upstream address. In staging, read rates \
+                   from https://staging.example/rates. Read RATES_LIMIT and CLIENT_KEY from settings."
+        .to_owned();
+    let mut assignment = work.assignment();
+    assignment.operations.retain(|op| op.id() == "REQ-001");
+    assignment.specification.contracts.push(recorded_example(
+        "CON-002",
+        "REQ-001",
+        super::MISSING_EXAMPLE,
+    ));
+    let module = "crates/orders/src/orders.rs";
+    let reads = r#"    let settings = Rates::load().await?;
+    headers.get("accept").ok_or(GateError::Unauthorized)?;
+    let client = headers.get("x-client").and_then(|v| v.to_str().ok())
+        .ok_or_else(|| omnia_sdk::bad_request!("client"))?;
+    let Some(_) = headers.get("X-REGION") else {
+        return Err(GateError::Unauthorized);
+    };
+    let trace = headers.get("x-trace").and_then(|v| v.to_str().ok());
+    let region = omnia_sdk::config::get("REGION").await?;
+    let data = std::collections::HashMap::from([("x-price", 1)]);
+    let price = data.get("x-price").ok_or_else(|| omnia_sdk::bad_request!("price"))?;
+    let _ = (&id, client, trace, region, price, settings.limit, settings.locale);
+    omnia_sdk::http::get(settings.url).header("x-key", settings.secret).fetch().await?;
+    Ok(Json(ReadOutput {}))
+"#;
+    let settings = r#"pub struct ReadOutput {}
+
+#[derive(omnia_sdk::Settings)]
+#[setting(prefix = "RATES_")]
+struct Rates {
+    url: String,
+    limit: usize,
+    #[setting(key = "CLIENT_KEY")]
+    secret: String,
+    locale: std::option::Option<String>,
+}
+"#;
+    let report = r#"{"covered":[],"written":["crates/orders/src/orders.rs"]}"#;
+    let model = ScriptedModel::answering([report]).calling(
+        0,
+        [edit_files([
+            Edit::new(module, "pub struct ReadOutput {}", settings),
+            Edit::new(
+                module,
+                "    let _ = headers;\n    todo!(\"authenticate: the gate under /orders\")",
+                "    headers.get(\"authorization\").ok_or(GateError::Unauthorized)?;\n    Ok(())",
+            ),
+            Edit::new(module, OMNIA_HANDLER_MARKER, reads),
+        ])],
+    );
+    let accepted =
+        OMNIA.build_assignment(&project, &model, assignment).await.expect("supported inputs");
+    model.assert_exhausted();
+    assert_eq!(accepted.written, [module]);
+    assert!(text(&project, module).contains(reads));
+    assert!(text(&project, module).contains("authenticate(&headers).await?;"));
+}
+
+// An unrelated literal in a standing decision does not settle the
+// partner's endpoint. Neither does it settle the wire name of a credential.
+#[tokio::test]
+async fn ambiguous_inputs() {
+    let mut work = omnia_work();
+    work.requirements[0].statement =
+        "Look up the order with a partner. Require the X-Client caller header and a second \
+         caller credential header [unknown]."
+            .to_owned();
+    let module = "crates/orders/src/orders.rs";
+    let settings = r"pub struct ReadOutput {}
+
+#[derive(omnia_sdk::Settings)]
+struct Partner {
+    base: String,
+}
+";
+    let reads = r#"    headers.get("x-client").ok_or_else(|| omnia_sdk::bad_request!("client"))?;
+    headers.get("x-credential").ok_or_else(|| omnia_sdk::bad_request!("credential"))?;
+    let partner = Partner::load().await?;
+    let url = format!("{}/orders/{id}", partner.base);
+    omnia_sdk::http::get(url).fetch().await?;
+    Ok(Json(ReadOutput {}))
+"#;
+    let report = r#"{"covered":[],"written":["crates/orders/src/orders.rs"]}"#;
+    let unrelated = "Read the rates from GET https://rates.example/rates/{currency}.";
+    let bare = reads.replace("format!(\"{}/orders/{id}\", partner.base)", "partner.base");
+    let parameter = reads.replace("/orders/{id}", "/{id}");
+    let query = reads.replace("/orders/{id}", "/{id}?format=json");
+    let two_requests = reads.replace(
+        "    let url =",
+        "    omnia_sdk::http::get(format!(\"{}/status\", partner.base)).fetch().await?;\n    let url =",
+    );
+    for (design, handler) in [
+        (unrelated, reads),
+        (unrelated, bare.as_str()),
+        (unrelated, parameter.as_str()),
+        ("Read from https://rates.example/rates/{currency}?format=json.", query.as_str()),
+        ("Read the order, for example from https://partner.example/orders/{id}.", reads),
+        ("Read from the default https://partner.example/orders/{id}.", reads),
+        ("Read from an upstream such as https://partner.example/orders/{id}.", reads),
+        ("Sample request: GET https://partner.example/orders/{id}.", reads),
+        ("Read from e.g. GET https://partner.example/orders/{id}.", reads),
+        ("The endpoint is [unknown]. Read from https://partner.example/orders/{id}.", reads),
+        ("Read from https://a.example/orders/{id} or https://b.example/orders/{id}.", reads),
+        ("Read from https://partner.example/orders/{id}.", two_requests.as_str()),
+    ] {
+        let project = omnia_tree().await;
+        design.clone_into(&mut work.design);
+        let model = ScriptedModel::answering([report]).calling(
+            0,
+            [edit_files([
+                Edit::new(module, "pub struct ReadOutput {}", settings),
+                Edit::new(module, "fn read(", "fn read(headers: axum::http::HeaderMap, "),
+                Edit::new(module, OMNIA_HANDLER_MARKER, handler),
+            ])],
+        );
+        let accepted = OMNIA
+            .build_work(&project, &model, &work)
+            .await
+            .unwrap_or_else(|error| panic!("{design}: {error}"));
+        model.assert_exhausted();
+        assert_eq!(accepted.covered, Vec::<String>::new());
+        assert!(text(&project, module).contains(handler), "{design}");
+    }
 }
 
 // Required settings read directly via `config::require` or `config::get` +

@@ -174,6 +174,8 @@ Where every status the handler answers is a success or one of the five (`400`, `
 
 ## A gate
 
+Use the incoming headers and permission rule the records specify. An identity header identifies the caller, not what the caller may do. Do not require a second header to fill a missing permission rule or pass an upstream credential requirement on to the caller. Leave an unresolved rule `[unknown]` and the obligation out of `covered`.
+
 A rule every route under one prefix obeys before anything else, authentication under `/api`, is one function, not a layer and not a route: the host runs a stem through its `handlers()` alone, so there is no middleware to mount it on. Where the design's rules name the prefix, the adapter lays the gate in the first stem of the build with a route under it, and every handler under the prefix is laid calling it first; a later stem imports it from that crate (`<stem> = { path = "../<stem>" }` under its `[dependencies]`) rather than writing a second. The fixture's `customers.rs`:
 
 ```rust
@@ -275,7 +277,7 @@ Every host capability is a module under `omnia_sdk`; every call is `async`, and 
 | `messaging` | `messaging::default().await?.send(topic::NAME, message).await?` | a `Message` (by value) to a topic of `common::topic` |
 | `websocket` | `websocket::default().await?` | an event to connected WebSocket clients (`send`, `broadcast`) |
 
-A handler that reads a setting, fetches, and publishes:
+Here the design says the deployment supplies the rates endpoint. For a fixed endpoint use the stated address instead, with no `RatingSettings` or test seed:
 
 ```rust
 use axum::Json;
