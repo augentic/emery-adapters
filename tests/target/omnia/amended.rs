@@ -1,11 +1,98 @@
-use super::checks::corrections;
+use super::checks::{corrections, failing_loop};
 use super::{
-    OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER,
-    assert_parses, omnia_tree, omnia_work, scaffold_work, scenario,
+    OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE,
+    OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, START_TESTS, assert_parses, omnia_tree, omnia_work,
+    passing, scaffold_work, scenario, start_manifest, startup_tree, startup_work, uncontracted,
 };
 use crate::{
-    Edit, File, OMNIA, Scratch, ScriptedModel, edit_files, files_under, text, work_for, write_files,
+    Edit, File, OMNIA, Provenance, Scratch, ScriptedModel, Status, edit_files, exit, files_under,
+    text, work_for, write_files,
 };
+
+// A later build adding a stem keeps the startup suite an earlier
+// `start`-only build laid as it stood, lays the stem's crate as any build
+// does, and its verification runs the suite again: the kept requirement,
+// judged whole, passes while its scenario's test does, and fails once it
+// fails.
+#[tokio::test]
+async fn startup_kept() {
+    let project = startup_tree().await;
+    let suite = text(&project, START_TESTS);
+    let harness = ["build.rs", "tests/support/mod.rs"].map(|path| text(&project, path));
+
+    let mut second = startup_work();
+    second.first = true;
+    second.held = vec!["REQ-001".to_owned(), "REQ-002".to_owned()];
+    let mut orders = omnia_work();
+    let mut read = orders.requirements.remove(0);
+    read.id = "REQ-003".to_owned();
+    second.requirements.push(read);
+    second.route(2, "GET", "/orders/{id}");
+    let brief = scaffold_work(&project, &second).await;
+
+    assert_eq!(text(&project, START_TESTS), suite, "the suite stands as laid");
+    for (path, held) in ["build.rs", "tests/support/mod.rs"].iter().zip(&harness) {
+        assert_eq!(&text(&project, path), held, "`{path}` stands as laid");
+    }
+    assert_eq!(
+        text(&project, "Cargo.toml"),
+        start_manifest().replace(
+            OMNIA_PATH_CRATE_ANCHOR,
+            &format!("{OMNIA_PATH_CRATE_ANCHOR}{OMNIA_PATH_CRATE_LINE}")
+        ),
+        "the harness lines stand beside the stem's line"
+    );
+    assert!(
+        text(&project, "crates/orders/tests/orders.rs").contains("REQ-003 SCN-001"),
+        "the stem's scenario is laid in its own crate"
+    );
+    assert!(
+        brief.contains("`tests/start.rs`: held, the startup scenarios an earlier build laid"),
+        "{brief}"
+    );
+    let assignment = uncontracted(second.assignment());
+
+    // the kept test passes
+    let model = ScriptedModel::default();
+    let toolchain = passing(&project);
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a verdict");
+    let kept = |verdict: &emery_sdk::target::Verdict| {
+        verdict
+            .checks
+            .iter()
+            .find(|check| check.obligation == "REQ-002")
+            .cloned()
+            .unwrap_or_else(|| panic!("a check of the kept scenario: {:?}", verdict.checks))
+    };
+    let check = kept(&verdict);
+    assert_eq!((check.status, check.provenance), (Status::Passed, Provenance::Code), "{check:?}");
+    assert_eq!(check.command, "cargo test -p guest --test start");
+
+    // the kept test fails
+    let failing = failing_loop(
+        &project,
+        "get_nothing_here_is_requested",
+        &[("orders", "orders", "test get_orders_42_is_called ... ignored")],
+    )
+    .answering(
+        &["env", "cargo", "test", "-p", "guest", "--test", "start"],
+        exit(
+            101,
+            "test the_service_starts ... ignored\ntest get_nothing_here_is_requested ... FAILED",
+            "",
+        ),
+    );
+    let verdict = OMNIA
+        .verify_scripted(&project, &ScriptedModel::default(), &failing, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+    let check = kept(&verdict);
+    assert_eq!((check.status, check.provenance), (Status::Failed, Provenance::Code), "{check:?}");
+    assert!(check.output.contains("get_nothing_here_is_requested ... FAILED"), "{}", check.output);
+}
 
 // A later build over a stem the tree holds extends the held module and test
 // file in place rather than writing a numbered sibling.

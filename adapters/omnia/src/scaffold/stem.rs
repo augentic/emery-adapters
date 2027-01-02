@@ -491,7 +491,7 @@ impl Stem {
         self.scenarios
             .iter()
             .flat_map(|test| {
-                let block = test.block(self);
+                let block = test.block(Some(self));
                 [Marker::new(&test.ignore, block.clone()), Marker::new(&test.marker, block)]
             })
             .collect()
@@ -581,7 +581,7 @@ impl Default for Namespaces {
 
 // A scenario's test title: its `WHEN` cut to `TITLE_WORDS` words, so the
 // test reads as what it does.
-fn scenario_title(when: &str) -> String {
+pub fn scenario_title(when: &str) -> String {
     flat(when).split_whitespace().take(TITLE_WORDS).collect::<Vec<_>>().join(" ")
 }
 

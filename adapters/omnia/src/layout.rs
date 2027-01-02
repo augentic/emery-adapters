@@ -71,6 +71,98 @@ tokio.workspace = true
 const STEM_BUILD_SCRIPT: &str = include_str!("../seed/build.rs");
 const STEM_GUEST: &str = include_str!("../seed/guest.rs");
 const STEM_TEST_SUPPORT: &str = include_str!("../seed/support.rs");
+const ROOT_BUILD_SCRIPT: &str = include_str!("../seed/root_build.rs");
+
+// The root package's startup scenarios, beside the static rungs, and the
+// harness booting the package's own compiled component for them.
+pub const START_TESTS: &str = "tests/start.rs";
+pub const ROOT_BUILD: &str = "build.rs";
+pub const ROOT_SUPPORT: &str = "tests/support/mod.rs";
+
+// The root manifest's harness lines: the host crates the suite boots the
+// component over, at the end of the target-gated dev-dependencies table the
+// anchor closes, then the build script's own table. The pins are the
+// template's `[workspace.dependencies]`.
+pub const ROOT_HARNESS_ANCHOR: &str = "tower.workspace = true";
+pub const ROOT_HARNESS: &str = r#"bytes.workspace = true
+omnia.workspace = true
+omnia-test = { workspace = true, features = ["host"] }
+omnia-wasi-blobstore.workspace = true
+omnia-wasi-config.workspace = true
+omnia-wasi-docstore.workspace = true
+omnia-wasi-http.workspace = true
+omnia-wasi-identity.workspace = true
+omnia-wasi-keyvalue.workspace = true
+omnia-wasi-messaging.workspace = true
+omnia-wasi-otel.workspace = true
+omnia-wasi-sql.workspace = true
+omnia-wasi-websocket.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+omnia-test = { workspace = true, features = ["build"] }"#;
+
+// The group the root build script names its component under, which gives
+// the generated constant its `COMPONENT_` prefix.
+const ROOT_GROUP: &str = "component";
+
+// The root package the template names, whose component the startup suite
+// boots.
+pub fn root_package() -> Result<String, Error> {
+    Toml::read(template(Manifest::PATH)?)
+        .package()
+        .map(str::to_owned)
+        .ok_or_else(|| server_error!("the template's root manifest names no package"))
+}
+
+fn root_guest_const(package: &str) -> String {
+    format!("{ROOT_GROUP}_{}", package.replace('-', "_")).to_uppercase()
+}
+
+pub fn root_build_script(package: &str) -> String {
+    ROOT_BUILD_SCRIPT
+        .replace("<package>", package)
+        .replace("<group>", ROOT_GROUP)
+        .replace("<guest_const>", &root_guest_const(package))
+}
+
+pub fn root_test_support(package: &str) -> String {
+    STEM_TEST_SUPPORT
+        .replace("<package>", package)
+        .replace("<guest_const>", &root_guest_const(package))
+}
+
+// The root manifest `text` with the harness lines after the anchor's line,
+// or `None` where the manifest lacks the anchor.
+pub fn with_root_harness(text: &str) -> Option<String> {
+    insert_after(text, ROOT_HARNESS_ANCHOR, ROOT_HARNESS)
+}
+
+// Whether `text` holds the harness lines whole and contiguous, right after
+// the anchor's line and right before what follows it in the template: its
+// blank lines and the next line, so no line of the template around them
+// moves.
+pub fn holds_root_harness(text: &str) -> bool {
+    let Some(following) = template(Manifest::PATH).ok().and_then(after_anchor) else {
+        return false;
+    };
+    text.contains(&format!("\n{ROOT_HARNESS_ANCHOR}\n{ROOT_HARNESS}\n{following}"))
+}
+
+// What follows the anchor's line in `manifest`: each blank line, then the
+// next line, each with its newline.
+fn after_anchor(manifest: &str) -> Option<String> {
+    let (_, rest) = manifest.split_once(&format!("\n{ROOT_HARNESS_ANCHOR}\n"))?;
+    let mut following = String::new();
+    for line in rest.lines() {
+        following.push_str(line);
+        following.push('\n');
+        if !line.trim().is_empty() {
+            return Some(following);
+        }
+    }
+    None
+}
 
 const COMMON_STEM_DIR: &str = "common-stem";
 

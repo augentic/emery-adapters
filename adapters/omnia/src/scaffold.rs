@@ -8,19 +8,22 @@ mod names;
 mod reference;
 mod render;
 mod settings;
+mod startup;
 mod stem;
 mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use emery_sdk::spec::Requirement;
+use emery_sdk::spec::{Requirement, Specification};
 use emery_sdk::target::{Guarded, Marker};
-use emery_sdk::{Error, Standing, push_unique, server_error, unique, write_whole};
+use emery_sdk::{Error, Route, Standing, push_unique, server_error, unique, write_whole};
 
+use self::entry_point::EntryPoints;
 use self::lists::{Lists, Placement, Topics};
 pub use self::reference::{Gate, Inbound, Wire, cited, registration, sentences, texts_of};
 use self::reference::{Homes, Idiom, Role, Rules};
+use self::startup::Startup;
 use self::stem::{Kind, Stem, lines_of};
 pub use self::work::Work;
 use crate::{layout, syntax};
@@ -30,6 +33,9 @@ use crate::{layout, syntax};
 pub struct Plan {
     stems: Vec<Stem>,
     start: Vec<String>,
+    // The root package's startup suite, where the build lays it or the tree
+    // holds it.
+    startup: Option<Startup>,
     relaid: Vec<Relaid>,
     existing: BTreeSet<String>,
     lists: Lists,
@@ -92,6 +98,9 @@ impl Plan {
             write_whole(root, path, Standing::File, text.as_bytes())
                 .map_err(|err| server_error!("writing `{path}`: {err}"))?;
             written.push(path.to_owned());
+        }
+        if let Some(startup) = &self.startup {
+            written.extend(startup.write(root)?);
         }
         let listing = layout::listing(root)?;
         Ok(Scaffold {
@@ -164,6 +173,16 @@ impl Scaffold {
         let wires = reference::wires(work, &homes);
         let inbound = reference::inbound(work, &homes);
 
+        // a build whose requirements, kept ones among them, are all `start`
+        // with no stem to own them lays the root package's startup suite,
+        // where a scenario states a test
+        let startup_only = work.touched.iter().any(|requirement| !requirement.scenarios.is_empty())
+            && work.touched.iter().all(|requirement| layout::is_start_stem(stem_of(requirement)))
+            && plans.is_empty()
+            && relaid.is_empty()
+            && !existing.iter().any(|dir| layout::is_stem_crate(dir));
+        let startup = Startup::plan(work, root, startup_only)?;
+
         let mut lists = Lists::default();
         let mut stems = Vec::new();
         for plan in plans {
@@ -193,6 +212,7 @@ impl Scaffold {
         Ok(Plan {
             stems,
             start,
+            startup,
             relaid,
             existing,
             lists,
@@ -229,6 +249,10 @@ impl Scaffold {
                     self.plan.lists.get(&line.path).map_or_else(|| lines_of(&line.text), lines_of);
                 keeps.entry(&line.path).or_default().extend(tokens);
             }
+        }
+        for (path, tokens, laid) in self.plan.startup.iter().flat_map(Startup::guarded) {
+            keeps.entry(path).or_default().extend(tokens);
+            markers.entry(path).or_default().extend(laid);
         }
         keeps
             .into_iter()
@@ -308,18 +332,20 @@ impl Scaffold {
     }
 
     pub fn expected_tests(&self) -> impl Iterator<Item = ExpectedTest<'_>> {
-        self.plan
+        let stems = self
+            .plan
             .stems
             .iter()
-            .filter_map(|stem| stem.tests.as_ref().map(|file| (stem, file)))
-            .flat_map(|(stem, file)| {
-                stem.scenarios.iter().map(move |test| ExpectedTest {
-                    path: &file.path,
-                    id: &test.id,
-                    scenario: &test.scenario.id,
-                    test: &test.name,
-                })
+            .filter_map(|stem| stem.tests.as_ref().map(|file| (&stem.scenarios, file)));
+        let startup = self.plan.startup.iter().map(|startup| (&startup.scenarios, &startup.tests));
+        stems.chain(startup).flat_map(|(scenarios, file)| {
+            scenarios.iter().map(move |test| ExpectedTest {
+                path: &file.path,
+                id: &test.id,
+                scenario: &test.scenario.id,
+                test: &test.name,
             })
+        })
     }
 }
 
@@ -342,12 +368,7 @@ impl<'s> Sorted<'s> {
         for requirement in work.laid() {
             let own = stem_of(requirement);
             let name = if layout::is_start_stem(own) {
-                let resource = work
-                    .entry_points
-                    .route(requirement)
-                    .and_then(|route| Some((route, entry_point::resource(route)?)))
-                    .filter(|(_, stem)| !layout::is_start_stem(stem));
-                let Some((route, stem)) = resource else {
+                let Some((route, stem)) = relaid_under(&work.entry_points, requirement) else {
                     start.push(requirement.id.clone());
                     continue;
                 };
@@ -393,6 +414,31 @@ struct StemPlan<'s> {
 // The stem a requirement leads with: its subject's first segment.
 pub fn stem_of(requirement: &Requirement) -> &str {
     requirement.subject.split('.').next().unwrap_or(&requirement.subject)
+}
+
+// The route a contract fixes for a `start` requirement and the stem its
+// resource names, where that is no `start` stem: the crate the requirement
+// is laid under.
+fn relaid_under<'e>(
+    entry_points: &'e EntryPoints, requirement: &Requirement,
+) -> Option<(&'e Route, String)> {
+    entry_points
+        .route(requirement)
+        .and_then(|route| Some((route, entry_point::resource(route)?)))
+        .filter(|(_, stem)| !layout::is_start_stem(stem))
+}
+
+// The ids of the `start` requirements of `specification` no contracted route
+// relays under a stem: those whose tests the startup suite holds.
+pub fn unrouted_start(specification: &Specification) -> BTreeSet<String> {
+    let entry_points = EntryPoints::of(&specification.contracts, &specification.requirements);
+    specification
+        .requirements
+        .iter()
+        .filter(|requirement| layout::is_start_stem(stem_of(requirement)))
+        .filter(|requirement| relaid_under(&entry_points, requirement).is_none())
+        .map(|requirement| requirement.id.clone())
+        .collect()
 }
 
 // A `start` requirement laid under the crate of its route's resource.

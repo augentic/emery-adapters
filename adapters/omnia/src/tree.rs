@@ -11,9 +11,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use emery_sdk::Error;
 use emery_sdk::spec::Specification;
 use emery_sdk::target::Report;
+use emery_sdk::{Error, Standing, standing};
 use omnia_template::Manifest;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
@@ -58,6 +58,9 @@ impl<'a> Tree<'a> {
             for file in layout::sources(&crate_dir.join("tests"))? {
                 tests.push(Module::read(root, &file)?);
             }
+        }
+        if matches!(standing(root, layout::START_TESTS), Ok(Standing::File)) {
+            tests.push(Module::read(root, &root.join(layout::START_TESTS))?);
         }
         let mut lists = Vec::new();
         let file = root.join(layout::ENTRY);
@@ -557,6 +560,10 @@ impl<'a> Tree<'a> {
         if drift.is_empty() {
             return Ok(None);
         }
+        let harnessed = self.root_harnessed()?;
+        if harnessed && root_harness_alone(&drift) {
+            return Ok(None);
+        }
         let finding = if self.lacks(Manifest::PATH) {
             format!(
                 "the tree lacks the root `{}`; write it whole through `write_files` as the \
@@ -568,11 +575,32 @@ impl<'a> Tree<'a> {
             format!(
                 "the root `{}` changed outside its stem list; the pins, the lints, the `host` \
                  feature, and the target tables stand as the template spells them, so put the `-` \
-                 lines back and drop the `+` lines through `edit_files`:\n{drift}",
-                Manifest::PATH
+                 lines back and drop the `+` lines through `edit_files`{}:\n{drift}",
+                Manifest::PATH,
+                if harnessed {
+                    format!(
+                        ", keeping the startup harness's lines after `{}` as the adapter laid \
+                         them",
+                        layout::ROOT_HARNESS_ANCHOR
+                    )
+                } else {
+                    String::new()
+                }
             )
         };
         Ok(Some(finding))
+    }
+
+    // Whether the tree holds the startup suite and the root manifest holds its
+    // harness lines whole where the adapter lays them.
+    fn root_harnessed(&self) -> Result<bool, Error> {
+        if self.lacks(Manifest::PATH)
+            || !matches!(standing(self.root, layout::START_TESTS), Ok(Standing::File))
+        {
+            return Ok(false);
+        }
+        let manifest = layout::read(&self.root.join(Manifest::PATH))?;
+        Ok(layout::holds_root_harness(&manifest))
     }
 
     fn lacks(&self, path: &str) -> bool {
@@ -655,6 +683,23 @@ impl<'ast> Visit<'ast> for Markers {
         self.0.extend(syntax::todo_marker(mac));
         visit::visit_macro(self, mac);
     }
+}
+
+// Whether the root manifest's whole drift is the harness lines added, each
+// once: nothing of the template's removed and no other line added. Where the
+// blank line among them falls in the diff varies, so the lines are compared
+// as a set with their counts; where they stand is `holds_root_harness`'s.
+fn root_harness_alone(drift: &omnia_template::Drift) -> bool {
+    let [drifted] = drift.files() else { return false };
+    let mut added: Vec<&str> = Vec::with_capacity(drifted.lines.len());
+    for line in &drifted.lines {
+        let Some(line) = line.strip_prefix("+ ") else { return false };
+        added.push(line);
+    }
+    let mut harness: Vec<&str> = layout::ROOT_HARNESS.lines().collect();
+    added.sort_unstable();
+    harness.sort_unstable();
+    drifted.path == Manifest::PATH && added == harness
 }
 
 struct Placeholder {

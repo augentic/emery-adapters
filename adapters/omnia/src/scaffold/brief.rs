@@ -11,9 +11,12 @@ use super::lists::{Line, Placement};
 use super::names::escape;
 use super::reference::{self, Gate, Laid, Needs, Wire};
 use super::settings::Settings;
+use super::startup::Startup;
 use super::stem::{Consumer, Handler, Kind, Stem};
 use super::{Scaffold, entry_point, registration, render};
-use crate::layout::{CHECK, ENTRY, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir};
+use crate::layout::{
+    CHECK, ENTRY, ROOT_HARNESS_ANCHOR, STEM_DEPENDENCIES, TOPIC_DEPENDENCY, TOPICS, crate_dir,
+};
 
 impl Scaffold {
     pub fn prepare(&self, docs: &[Doc]) -> target::Scaffold {
@@ -35,14 +38,31 @@ impl Scaffold {
         }
         self.brief_wires(&mut text);
         self.brief_inbound(&mut text);
-        if !self.plan.start.is_empty() {
-            let _ = writeln!(
-                text,
-                "The `start` stem ({}): the seed and the host are `start`, so nothing was \
-                 scaffolded for it; cover what they satisfy and leave the rest out, as the \
-                 guardrails' table says.\n",
-                self.plan.start.join(", ")
-            );
+        match &self.plan.startup {
+            Some(startup) if startup.laying => startup.brief(&self.plan.start, budget, &mut text),
+            held => {
+                if !self.plan.start.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "The `start` stem ({}): the seed and the host are `start`, so nothing was \
+                         scaffolded for it; cover what they satisfy and leave the rest out, as \
+                         the guardrails' table says.\n",
+                        self.plan.start.join(", ")
+                    );
+                }
+                if let Some(startup) = held {
+                    let _ = writeln!(
+                        text,
+                        "`{}`: held, the startup scenarios an earlier build laid, run over the \
+                         root package's compiled component through `{}`, `{}`, and the harness \
+                         lines of `{}`; leave them as they stand and keep their tests passing.\n",
+                        startup.tests.path,
+                        startup.build_script.path,
+                        startup.support.path,
+                        startup.manifest.path
+                    );
+                }
+            }
         }
         self.brief_rules(&mut text);
         self.brief_gate(&mut text);
@@ -330,6 +350,9 @@ impl Scaffold {
                 laid.insert(Laid::Tests);
             }
         }
+        if self.plan.startup.as_ref().is_some_and(Startup::lays_tests) {
+            laid.insert(Laid::Tests);
+        }
         let needs = Needs {
             laid,
             roles: &self.plan.roles,
@@ -395,6 +418,86 @@ fn setting_keys(settings: &Settings) -> String {
 
 const HELD: &str =
     "The tree already held it, so nothing was written over it; read it for what stands.";
+
+impl Startup {
+    // The suite a `start`-only build lays: its files, then its markers.
+    fn brief(&self, start: &[String], budget: &mut Budget, text: &mut String) {
+        let _ = writeln!(
+            text,
+            "The `start` stem ({}): the seed and the host are `start`, and no stem of the build \
+             owns its requirements, so their scenarios are tests of the root package `{}`, run \
+             over its own compiled component:\n",
+            start.join(", "),
+            self.package
+        );
+        let tests = &self.tests;
+        let _ = write!(
+            text,
+            "- `{}`: {}. {}",
+            tests.path,
+            tests.origin(),
+            if tests.extended {
+                "Extended with one ignored test per scenario this build lays; fill each new test \
+                 through `edit_files`, replacing the block listed below, and keep the earlier \
+                 tests passing."
+            } else if tests.held {
+                "Every scenario of the build already has its test here; read it for what stands."
+            } else {
+                "The prelude and one ignored test per scenario, each booting the component; fill \
+                 each test through `edit_files`, replacing the block listed below."
+            }
+        );
+        let file = if tests.held { tests.text().to_owned() } else { self.render_tests() };
+        let fenced = render::fenced("rust", &file);
+        if budget.fits(&fenced) {
+            let _ = write!(text, " Its text:\n\n{fenced}\n");
+        } else {
+            text.push_str(" Read it in the tree.\n");
+        }
+        let _ = writeln!(
+            text,
+            "- `{}`, `{}`: {}, the root component harness (`boot(backends)`); leave them as they \
+             stand.",
+            self.build_script.path,
+            self.support.path,
+            self.harness_origin()
+        );
+        let _ = writeln!(
+            text,
+            "- `{}`: the harness lines after `{}` {}; leave them as they stand.\n",
+            self.manifest.path,
+            ROOT_HARNESS_ANCHOR,
+            self.manifest_origin()
+        );
+        text.push_str(
+            "No stem crate and no route is laid, and `tests/routes.rs` and `tests/messaging.rs` \
+             stay as they stand. Cover a requirement only where its tests, sent through the \
+             component, show what it states; leave the rest out, as the guardrails' table \
+             says.\n\n",
+        );
+        if self.scenarios.is_empty() {
+            return;
+        }
+        text.push_str(
+            "Markers, in fill order, each one `edit_files` edit whose `find` is the key quoted \
+             beside it, alone, and whose `replace` is the whole text that takes the quoted \
+             block's place, its lines indented as the block's are:\n\n",
+        );
+        for (count, test) in (1..).zip(&self.scenarios) {
+            let _ = writeln!(
+                text,
+                "{count}. The test `{}` in `{}`, key `{}`: replace this block with the filled \
+                 test, its `#[ignore = ..]` line gone: the arrangement over `backends()`, the \
+                 request or delivery the scenario states sent to the booted component, and the \
+                 assertions it states.\n\n{}",
+                test.name,
+                tests.path,
+                test.marker,
+                render::fenced("rust", &test.block(None))
+            );
+        }
+    }
+}
 
 impl Stem {
     fn brief_files(&self, budget: &mut Budget, text: &mut String) {
@@ -678,7 +781,7 @@ impl Stem {
                     test.name,
                     tests.path,
                     test.marker,
-                    render::fenced("rust", &test.block(self))
+                    render::fenced("rust", &test.block(Some(self)))
                 );
             }
         }

@@ -43,7 +43,7 @@ fn stem_of(path: &str) -> Option<String> {
 pub async fn verify(ctx: &VerifyContext) -> Result<Verdict, Error> {
     let root = Path::new(&ctx.workspace);
     let steps = Steps::run(ctx, root).await?;
-    let tests = Tests::read(root)?;
+    let tests = Tests::read(root, &ctx.assignment.specification)?;
     let runs = tests.run(ctx, root).await;
     let decided = decide(ctx, root, &steps, &tests, &runs)?;
     let decided = replay::replay(ctx, root, steps.guest(), decided).await;

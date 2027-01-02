@@ -17,6 +17,7 @@ use super::lists::{Place, insert};
 use super::names::{escape, flat, snake};
 use super::reference::Gate;
 use super::settings::Settings;
+use super::startup::Startup;
 use super::stem::{Act, Consumer, Function, Handler, Kind, Stated, Stem, Test};
 use crate::layout::STEM_DEPENDENCIES;
 use crate::syntax;
@@ -357,12 +358,7 @@ impl Stem {
 
     fn push_tests(&self, source: &mut Source) {
         for test in &self.scenarios {
-            source.push(
-                test.render(self)
-                    .comments(test.steps())
-                    .attr("#[tokio::test]")
-                    .attr(test.ignored()),
-            );
+            source.push(test.attributed(Some(self)));
         }
     }
 
@@ -376,7 +372,7 @@ impl Stem {
                     routes.with_gate |= self.gates(route);
                 }
                 Act::Topic(_) => acts.delivering = true,
-                Act::Call => {}
+                Act::Call | Act::Boot => {}
             }
         }
         acts
@@ -784,11 +780,18 @@ impl Settings {
 
 impl Test {
     // Includes `#[ignore]` so replacing the marker block enables the test.
-    pub fn block(&self, stem: &Stem) -> String {
+    // A route or a topic is acted on through `stem`, which lays it.
+    pub fn block(&self, stem: Option<&Stem>) -> String {
         render_item(self.render(stem).attr(self.ignored()))
     }
 
-    fn render(&self, stem: &Stem) -> Fn {
+    // The test as a file lays it: its steps above it, under its test and
+    // `#[ignore]` attributes.
+    fn attributed(&self, stem: Option<&Stem>) -> Fn {
+        self.render(stem).comments(self.steps()).attr("#[tokio::test]").attr(self.ignored())
+    }
+
+    fn render(&self, stem: Option<&Stem>) -> Fn {
         let mut body = self.act_lines(stem);
         body.extend(marker_lines(&self.marker));
         Fn::new(&self.name).asynchronous().body(body)
@@ -809,15 +812,60 @@ impl Test {
         lines
     }
 
-    fn act_lines(&self, stem: &Stem) -> Vec<String> {
-        match &self.act {
-            Act::Route(route) => route_act(route, stem),
-            Act::Topic(topic) => topic_act(topic, stem),
-            Act::Call => {
+    fn act_lines(&self, stem: Option<&Stem>) -> Vec<String> {
+        match (&self.act, stem) {
+            (Act::Route(route), Some(stem)) => route_act(route, stem),
+            (Act::Topic(topic), Some(stem)) => topic_act(topic, stem),
+            (Act::Boot, _) => vec![
+                "let runtime = boot(backends().await).await;".to_owned(),
+                "runtime.shutdown();".to_owned(),
+            ],
+            (Act::Call | Act::Route(_) | Act::Topic(_), _) => {
                 vec!["let backends = backends().await;".to_owned(), "let _ = &backends;".to_owned()]
             }
         }
     }
+}
+
+impl Startup {
+    pub fn render_tests(&self) -> String {
+        let mut source = Source::default();
+        source.push(Doc::new([
+            "The startup scenarios, over the root package's compiled component.".to_owned(),
+        ]));
+        source.push(Mod::new("support"));
+        source.push(startup_imports());
+        source.push(backends(&[]));
+        for test in &self.scenarios {
+            source.push(test.attributed(None));
+        }
+        source.render()
+    }
+
+    pub fn extend_tests(&self, text: &str) -> String {
+        let parsed = syntax::parse(text).ok();
+        let mut next = text.to_owned();
+        let uses = missing_uses(startup_imports(), parsed.as_ref());
+        insert_uses(&mut next, uses, parsed.as_ref());
+        ensure_support_mod(&mut next, parsed.as_ref());
+
+        let mut appended = Source::default();
+        if !self.held_fn("backends") {
+            appended.push(backends(&[]));
+        }
+        for test in &self.scenarios {
+            appended.push(test.attributed(None));
+        }
+        append_source(&mut next, &appended);
+        next
+    }
+}
+
+fn startup_imports() -> Uses {
+    let mut uses = Uses::default();
+    uses.add("omnia_test::host", &["Backends"]);
+    uses.add("support", &["boot"]);
+    uses
 }
 
 fn route_act(route: &Route, stem: &Stem) -> Vec<String> {

@@ -264,10 +264,10 @@ Change no other line, save one a retirement removes. A line you find in a list i
 - No `crates/start/`. Never add `start` to `Cargo.toml`. The seed and the host are the program's start.
 - No `mount`, no router of your own beyond a part's `handlers()`, no change to `src/lib.rs` outside its array, and no edit to a stem's crate that no operation of the assignment reaches.
   The host runs a stem through its `handlers()` alone.
-- No edit to a stem's `build.rs`, `guest.rs`, or `tests/support/mod.rs`. The adapter scaffolded them to compile and boot the stem's component for its tests.
-- No seed file. Every file outside `crates/<stem>/` beside `Cargo.lock`, the root `Cargo.toml`'s list, and `src/lib.rs`'s array is the exemplar's guest template, scaffolded when the repository was initialised.
+- No edit to a stem's `build.rs`, `guest.rs`, or `tests/support/mod.rs`, or to the root's `build.rs` and `tests/support/mod.rs`. The adapter scaffolded them to compile and boot the component for its tests.
+- No seed file. Every file outside `crates/<stem>/` beside `Cargo.lock`, the root `Cargo.toml`'s list, `src/lib.rs`'s array, and the startup suite is the exemplar's guest template, scaffolded when the repository was initialised.
   Read one where you need its text. Write or report none.
-- No change to the root `Cargo.toml` outside its stem list. A pin, a lint, or a feature changed there is a finding with the lines named.
+- No change to the root `Cargo.toml` outside its stem list and the startup suite's harness lines the adapter laid. A pin, a lint, or a feature changed there is a finding with the lines named.
 - No scaffolded file written whole without what its skeleton holds. Edit it, or send it whole with every marker and name kept.
 - No file left behind by a check or a test outside the stem crates, beside `Cargo.lock`. Remove such a stray through `delete`.
 
@@ -277,7 +277,9 @@ Read a requirement under `start` by the table in [what `start` becomes](referenc
 
 - A `start` requirement carrying a route is laid under the crate of the stem its route's resource names: `GET /health/live` in `crates/health/`.
   The brief says so. Fill it as any handler.
-- A `start` requirement carrying no route gets nothing scaffolded. The seed and the host satisfy what it states, or nothing does.
+- A `start` requirement carrying no route gets no code scaffolded. The seed and the host satisfy what it states, or nothing does.
+- Where every requirement of the build is `start` and no stem owns them, the adapter laid their tests in the root package's `tests/start.rs`, each booting the root component, as [testing](references/testing.md#the-startup-suite) spells it.
+  Fill a test where a request or a delivery through the component shows what its scenario states, such as an unknown path answered `404`. Leave the rest ignored and out of `covered`.
 - Cover one the seed and the host satisfy: the component answers HTTP and deliveries, the router reaches every handler, the settings come from the host.
 - A deployment setting a handler reads is a field of the `Settings` struct of the part that reads it.
 - Credential validation or rotation, client construction, table prefetch, a flag that decided whether a consumer ran, signals, periodic jobs, and lifecycle types:
@@ -335,7 +337,7 @@ The rules are the layout's. The [handlers](references/handlers.md), [testing](re
 - A file stands outside the stem crates, beside `Cargo.lock`, that the tree did not hold before your turn. Remove it through `delete`.
 - A crate is written for a stem no requirement of the assignment leads with, or for a stem split at a hyphen.
 - A module is the process: a function that starts, runs, listens, or shuts down, or a `Main`, `App`, or `Server` type. A file under `crates/start/`.
-- A file of the seed differs from the template, or the root `Cargo.toml` differs from the seed outside its stem list, or an entry of its list names a crate the tree lacks. A stem's `Cargo.toml` differs from the scaffolded manifest outside `[dependencies]`.
+- A file of the seed differs from the template, or the root `Cargo.toml` differs from the seed outside its stem list and the startup suite's harness lines the adapter laid, or an entry of its list names a crate the tree lacks. A stem's `Cargo.toml` differs from the scaffolded manifest outside `[dependencies]`.
 - A crate your stem's manifest names that no file of the stem spells. A constant of the topic table nothing names. A stem that publishes and nothing reaches.
 - A stem's `handlers()` that the root's array does not list. A module under a stem's `src/` that no `pub mod` line of its `lib.rs` declares, or a handler, a type, or a constant standing in the entry itself.
 - A store read under a constant key that answers its miss as an empty collection or a default. A `Deserialize` struct wrapping a response in one `data` field.
