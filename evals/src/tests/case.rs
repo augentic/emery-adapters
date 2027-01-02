@@ -133,3 +133,16 @@ fn fixture_credentials() {
     let lockfile_hash = format!("\"integrity\": \"sha512-{}a+b/==\"", "A".repeat(82));
     assert_eq!(carried_secret("package-lock.json", lockfile_hash.as_bytes()), None);
 }
+
+// A stem is staged into `emery.toml` as the operator wrote it, whatever it
+// holds.
+#[test]
+fn plan_order() {
+    let expected = case(
+        "[plan]\nbudget = 3\norder = [\"a\\\"b\", \"c\\\\d\"]\n\n\
+         [[source]]\nadapter = \"intent\"\ndescription = \"d\"\n",
+    )
+    .unwrap();
+    let staged: toml::Table = toml::from_str(&expected.plan.unwrap().table()).unwrap();
+    assert_eq!(staged["plan"]["order"], toml::Value::from(vec!["a\"b", "c\\d"]));
+}

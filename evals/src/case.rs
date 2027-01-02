@@ -10,7 +10,7 @@ use emery_sdk::target::Action;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::stage::skipped_entry;
+use crate::stage::{skipped_entry, toml_escaped};
 
 pub const CASES: &str = "evals/cases";
 
@@ -76,7 +76,8 @@ impl Plan {
     pub fn table(&self) -> String {
         let mut table = format!("[plan]\nbudget = {}\n", self.budget);
         if !self.order.is_empty() {
-            let order: Vec<String> = self.order.iter().map(|stem| format!("\"{stem}\"")).collect();
+            let order: Vec<String> =
+                self.order.iter().map(|stem| format!("\"{}\"", toml_escaped(stem))).collect();
             let _ = writeln!(table, "order = [{}]", order.join(", "));
         }
         table.push('\n');

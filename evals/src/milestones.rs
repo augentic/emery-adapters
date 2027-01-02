@@ -820,11 +820,15 @@ fn attempt_card(text: &mut String, seed: &Seed, attempt: &Attempt) {
         step_evidence(text, step);
     }
     let planned = seed.plan.len();
-    let faithful = attempt.steps.iter().all(|step| step.faithful(planned));
+    let faithful = attempt
+        .steps
+        .iter()
+        .filter(|step| step.published().is_some())
+        .all(|step| step.faithful(planned));
     if !faithful {
         let _ = writeln!(
             text,
-            "\n- The milestones opened are not the plan's, in its order, so which behaviour a \
+            "\n- The milestones published are not the plan's, in its order, so which behaviour a \
              published milestone delivered is `[unknown]` and no group is scored."
         );
     }

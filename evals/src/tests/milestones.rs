@@ -458,9 +458,10 @@ fn unfaithful_copies() {
 }
 
 // Milestones that are not the plan's, in its order, are built as opened, and
-// no group is scored: the first attempt opens the second planned milestone
-// first, and the second finds the mined change its own last milestone at
-// once.
+// no group is scored where one published: the first attempt opens the second
+// planned milestone first, and the second finds the mined change its own last
+// milestone at once. The third publishes the plan's first milestone, then
+// fails on one it does not list, which leaves that published one scored.
 #[test]
 fn unplanned_milestones() {
     let root = scratch("unplanned-milestones", &[("intent.wasm", ""), ("omnia.wasm", "")]);
@@ -482,18 +483,30 @@ fn unplanned_milestones() {
             last.clone(),
             answer(LAST),
             publish(1, "p-last", &trace(false), &["REQ-001"]),
-            read,
+            read.clone(),
             last,
             answer(MINED),
             publish(1, "p-whole", &trace(false), &["REQ-001", "REQ-002"]),
+            read,
+            answer(
+                r#"{"outcome": "opened", "change": 2, "changes": [{"operation": "add", "id": "REQ-NEW-1"}]}"#,
+            ),
+            answer(FIRST),
+            publish(2, "p-first", &trace(false), &["REQ-001"]),
+            answer(
+                r#"{"outcome": "opened", "change": 3, "changes": [{"operation": "add", "id": "REQ-NEW-9"}]}"#,
+            ),
+            answer(&FIRST.replace("p-first", "p-odd")),
+            verify_failed(),
         ],
     );
     let mut settings = planned_settings(&root);
-    settings.runs = 2;
+    settings.runs = 3;
 
     evaluate(&settings, &[], &[planned_case()]).unwrap();
 
     let (card, _) = results(&root);
+    assert!(card.contains("| 2 | 3 | — | no | `p-odd` |"), "{card}");
     assert!(card.contains("| 1 | 2 | — | no | `p-second` |"), "{card}");
     assert!(card.contains("| 1 | 1 (the mined change) | — | no | `p-whole` |"), "{card}");
     let unscored = "not the plan's, in its order, so which behaviour a published milestone \
