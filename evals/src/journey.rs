@@ -24,11 +24,10 @@ use serde_json::Value;
 use self::attempts::Attempts;
 use self::oracle::Oracle;
 use self::repository::{CandidateReading, Repository};
-use crate::build::{Build, Candidate, failure, remove_worktree_builds};
+use crate::build::{Build, Candidate, refused, remove_worktree_builds};
 use crate::case::{Arm, CONTROL, Case, Change, Journey, PROPOSAL, SECOND, Second};
 use crate::change::{self, Approved, Review};
-use crate::run::tail;
-use crate::stage::{copy_tree, git, sources, toml_escaped};
+use crate::stage::{copy_tree, copy_whole, git, sources, toml_escaped};
 use crate::{Settings, Turns, emery};
 
 const TARGET: &str = "node";
@@ -273,19 +272,6 @@ impl Walk<'_> {
     }
 }
 
-// Why `command` failed, from the failure envelope among its log lines; none
-// where it exited successfully.
-fn refused(output: &std::process::Output, command: &str) -> Option<String> {
-    if output.status.success() {
-        return None;
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Some(failure(&stderr).map_or_else(
-        || format!("`{command}` failed: {}", tail(&stderr).trim()),
-        |failure| format!("`{}`: {}", failure.code, failure.message),
-    ))
-}
-
 impl Staged {
     // The phase's proposal as the review of change `change` shows it, which
     // must resolve against `base`.
@@ -463,23 +449,6 @@ fn named_candidate(build: &Build) -> Option<String> {
         return build.published().map(str::to_owned);
     }
     Candidate::named(Path::new("."), &build.failure.as_ref()?.message).map(|c| c.commit)
-}
-
-// The ordinary fixture copy skips Git, the revision store and ignored files.
-#[expect(clippy::disallowed_types, reason = "the eval copies a repository with the host's `cp`")]
-fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
-    if to.exists() {
-        fs::remove_dir_all(to)?;
-    }
-    let copied = std::process::Command::new("cp").arg("-R").arg(from).arg(to).output()?;
-    if !copied.status.success() {
-        return Err(io::Error::other(format!(
-            "copying the proposal to `{}`: {}",
-            to.display(),
-            String::from_utf8_lossy(&copied.stderr).trim()
-        )));
-    }
-    Ok(())
 }
 
 // Keeping logs inside the checkout would leave it unsealed for the build.

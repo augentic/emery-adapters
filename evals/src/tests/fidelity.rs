@@ -9,6 +9,7 @@ use crate::fidelity::{
     cargo_test_counts, declared_rust_tests, declared_tests, host_check, named_by, reexported,
     remove_dir, routes, scenarios_of, tap_counts, unrun,
 };
+use crate::reference::oracle::{Delivered, Oracle};
 
 fn check(name: &str, exit: Option<i32>) -> HostCheck {
     HostCheck {
@@ -552,4 +553,56 @@ fn within_layout() {
     ] {
         assert!(!Target::Omnia.within_layout(path, &stems), "`{path}` is outside the layout");
     }
+}
+
+// An oracle that did not run reads `not run`, never a zero. One that ran
+// and passed nothing scores zero only where the group's behaviour was
+// delivered whole; elsewhere it shows what passed beside why it is not scored,
+// and every recorded scenario counts in its group's total.
+#[test]
+fn reference_not_run() {
+    let names: Vec<String> =
+        ["health/live", "health/ready", "orders/get", "orders/list", "start/gate", "customers/get"]
+            .map(str::to_owned)
+            .to_vec();
+    let delivered = |group: &str| match group {
+        "health" => Delivered::Whole,
+        "orders" => Delivered::Partly,
+        "start" => Delivered::Not,
+        _ => Delivered::Unknown,
+    };
+    let cells = |oracle: &Oracle| -> Vec<(String, String)> {
+        oracle.readings(&names, delivered).iter().map(|r| (r.name.clone(), r.cell())).collect()
+    };
+
+    let missing = Oracle::not_run("the harness did not compile".to_owned());
+    assert_eq!(
+        cells(&missing),
+        [
+            ("health".to_owned(), "not run (0 of 2 answered)".to_owned()),
+            ("orders".to_owned(), "not run (0 of 2 answered)".to_owned()),
+            ("start".to_owned(), "not run (0 of 1 answered)".to_owned()),
+            ("customers".to_owned(), "not run (0 of 1 answered)".to_owned()),
+        ]
+    );
+
+    let zero = Oracle::parse(
+        "oracle health/live | 200 | fail: 500\n\
+         oracle health/ready | 200 | fail: 500\n\
+         oracle orders/get | 200 | pass\n\
+         oracle start/gate | 401 | pass\n\
+         oracle customers/get | 200 | fail: 404\n",
+    );
+    assert_eq!(
+        cells(&zero),
+        [
+            ("health".to_owned(), "0/2".to_owned()),
+            (
+                "orders".to_owned(),
+                "partly delivered: 1 of 2 pass, 1 unanswered, read per scenario".to_owned()
+            ),
+            ("start".to_owned(), "not delivered: 1 of 1 pass, unscored".to_owned()),
+            ("customers".to_owned(), "[unknown] delivery: 0 of 1 pass, unscored".to_owned()),
+        ]
+    );
 }

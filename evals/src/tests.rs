@@ -2,6 +2,7 @@ mod build;
 mod case;
 mod fidelity;
 mod grade;
+mod milestones;
 mod reference;
 mod run;
 
@@ -42,6 +43,7 @@ fn run_from(exit: Option<i32>, stderr: &str, spec: Option<Value>) -> Run {
         approved: None,
         spec,
         design: None,
+        review: None,
         dead: None,
         build: None,
     }

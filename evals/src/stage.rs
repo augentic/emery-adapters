@@ -105,6 +105,24 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Copies the project at `from` whole to `to`, written fresh: the engine's
+// state and repositories with it, which the ordinary fixture copy skips.
+#[expect(clippy::disallowed_types, reason = "the eval copies a repository with the host's `cp`")]
+pub fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    if to.exists() {
+        fs::remove_dir_all(to)?;
+    }
+    let copied = std::process::Command::new("cp").arg("-R").arg(from).arg(to).output()?;
+    if !copied.status.success() {
+        return Err(io::Error::other(format!(
+            "copying the project to `{}`: {}",
+            to.display(),
+            String::from_utf8_lossy(&copied.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
 // Points the project's `emery.toml` at run `n`'s own target before the run's
 // `change`, so the change is opened for that target. One target per run:
 // each is new, in a repository the engine keeps, so no run proposes over
