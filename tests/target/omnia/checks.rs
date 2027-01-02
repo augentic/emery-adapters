@@ -560,12 +560,14 @@ pub fn failing_loop(project: &Scratch, failed: &str, files: &[(&str, &str, &str)
 // The root manifest's startup harness lines are no drift while the suite
 // stands and they stand whole where the adapter lays them, beside a stem's
 // line too; tampered, misplaced, partial, or joined by any other edit, or
-// with no suite, the manifest drifts and is refused.
+// with no suite, the manifest drifts and is refused, and while the suite
+// stands the refusal says to keep or restore them, dropped ones included. A
+// later `start`-only build lays no second copy over harness lines that stand
+// in another form.
 #[tokio::test]
 async fn startup_manifest() {
     let harness_lines = START_HARNESS.strip_prefix(START_HARNESS_ANCHOR).expect("anchored");
-    let tampered =
-        start_manifest().replace("features = [\"build\"]", "features = [\"build\", \"host\"]");
+    let tampered = tampered_manifest();
     let misplaced = format!("{}\n{harness_lines}", omnia_seed("Cargo.toml").trim_end());
     let partial = start_manifest().replace("serde_json.workspace = true\n", "");
     let unrelated = start_manifest().replace(OMNIA_PIN, "omnia-sdk = \"0.0.0\"\n");
@@ -584,6 +586,7 @@ async fn startup_manifest() {
         ("partial", partial, true),
         ("unrelated", unrelated.clone(), true),
         ("shifted", shifted, true),
+        ("dropped", omnia_seed("Cargo.toml"), true),
         ("without its suite", start_manifest(), false),
     ] {
         let project = startup_tree().await;
@@ -596,16 +599,37 @@ async fn startup_manifest() {
         let refused =
             build_repaired(&project, [write_files([File::new("Cargo.toml", &restored)])]).await;
 
-        assert!(
-            refused.contains("the root `Cargo.toml` changed outside its stem list"),
-            "the {case} manifest is refused: {refused}"
-        );
+        let refusal = if case == "dropped" {
+            "the root `Cargo.toml` lacks the startup suite's harness lines"
+        } else {
+            "the root `Cargo.toml` changed outside its stem list"
+        };
+        assert!(refused.contains(refusal), "the {case} manifest is refused: {refused}");
         assert_eq!(
-            refused.contains("keeping the startup harness's lines"),
-            case == "unrelated",
-            "only an intact harness is named to keep, {case}: {refused}"
+            refused.contains("`tests/start.rs` stands, so its harness lines stand too")
+                && refused.contains(harness_lines.trim_end()),
+            suite,
+            "the harness is named to keep or restore while the suite stands, {case}: {refused}"
         );
     }
+
+    // no second copy over harness lines standing in another form
+    let project = startup_tree().await;
+    project.write("Cargo.toml", tampered_manifest());
+    let brief = super::brief_of(&project, &startup_work()).await;
+    assert_eq!(
+        text(&project, "Cargo.toml"),
+        tampered_manifest(),
+        "the manifest is left for the check"
+    );
+    assert!(
+        brief.contains(
+            "- `Cargo.toml`: the harness lines after `tower.workspace = true` not added, since \
+             the manifest holds some of them in another form; put them back whole where the \
+             check's finding spells them."
+        ),
+        "the brief says the harness is to be restored: {brief}"
+    );
 
     // a later stem's line beside the harness is no drift
     let project = startup_tree().await;
@@ -618,6 +642,11 @@ async fn startup_manifest() {
         ),
         "the harness lines and the stem's line"
     );
+}
+
+// The harness lines with one dependency's features changed.
+fn tampered_manifest() -> String {
+    start_manifest().replace("features = [\"build\"]", "features = [\"build\", \"host\"]")
 }
 
 #[tokio::test]

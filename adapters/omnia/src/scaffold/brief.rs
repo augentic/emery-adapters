@@ -464,7 +464,7 @@ impl Startup {
         );
         let _ = writeln!(
             text,
-            "- `{}`: the harness lines after `{}` {}; leave them as they stand.\n",
+            "- `{}`: the harness lines after `{}` {}.\n",
             self.manifest.path,
             ROOT_HARNESS_ANCHOR,
             self.manifest_origin()

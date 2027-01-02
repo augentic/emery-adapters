@@ -86,8 +86,9 @@ impl Startup {
             }
         }
 
-        // the harness lines, where the manifest lacks them
-        let harnessed = (laying && manifest.held && !layout::holds_root_harness(manifest.text()))
+        // the harness lines, where the manifest holds none of them; one holding
+        // some is the manifest check's to report, never a second copy's
+        let harnessed = (laying && manifest.held && !layout::names_root_harness(manifest.text()))
             .then(|| layout::with_root_harness(manifest.text()))
             .flatten();
 
@@ -207,11 +208,16 @@ impl Startup {
         if self.build_script.held && self.support.held { "held" } else { "scaffolded" }
     }
 
+    // How the root manifest came to hold the harness lines, and what the turn
+    // does with them.
     pub fn manifest_origin(&self) -> &'static str {
         if self.harnessed.is_some() {
-            "added"
+            "added; leave them as they stand"
         } else if layout::holds_root_harness(self.manifest.text()) {
-            "held"
+            "held; leave them as they stand"
+        } else if layout::names_root_harness(self.manifest.text()) {
+            "not added, since the manifest holds some of them in another form; put them back \
+             whole where the check's finding spells them"
         } else {
             "not added, since the manifest lacks that line"
         }

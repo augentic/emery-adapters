@@ -138,6 +138,12 @@ pub fn with_root_harness(text: &str) -> Option<String> {
     insert_after(text, ROOT_HARNESS_ANCHOR, ROOT_HARNESS)
 }
 
+// Whether any line of `text` is a harness line, the blank one aside.
+pub fn names_root_harness(text: &str) -> bool {
+    let harness: Vec<&str> = ROOT_HARNESS.lines().filter(|line| !line.trim().is_empty()).collect();
+    text.lines().any(|line| harness.contains(&line.trim()))
+}
+
 // Whether `text` holds the harness lines whole and contiguous, right after
 // the anchor's line and right before what follows it in the template: its
 // blank lines and the next line, so no line of the template around them
