@@ -10,7 +10,7 @@ use emery_sdk::{Anchor, Claim, ClaimKind, Evidence, Lexicon};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::build::{Build, Failure, build, failure, strings};
+use crate::build::{Build, Failure, failure, strings};
 use crate::case::{Behaviour, Case, ExpectedClaim, Outcome};
 use crate::change::{self, Approved, Review};
 use crate::grade::{Holders, Stated, citations, cites, held, mechanism, stem, under};
@@ -48,6 +48,8 @@ pub struct Run {
     pub spec: Option<Value>,
     // the proposed design, its decisions as reviewed
     pub design: Option<Value>,
+    // the review's document whole: its milestones, numbering and examples
+    pub review: Option<Value>,
     // the summary of a stillborn attempt this run was put again after
     pub dead: Option<String>,
     // the build of the proposal, on `--build` after a review that showed one
@@ -574,6 +576,7 @@ pub fn run(
         approved: None,
         spec: None,
         design: None,
+        review: None,
         dead: None,
         build: None,
     };
@@ -593,6 +596,7 @@ pub fn run(
             run.spec = Some(cited(&review.document));
             run.design = Some(review.document["design"].clone());
             run.approved = Some(review.approved);
+            run.review = Some(review.document);
         } else {
             run.exit = shown.status.code();
             run.failure = failure(&stderr);
@@ -605,16 +609,6 @@ pub fn run(
             project.join(format!("{tag}.evidence-{source}-{index}.json")),
             serde_json::to_string_pretty(evidence)?,
         )?;
-    }
-
-    // the proposal is built once its review showed it, as the ladder reads
-    // it: a starved run climbs a rung instead, and a failed one opened none
-    if settings.build
-        && run.passed()
-        && let Some(approved) = &run.approved
-    {
-        eprintln!("eval: `{}` run {n} building at {}", case.name, settings.build_rung);
-        run.build = Some(build(project, settings, case, tag, approved, run.spec.as_ref())?);
     }
 
     Ok(run)
@@ -907,7 +901,7 @@ fn between<'l>(line: &'l str, key: &str) -> Option<&'l str> {
 
 // The microseconds since the epoch a backend line's leading timestamp
 // names, `2026-10-12T07:13:44.434540Z`, for differences within one run.
-fn instant(line: &str) -> Option<u64> {
+pub fn instant(line: &str) -> Option<u64> {
     let stamp = line.split_whitespace().next()?.strip_suffix('Z')?;
     let (date, time) = stamp.split_once('T')?;
     let mut ymd = date.split('-').map(str::parse::<i64>);

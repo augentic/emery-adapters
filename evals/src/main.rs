@@ -26,11 +26,12 @@ mod change;
 mod fidelity;
 mod grade;
 mod journey;
+mod milestones;
 mod reference;
 mod run;
 mod stage;
 
-use self::build::oracle;
+use self::build::{build, oracle};
 use self::card::scorecard;
 use self::case::{CASES, Case, cases};
 use self::fidelity::Target;
@@ -422,9 +423,25 @@ fn evaluate(
         journeys_text.push_str(&journey::journey(&eval_dir.join(&card_name), settings, case)?);
     }
 
+    // a planned case under an `omnia` build is mined once and delivered by
+    // milestone, its mining graded as a case's run is
+    let (planned, cases): (Vec<&Case>, Vec<&Case>) =
+        cases.iter().partition(|case| milestones::planned(settings, case));
+    let mut reports = Vec::with_capacity(planned.len() + cases.len());
+    for case in planned {
+        let delivery = milestones::deliver(&eval_dir.join(&card_name), settings, case)?;
+        journeys_text.push_str(&delivery.text);
+        reports.push(Report {
+            case,
+            runs: vec![vec![Attempt {
+                grade: grade(&case.expected, &delivery.mined),
+                run: delivery.mined,
+            }]],
+        });
+    }
+
     // run and grade every case, each run climbing the ladder while the cap
     // is what fails it
-    let mut reports = Vec::with_capacity(cases.len());
     for case in cases {
         eprintln!("eval: case `{}`", case.name);
         let project = stage(&eval_dir.join(&card_name), case, settings)?;
@@ -436,7 +453,19 @@ fn evaluate(
             for (index, rung) in settings.ladder.iter().enumerate() {
                 eprintln!("eval: `{}` run {n} at {rung}", case.name);
                 let tag = tag(n, index, *rung);
-                let run = attempt(&project, settings, case, n, *rung, &tag)?;
+                let mut run = attempt(&project, settings, case, n, *rung, &tag)?;
+
+                // the proposal is built once its review showed it, as the
+                // ladder reads it: a starved run climbs a rung instead, and a
+                // failed one opened none
+                if settings.build
+                    && run.passed()
+                    && let Some(approved) = &run.approved
+                {
+                    eprintln!("eval: `{}` run {n} building at {}", case.name, settings.build_rung);
+                    run.build =
+                        Some(build(&project, settings, case, &tag, approved, run.spec.as_ref())?);
+                }
                 eprintln!("eval: `{}` run {n} at {rung} {}", case.name, run.summary());
                 let climb = run.starved() && index + 1 < settings.ladder.len();
                 attempts.push(Attempt {

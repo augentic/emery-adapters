@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::build::{Build, Host, Missing, strings};
 use crate::grade::{Attempt, Behaviours, Report, SourceGrade, citations, cited_alike, stem};
 use crate::run::Run;
-use crate::{Backend, RESULTS, Rung, Settings};
+use crate::{Backend, RESULTS, Rung, Settings, milestones};
 
 pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, name: &str) -> String {
     let ladder: Vec<String> = settings.ladder.iter().map(Rung::to_string).collect();
@@ -28,6 +28,12 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
     } else {
         String::new()
     };
+    let planned = if reports.iter().any(|report| milestones::planned(settings, report.case)) {
+        " · a case with a `[plan]` is mined once at the first rung, with no climb and no whole \
+         build, then delivered by milestone in its own section"
+    } else {
+        ""
+    };
     let mut budget = String::new();
     for (knob, value) in &settings.knobs {
         let _ = write!(budget, " · `{knob}={value}`");
@@ -35,7 +41,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
     let mut card = format!(
         "# Eval {started}\n\nmodel `{}` (`{}`) · backend {} · emery `{}` · {} · {} runs per case \
          · ladder {} (`{}`/`{}`, climbed on a `timeout` or `inactive` \
-         completion; the columns are the first rung's){budget}{built} · runs \
+         completion; the columns are the first rung's){budget}{built}{planned} · runs \
          under `{RESULTS}/{name}/`\n",
         settings.model,
         settings.backend.model_var(),
@@ -55,7 +61,7 @@ pub fn scorecard(settings: &Settings, reports: &[Report<'_>], started: &str, nam
                 report,
                 ladder: &settings.ladder,
                 backend: settings.backend,
-                built: settings.build,
+                built: settings.build && !milestones::planned(settings, report.case),
             }
         );
     }

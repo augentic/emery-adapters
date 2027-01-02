@@ -85,6 +85,8 @@ fn journey_schema() {
     assert!(unrenamed.contains("renames nothing"), "{unrenamed}");
     let unknown = SECOND.replace("intent = \"rename\"", "intent = \"rename\"\nextra = true");
     assert!(refused(&format!("{SOURCE}{JOURNEY}{unknown}")).contains("unknown field"));
+    let planned = refused(&format!("{SOURCE}{JOURNEY}[plan]\nbudget = 1\n"));
+    assert!(planned.contains("a `[journey]` and a `[plan]`"), "{planned}");
 }
 
 // The journey beside a case of the same adapter, as a command selects them.

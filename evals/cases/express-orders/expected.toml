@@ -9,6 +9,13 @@
 
 reference = "evals/cases/express-orders/oracle"
 
+# Under `--build --target omnia`, the change is mined once and delivered by
+# milestone three times over: at most 12 requirements a milestone, the
+# bootstrap's stem first, then what `orders` reads before `orders` itself.
+[plan]
+budget = 12
+order = ["start", "customers", "orders"]
+
 [[source]]
 adapter = "typescript"
 fixture = "evals/cases/express-orders/fixture"

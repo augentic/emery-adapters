@@ -518,3 +518,120 @@ Under the decision rule, a class on two of three runs is proposed. Run 2 left no
 - the store's shape against the schema, specify side: the column list the source's SQL spells, carried into the design by code.
 
 The default code and the body's wire keys are seen once each and recorded, not proposed.
+
+### Delivery by milestone
+
+[#307](https://github.com/augentic/emery-adapters/issues/307), under augentic/emery#712. The fresh round built express-orders as one assignment, and every build or repair ran out of time: two candidates, 11 and 12 of 57 offline. This round mines the service once and delivers that one change three times, milestone by milestone, each milestone reviewed and built alone ([Milestone delivery](../README.md#milestone-delivery-plan)). It asks how each milestone's verdict compares with the 57 independent scenarios, and which behaviours a recorded example reaches.
+
+Written before any live artefact was built. Nothing in extraction, the fixture, the oracle, the `[plan]` table or the example format changes during the round.
+
+#### Protocol
+
+- **The plan.** The case's `[plan]`, `budget = 12`, `order = ["start", "customers", "orders"]`: the slicing rounds' budget, and the bootstrap first, then what `orders` reads.
+- **One mining run.** `emery change` once at `600/120`, the ladder's first rung: no climb, and no rerun of a refused run. A mining run that reviews no change ends the round with no attempt.
+- **Three attempts,** one after another, each a whole copy of the mined project. Before its first milestone the copy must hold the mined change at the digest `mined.json` records, and the target at the mined commit with no result branch. An attempt stops at the first step that does not publish, and nothing is retried.
+- **The model and budgets.** `composer-2.5`. `CURSOR_MAX_TOOL_CALLS` unset (the backend's 128), builds at `1200/240`, the runner's defaults.
+- **Examples.** None added by the operator. An assignment holds only the recorded examples independent mining yields. The external oracle is never their source.
+- **The command,** run once, with `CURSOR_MODEL=composer-2.5` in the run's private environment and the key passed to the engine's processes alone:
+
+  ```bash
+  EVAL_RUNS=3 cargo run --locked -p evals -- --build --target omnia express-orders
+  ```
+
+Pins, frozen before spend:
+
+| Piece | Revision | SHA-256 |
+| --- | --- | --- |
+| this repository | the runner's tested tree `9fc93f9df55cdc14de9972ee6334f533be036a50`, on `ee788b7` | runner `target/debug/evals` `ef7d7f7ae07a73f7c43db623858f96f2ffd0db5b79d5614a6b11ad990b4320d0` |
+| `emery` release binary | augentic/emery `10ba0201`, with augentic/emery#749 and #750 | `e1216aaadd8038db7bfada17ebff157901ff76aaaa04a2d23bec554a92c1fdbc` |
+| `emery_typescript.wasm` | this repository's tested tree, built `--locked --release` for `wasm32-wasip3` | `61928701ec8c4002bf01689c166fbe51316cc52e1e6c52f94dc5f205f3bd6e48` |
+| `emery_omnia.wasm` | the same | `32b862f4cf5fdbd567f37a1eab032a92bbbb534413a623b89bb1f626d2618490` |
+| `emery-sdk` in both components | augentic/emery `4350b470` (`Cargo.lock`); nothing an adapter binds changed up to `10ba0201` | — |
+| `omnia-template` | augentic/omnia-exemplar `7b682f51` (`Cargo.lock`) | — |
+| the fixture | tree `c4e2d1d4` | — |
+| the oracle | tree `92a030cf`, 57 scenarios | — |
+| the mined change | its digest, read when mining ends, before any attempt | `d85994e34cfc1cf99ccb025e7b5cac53371172582962a81aeff7bb2a3bf5b93d` (`mined.json`) |
+
+#### Predictions
+
+- **M1, the plan.** Mining reviews a change, and its review lists 5 to 9 milestones.
+- **M2, the partition.** Every milestone an attempt opens holds exactly the requirements its plan entry lists.
+- **M3, the first milestone** publishes on at least two of three attempts.
+- **M4, the whole plan.** At most one of three attempts publishes every milestone.
+- **M5, what a verdict judges.** Every published milestone after the first has checks judging requirements earlier milestones delivered.
+- **M6, replay.** No assignment holds a recorded example, so replay effectiveness is unmeasured on every candidate.
+- **M7, the oracle** over each attempt's last published candidate, a group read only where its behaviour was delivered whole: `start` 3–4/4, `health` 2–3/3, `customers` 6–10/10, `orders` 0–30/40. Read as bands. No total is predicted.
+- **M8, the self-report gap.** On at least one attempt, a passing verdict stands beside a delivered group the oracle fails in part.
+
+#### Decision rule
+
+- **The round stands** when mining ran once under the pins, three attempts ran from copies that passed the guard, and each records its outcome: the milestones published and the reason it stopped. The totals do not decide whether it stands.
+- **A partition that differs from the plan** (M2) is recorded as an engine finding before any oracle reading of that attempt.
+- **A failing class on two of three attempts** is proposed as exactly one of: a rule the adapter can lay or check in Rust, a fault on the specify side, or the model's judgement. One occurrence is recorded, not proposed.
+- **No candidate, or no observation, is not a zero.** A group whose behaviour was not delivered, or only partly, is not scored. A partly delivered group is read scenario by scenario, each mapped to the milestone that delivers its behaviour from the plan and the reviews, `[unknown]` where the mapping is ambiguous.
+- **If no recorded example reaches an assignment,** replay effectiveness is reported as unmeasured, and the missing step is recorded under augentic/emery#712.
+- **The historical readings stay apart:** 11/57, no candidate, and 12/57 are offline regrades of one-assignment builds, not like-for-like with this round.
+- **No discretionary repeat.** An access or configuration blocker stops the round. Mining is never put again.
+
+Replay reach, from the scenario files (the static counts #307 gives):
+
+| Group | Scenarios | Multi-step | Seed an upstream reply | Use generated values |
+| --- | --- | --- | --- | --- |
+| Orders | 40 | 33 | 25 | 6 |
+| Customers | 10 | 4 | 0 | 2 |
+| Startup | 4 | 0 | 0 | 0 |
+| Health | 3 | 0 | 0 | 0 |
+| Total | 57 | 37 | 25 | 8 |
+
+Every scenario also runs over the seeded tables, the settings in `oracle.toml` and a bearer token on `/api`.
+
+#### Results
+
+Card `2027-01-02T04-07-01Z`, one invocation, 04:07:00–04:56:34 UTC (2974 s). Mining ran once, and each of the three attempts stopped at its first milestone. **No milestone published on any attempt, so no candidate qualifies for the comparison, and no delivery is scored.**
+
+The invocation ran under the pins above, each re-hashed before it started. Its environment was cleared to an allowlist with a private `HOME`:
+
+- Cargo, the runner and the host's checks held a placeholder for the backend key.
+- A launcher gave the key to the engine's own process alone, for the mining run and the builds.
+- Each cargo command the runner started beside its own `cargo run` (the host's checks and the reference harness, which run candidate code) ran under a `sandbox-exec` profile that denies the real home but the toolchains and the checkout.
+- A keyless `--facts express-orders` passed first.
+- A scan afterwards found the key in none of the card's files, logs or the private `HOME`.
+
+**Mining** (M1 holds): `ok` in 166 s, 10 completions, 122 claims. Change 1, the whole change's proposal `b01768db…`, over the new target's first commit `a720911f`, recorded in `mined.json` before any attempt. Its review lists 6 milestones, 56 requirements in all. None holds a recorded example, so no requirement of the proposal has one and all 56 are `unproven`:
+
+| milestone | requirements | scenarios | examples | stems | records |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 12 | 15 | 0 | `start` | `REQ-NEW-1`–`REQ-NEW-12`, `ADR-NEW-1` |
+| 2 | 2 | 2 | 0 | `start` | `REQ-NEW-13`, `REQ-NEW-14` |
+| 3 | 12 | 17 | 0 | `customers` | `REQ-NEW-15`–`REQ-NEW-26` |
+| 4 | 12 | 29 | 0 | `orders` | `REQ-NEW-32`–`REQ-NEW-43` |
+| 5 | 12 | 22 | 0 | `orders` | `REQ-NEW-44`–`REQ-NEW-55` |
+| 6 | 6 | 8 | 0 | `health`, `orders` | `REQ-NEW-56`, `REQ-NEW-27`–`REQ-NEW-31` |
+
+**The attempts.** Each copy passed the guard. Each opened milestone 1 as change 2, holding exactly its planned records (M2 holds where read), and built its proposal `74651077…`, whose 12 requirements no example names. The repair and verification columns are read from the engine's and the SDK's trace in each build's log. The card recorded attempts 1 and 3's repair as `no`, and gave the verify turn's model time as verification time. Both were runner faults, fixed after the round, so the table gives what the trace shows. Verification runs from each candidate's commit to its verdict.
+
+| attempt | first candidate | first verdict | repair | repair candidate | outcome | build | verification | whole plan |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `8a85dc59` | 15 of 15 scenarios unmet | attempted; the turn spent its budget on the stray `crates/common/tests/start.rs` | none | `bad_request` | 772 s | 84 s | 776 s, 4 turns |
+| 2 | `fe91050a` | 15 of 15 unmet | attempted | `cad3453a`, failed again (16 checks) | `verify-failed` | 957 s | 266 s over both candidates | 960 s, 4 turns |
+| 3 | `93275aa9` | 15 of 15 unmet | attempted; the turn spent its budget on the refusal of `crates/start/` | none | `bad_request` | 842 s | 107 s | 846 s, 3 turns |
+
+Every unmet scenario of every first verdict reads the same: `no test under crates/*/tests/ is marked REQ-NNN SCN-NNN`.
+
+**Diagnostics, not scores.** The host's pass and the reference comparison ran over each unpublished candidate the build named (`8a85dc59`, `cad3453a`, `93275aa9`), kept in `attempt-N/milestone-1.fidelity.md`:
+
+- `cargo clippy`, `cargo test` (4 passed) and the guest build exit 0 on all three.
+- The harness answered all 57 scenarios on each, and each passed 1: `start` 1/4, `customers` 0/10, `health` 0/3, `orders` 0/40.
+
+These measure seed trees in which no milestone was delivered. They say nothing of delivery and stand apart from the historical readings.
+
+**Reading under the rule.**
+
+- The round stands: one mining run under the pins, and three attempts from guarded copies, each with its outcome and reason recorded.
+- The decision rule needs at least one measured candidate for a comparison, and the scoring basis is a milestone's published commit. Three candidates were measured, as diagnostics; none was published. **The per-milestone comparison of Emery's verdict with the 57 scenarios is unmeasured.**
+- M3 fails: no attempt published milestone 1, where at least two were predicted to.
+- M4 holds, trivially: no attempt published the whole plan, since none published any milestone.
+- M5, M7 and M8 are untested: no milestone published.
+- M6 holds by absence: no assignment holds a recorded example, so replay effectiveness is unmeasured on every candidate. The missing step is recorded under augentic/emery#712.
+- Metered energy is `[unknown]`: the run was not metered. Engineer minutes are `[unknown]` until the operator records them; they are not read from the machine's 2974 s above.
+- **A failing class on three of three, proposed:** the adapter's layout has no place for a milestone whose requirements are all `start`'s. Its scaffold lays no crate for `start` and refuses `crates/start/` (`adapters/omnia/prose/references/layout.md`). Its check refuses a test written outside the build's stem crates. Its verification requires each scenario's test under `crates/*/tests/` (`adapters/omnia/src/verify/scenario.rs`). The `[plan]` order put `start` first, so milestone 1 had no other stem. It is an adapter rule, drafted as an issue of its own with these attempts as the reproduction. It is not changed in this round.

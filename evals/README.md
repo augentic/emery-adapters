@@ -16,6 +16,7 @@
   - [Toolchain requirements and worker grants](#toolchain-requirements-and-worker-grants)
   - [How the runner grades a build (`run-N.fidelity.md`)](#how-the-runner-grades-a-build-run-nfidelitymd)
   - [A journey case (`[journey]`)](#a-journey-case-journey)
+  - [Milestone delivery (`[plan]`)](#milestone-delivery-plan)
 - [Reference comparison](#reference-comparison)
   - [Structural measures](#structural-measures)
   - [Black-box fixture oracle](#black-box-fixture-oracle)
@@ -78,7 +79,7 @@ cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
 | `EMERY_BIN` | `../emery/target/release/emery` | Path to the `emery` binary. If the filename stem is `emery-dev` (compiled with `--features genai`), the runner automatically switches to `omnia-genai` environment variables (`GENAI_*`) and records the `genai` backend in the scorecard header. |
 | `EMERY_TYPESCRIPT_WASM`, `EMERY_PYTHON_WASM`, `EMERY_DOCUMENTATION_WASM`, `EMERY_INTENT_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to each source adapter Wasm component used by the selected cases. |
 | `EMERY_NODE_WASM`, `EMERY_OMNIA_WASM` | `target/wasm32-wasip3/release/emery_<kind>.wasm` | Path to the target adapter Wasm component used when `--build` is set. |
-| `EVAL_RUNS` | `3` | Number of `emery change` runs per case (3 runs distinguish stable output from single-run variance), and of builds of each variant of a [journey](#a-journey-case-journey). |
+| `EVAL_RUNS` | `3` | Number of `emery change` runs per case (3 runs distinguish stable output from single-run variance), of builds of each variant of a [journey](#a-journey-case-journey), and of attempts to deliver a [planned case](#milestone-delivery-plan). |
 | `EVAL_LADDER` | `600/120,1200/240,2400/480` | Comma-separated timeout/inactivity rungs (`CURSOR_TIMEOUT_SECS/CURSOR_INACTIVITY_SECS`, or `GENAI_TIMEOUT_SECS/GENAI_SHELL_TIMEOUT_SECS` under `emery-dev`) that `emery change` climbs on timeout. |
 | `EVAL_BUILD_RUNG` | `1200/240` | Fixed timeout/inactivity rung used for `emery build`. Under `emery-dev`, the second number caps individual shell commands (`cargo`), so raise it (e.g., `1200/1200`) if cold builds time out. |
 | `CURSOR_MODEL` / `GENAI_MODEL` | `auto` / `gpt-5.5` | Model identifier recorded in the scorecard header. Pin an explicit model before comparing two runs. |
@@ -116,7 +117,7 @@ The extracted facts are printed to stdout and saved to `.emery/eval/facts/<case>
 
 ## Building the proposal
 
-Passing `--build [--target <node|omnia>] [case|adapter..]` extends each run whose review showed a proposal with one `emery build` of that proposal through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/).
+Passing `--build [--target <node|omnia>] [case|adapter..]` extends each run whose review showed a proposal with one `emery build` of that proposal through [`emery-node`](../adapters/node/) (default) or [`emery-omnia`](../adapters/omnia/). Two kinds of case run otherwise: a [journey](#a-journey-case-journey), and, under `--target omnia`, a case [delivered by milestone](#milestone-delivery-plan), whose one mining run is not built whole.
 
 ### How `--build` stages and runs
 
@@ -239,6 +240,41 @@ cargo build -p emery-intent -p emery-documentation -p emery-node --target wasm32
 CURSOR_MODEL=composer-2.5 cargo run -p evals -- --build order-export
 ```
 
+### Milestone delivery (`[plan]`)
+
+A case whose `expected.toml` carries a `[plan]` table is mined once and delivered milestone by milestone under `--build --target omnia`. This replaces the ordinary change runs for that case. Under other flags the case runs as any other, and the table is not staged. The table is the engine's [`[plan]`](https://github.com/augentic/emery/blob/main/docs/reference/config.md#the-plan-table), copied into the project's `emery.toml` as written:
+
+```toml
+[plan]
+budget = 12                              # the most requirements one milestone edits
+order = ["start", "customers", "orders"]  # optional: the stems the milestones take first
+```
+
+1. **One mining run.** The runner stages the case under `.emery/eval/<card>/<case>/<case>/` and runs `emery change --config emery.toml` once, at the first rung of `EVAL_LADDER`. It climbs no rung, and a run the backend refuses is not put again. The run is graded as a case's run is, then reviewed through `emery show change <number>`. Where the review lists no milestones, no attempt runs and the card says why.
+2. **The mined change.** The runner reads the change with `emery change <number>`, which asks no model, and writes `mined.json` beside the project before any attempt. It records the change, its digest, the proposal of the whole change, the commit the new target's repository stands at, and each milestone the review lists, with its records, its counts and the stems its requirements lead with. The mined project is never built in.
+3. **Attempts.** Each of `EVAL_RUNS` attempts runs in turn, in a whole copy of the mined project at `attempt-<n>/`, the change store and the target's repository included. Before its first milestone, the copy must hold the mined change at the recorded digest and the target at the recorded commit, with no `emery/run-1` branch. Otherwise the attempt opens nothing. Each step of an attempt:
+   - opens the next milestone with `emery change <number> --milestone --config emery.toml`, which asks no model;
+   - reviews the change it opened with `emery show change`, or, where the answer is `milestone-last`, the mined change itself, now its own last milestone;
+   - builds exactly the reviewed proposal with `emery build --change <number> --proposal <id> --config emery.toml`.
+
+   The attempt stops at the first step that does not publish: a refused or unreadable `--milestone` or review, an answer that opens nothing (`milestone-open`), or a build that ends without `published`. It also stops when `--milestone` still opens a milestone after all those the plan lists. Nothing is retried. Each step's logs are kept in the copy as `milestone-<n>.open.*`, `milestone-<n>.review.*` and `milestone-<n>.build.*`.
+4. **The host's pass.** The runner runs the host's checks and the reference comparison over the last published candidate of each attempt, which is the scoring basis. Where the attempt stopped at a failed build, the candidate that build left is read too, apart from the score. Each is kept as `milestone-<n>.fidelity.md`.
+
+The card's `## Milestone delivery: <case>` section lists the plan, then each attempt: where it stopped, its whole-plan wall time, turns and tokens, and a row per step. A row gives the change, the milestones carried past, whether the requirements the milestone holds are those the plan lists, the proposal, the build, what became of the engine's one repair as its trace in the build's log tells it (`no`, `attempted, no candidate`, `committed`, or `[unknown]` where the log holds no engine trace), verification time from each candidate's commit to its verdict in that trace (`[unknown]` where it shows no such pair, or a committed candidate has no verdict), the verdict's checks, how many judge requirements earlier milestones delivered, the replays of recorded examples, and the requirements the review and the build list as `unproven`. A cell counts only what the build's output or trace shows, and is `[unknown]` where neither carries it: the checks where no verdict is carried, as when a repair ends with no candidate or after `already-published`, and the built `unproven` for any outcome but `published`. A build whose envelope reports another outcome, such as `already-published`, shows that outcome and its time, with no coverage or checks. Beneath the table, each step lists the command that opened it and the records it holds, its candidates by commit (from the trace, else those the output names, else `[unknown]` unless the whole trace shows none), a refusal's code and first line, how many of the proposal's requirements an example names, and each replay and ordinary check by who decided it.
+
+The ordinary row the card gives the case grades the mining run alone. Its build columns stay empty, since the whole mined proposal is never built, and the card says so. Metered energy and engineer minutes are `[unknown]`: the runner measures neither.
+
+The reference's scenarios are read by group, each group the stem its requirements lead with. A group is scored only where every milestone holding its stem's requirements published, and every milestone that published was the plan's, in its order. Where one was not (different requirements, or the mined change its own last milestone early), the card says so and no group is scored. A step that did not publish decides nothing here. Otherwise the cell shows how many passed beside why the group is not scored: `not delivered`, `partly delivered` (read scenario by scenario from `milestone-<n>.fidelity.md`), or `[unknown]` delivery where no planned milestone holds the stem. A group the harness answered nothing for is `not run`, never a zero. Every scenario the reference records counts in its group's total.
+
+Test the runner without a model, then run the delivery:
+
+```bash
+cargo nextest run --locked -p evals -E 'test(milestones::) | test(reference_not_run)'
+
+cargo build --locked -p emery-typescript -p emery-omnia --target wasm32-wasip3 --release
+CURSOR_MODEL=composer-2.5 EVAL_RUNS=3 cargo run --locked -p evals -- --build --target omnia express-orders
+```
+
 ---
 
 ## Reference comparison
@@ -249,7 +285,7 @@ A benchmark case in `evals/cases/<name>/expected.toml` can optionally specify a 
   > **Stale reference:** [`cases/train/reference`](cases/train/reference/) still uses Omnia 0.36. Its structural counts are not comparable to the Omnia 0.40 layout until the reference is re-vendored. The host fixture oracle can still use its recorded JSON fixtures under `crates/*/data/{static,replay}/`.
 - **A scenario oracle** (such as [`cases/express-orders/oracle`](cases/express-orders/oracle/)): the source service's behaviour recorded as HTTP scenarios under `oracle.toml`, driven through the built guest alone, with no reference guest to measure against.
 
-When you run `--build --target omnia` on a case with a reference, the runner adds a `## Reference comparison` section to `run-N.fidelity.md`. For a guest reference it covers two checks; for a scenario oracle, the third alone:
+When you run `--build --target omnia` on a case with a reference, the runner adds a `## Reference comparison` section to `run-N.fidelity.md` (to `milestone-<n>.fidelity.md` for a case [delivered by milestone](#milestone-delivery-plan)). For a guest reference it covers two checks; for a scenario oracle, the third alone:
 
 ### Structural measures
 
@@ -293,7 +329,7 @@ Each scenario is reported as `pass` or `fail` with its first failing step: the s
 
 ### Standalone oracle mode (`--oracle`)
 
-You can re-run the reference comparison on the candidate an existing scorecard's `run-1` build left, without invoking any model turns:
+You can re-run the reference comparison on the candidate an existing scorecard's `run-1` build left, without invoking any model turns. A case [delivered by milestone](#milestone-delivery-plan) leaves no `run-1` build, so this mode finds nothing to read on its card; its milestones' readings are in each attempt's `milestone-<n>.fidelity.md`.
 
 ```bash
 cargo run -p evals -- --oracle 2026-10-15T17-41-37Z train
@@ -419,13 +455,14 @@ Every benchmark case lives under [`evals/cases/<name>/`](cases/) with an `expect
 - `[[absent]]`: Source spans (`anchor`, `gloss`) where **no** `requirement` claim should anchor (such as startup credential fetching, client construction, or signal handlers that belong in the design document rather than behavioral requirements).
 - `[[behaviour]]` (multi-source cases): Expected reconciled requirements across sources, specifying contributing `claims`, and optionally how the authority rule reconciles them: `status = "conflict"` (sources tied at the top rank disagree, so the engine refuses the run as `proposal-unresolved`) or `status = "divergence"` with the outranked `loser` source (the run is staged with the winner's statement).
 - `reference` (optional): Path to a hand-written Omnia reference guest, or to a scenario oracle directory holding an `oracle.toml`, for [Reference comparison](#reference-comparison).
+- `[plan]` (optional): The engine's `[plan]` table (`budget`, optional `order`), under which an `omnia` build delivers the case by milestone ([Milestone delivery](#milestone-delivery-plan)). A case names a `[plan]` or a `[journey]`, not both.
 
 ### `typescript` cases
 
 | Case | What it probes | Expected stems |
 | --- | --- | --- |
 | [`orders`](cases/orders/expected.toml) | Single module within the inline byte budget. | `order-service` |
-| [`express-orders`](cases/express-orders/expected.toml) | Express service with bootstrap and three routers, and a 57-scenario HTTP `oracle/` over an in-memory store. | `start`, `orders`, `customers`, `health` |
+| [`express-orders`](cases/express-orders/expected.toml) | Express service with bootstrap and three routers, and a 57-scenario HTTP `oracle/` over an in-memory store; delivered by milestone under `--build --target omnia` (`budget = 12`). | `start`, `orders`, `customers`, `health` |
 | [`cli-jobs`](cases/cli-jobs/expected.toml) | Commander CLI with background queue workers. | `start`, `import`, `reconcile`, `nightly`, `serve`, `invoices` |
 | [`api-routes`](cases/api-routes/expected.toml) | Next.js App Router API with file-path routing and no bootstrap. | `orders`, `customers`, `health` |
 | [`hono-mounted`](cases/hono-mounted/expected.toml) | Hono sub-apps mounted via `app.route("/orders", orders)`. | `start`, `orders`, `customers`, `health` |

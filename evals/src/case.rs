@@ -1,7 +1,7 @@
 //! Reads a case's `expected.toml` and holds its fixture trees to the credential gate.
 
 use std::collections::BTreeSet;
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{self, Display, Formatter, Write as _};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::{fs, io};
@@ -10,7 +10,7 @@ use emery_sdk::target::Action;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use crate::stage::skipped_entry;
+use crate::stage::{skipped_entry, toml_escaped};
 
 pub const CASES: &str = "evals/cases";
 
@@ -57,6 +57,32 @@ pub struct Expected {
     // an amendment of a seeded target, built by the target adapter and by
     // each wrong-build arm, in place of the change runs graded above
     pub journey: Option<Journey>,
+    // the milestones a `--build --target omnia` run delivers the mined
+    // change in, in place of the change runs graded above
+    pub plan: Option<Plan>,
+}
+
+// The `[plan]` table the engine divides a change by, staged as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    budget: NonZeroU32,
+    #[serde(default)]
+    order: Vec<String>,
+}
+
+impl Plan {
+    // The table as `emery.toml` carries it.
+    pub fn table(&self) -> String {
+        let mut table = format!("[plan]\nbudget = {}\n", self.budget);
+        if !self.order.is_empty() {
+            let order: Vec<String> =
+                self.order.iter().map(|stem| format!("\"{}\"", toml_escaped(stem))).collect();
+            let _ = writeln!(table, "order = [{}]", order.join(", "));
+        }
+        table.push('\n');
+        table
+    }
 }
 
 // Two amendments of a target seeded from `target`. The case's sources are
@@ -294,6 +320,11 @@ impl Expected {
         }
         if let Some(journey) = &self.journey {
             journey.check()?;
+            if self.plan.is_some() {
+                return Err("names a `[journey]` and a `[plan]`; a journey builds its own \
+                            amendments"
+                    .to_owned());
+            }
         }
         let mut names = BTreeSet::new();
         for source in &self.sources {

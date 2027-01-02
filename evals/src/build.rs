@@ -23,10 +23,24 @@ use crate::{Settings, Turns, emery};
 // `<tag>.build.stdout`, the pass as `<tag>.fidelity.md`. The working copies'
 // build directories go once the build is read back, whether or not that read
 // fails.
-#[expect(clippy::disallowed_methods, reason = "the eval is a native operator tool, not a guest")]
 pub fn build(
     project: &Path, settings: &Settings, case: &Case, tag: &str, approved: &Approved,
     spec: Option<&Value>,
+) -> io::Result<Build> {
+    let read = built(project, settings, case, tag, approved).and_then(|mut build| {
+        build.read_host(project, settings, case, tag, spec)?;
+        Ok(build)
+    });
+    remove_worktree_builds(project);
+    read
+}
+
+// One `emery build` of the proposal the review approved, at the build rung,
+// its log and envelope kept as `<tag>.build.stderr` / `<tag>.build.stdout`,
+// read back with no host pass.
+#[expect(clippy::disallowed_methods, reason = "the eval is a native operator tool, not a guest")]
+pub fn built(
+    project: &Path, settings: &Settings, case: &Case, tag: &str, approved: &Approved,
 ) -> io::Result<Build> {
     let rust_log = settings.rust_log(case);
     let started = Instant::now();
@@ -35,54 +49,56 @@ pub fn build(
     args.extend(["--config", "emery.toml"]);
     let output = emery(project, settings, &rust_log, settings.build_rung, &args, Turns::Live)?;
     let wall = started.elapsed();
-
-    let read = read_back(project, settings, case, tag, &output, wall, spec);
-    remove_worktree_builds(project);
-    read
+    keep(project, tag, &output, wall, settings.target)
 }
 
-// What one `emery build` left: its log and envelope kept, then the host's pass
-// over its candidate.
-fn read_back(
-    project: &Path, settings: &Settings, case: &Case, tag: &str, output: &Output, wall: Duration,
-    spec: Option<&Value>,
+// What one `emery build` left, its log and envelope kept beside the run.
+fn keep(
+    project: &Path, tag: &str, output: &Output, wall: Duration, target: Target,
 ) -> io::Result<Build> {
-    let reference = Reference::locate(&settings.root, case.expected.reference.as_deref());
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     fs::write(project.join(format!("{tag}.build.stderr")), stderr.as_bytes())?;
     fs::write(project.join(format!("{tag}.build.stdout")), stdout.as_bytes())?;
+    Ok(Build::read(target, wall, output.status.code(), &stdout, &stderr))
+}
 
-    let mut build = Build::read(settings.target, wall, output.status.code(), &stdout, &stderr);
-    // the host's pass is read beside the build, never in its place: a
-    // toolchain the host lacks leaves the cells empty and the card whole
-    build.host = match Candidate::left(project, &build) {
-        Ok(candidate) => {
-            eprintln!("eval: `{tag}` host checks over {candidate}");
-            let read = Fidelity::read(
-                &settings.root,
-                project,
-                tag,
-                &candidate,
-                &build,
-                spec,
-                reference.as_ref(),
-            );
-            match read {
-                Ok(fidelity) => {
-                    fs::write(project.join(&fidelity.file), fidelity.to_string())?;
-                    Host::Read(Box::new(fidelity))
-                }
-                Err(error) => {
-                    eprintln!("eval: `{tag}` host checks not read: {error}");
-                    Host::Unread(error)
+impl Build {
+    // The host's pass over the candidate this build left, kept as
+    // `<tag>.fidelity.md`. It is read beside the build, never in its place:
+    // a toolchain the host lacks leaves the cells empty and the card whole.
+    pub fn read_host(
+        &mut self, project: &Path, settings: &Settings, case: &Case, tag: &str,
+        spec: Option<&Value>,
+    ) -> io::Result<()> {
+        let reference = Reference::locate(&settings.root, case.expected.reference.as_deref());
+        self.host = match Candidate::left(project, self) {
+            Ok(candidate) => {
+                eprintln!("eval: `{tag}` host checks over {candidate}");
+                let read = Fidelity::read(
+                    &settings.root,
+                    project,
+                    tag,
+                    &candidate,
+                    self,
+                    spec,
+                    reference.as_ref(),
+                );
+                match read {
+                    Ok(fidelity) => {
+                        fs::write(project.join(&fidelity.file), fidelity.to_string())?;
+                        Host::Read(Box::new(fidelity))
+                    }
+                    Err(error) => {
+                        eprintln!("eval: `{tag}` host checks not read: {error}");
+                        Host::Unread(error)
+                    }
                 }
             }
-        }
-        Err(missing) => Host::Missing(missing),
-    };
-
-    Ok(build)
+            Err(missing) => Host::Missing(missing),
+        };
+        Ok(())
+    }
 }
 
 // Where the engine keeps the working copies of a project's builds.
@@ -320,6 +336,9 @@ impl Host {
 pub struct Failure {
     pub code: String,
     pub message: String,
+    // the failure as data, for the codes that carry it (`verify-failed`
+    // holds every check of the last verdict); `null` elsewhere
+    pub detail: Value,
 }
 
 pub fn strings(value: &Value) -> Vec<String> {
@@ -338,7 +357,21 @@ pub fn failure(stderr: &str) -> Option<Failure> {
     Some(Failure {
         code: envelope["error"].as_str()?.to_owned(),
         message: envelope["message"].as_str().unwrap_or("").to_owned(),
+        detail: envelope["detail"].clone(),
     })
+}
+
+// Why `command` failed, from the failure envelope among its log lines; none
+// where it exited successfully.
+pub fn refused(output: &Output, command: &str) -> Option<String> {
+    if output.status.success() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Some(failure(&stderr).map_or_else(
+        || format!("`{command}` failed: {}", tail(&stderr).trim()),
+        |failure| format!("`{}`: {}", failure.code, failure.message),
+    ))
 }
 
 // The candidate commit a build left to read, and the repository holding it:

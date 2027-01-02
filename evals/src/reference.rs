@@ -146,6 +146,17 @@ impl Reference {
         Ok(count)
     }
 
+    // Every scenario the reference records, as `<group>/<name>` in order;
+    // none for a reference guest, whose fixtures are no scenarios.
+    pub fn scenario_names(&self) -> io::Result<Vec<String>> {
+        match self.kind {
+            Kind::Guest => Ok(Vec::new()),
+            Kind::Scenarios(_) => {
+                Ok(self.scenarios()?.into_iter().map(|scenario| scenario.name).collect())
+            }
+        }
+    }
+
     fn scenarios(&self) -> io::Result<Vec<ScenarioFile>> {
         let mut found = Vec::new();
         for group in fs::read_dir(self.dir.join("scenarios")).into_iter().flatten() {
