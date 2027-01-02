@@ -13,6 +13,8 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
+use emery_sdk::spec::Contract;
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 use crate::build::{Build, built, refused, remove_worktree_builds, strings};
@@ -585,8 +587,9 @@ struct Reviewed {
     changes: Vec<String>,
     numbered: Value,
     requirements: Vec<String>,
-    // the recorded examples the proposal holds
-    examples: usize,
+    // the recorded examples the proposal holds, `None` where its contracts
+    // do not read as the pinned records
+    examples: Option<usize>,
     // the requirements no recorded example names
     unproven: Vec<String>,
 }
@@ -594,15 +597,9 @@ struct Reviewed {
 impl Reviewed {
     fn read(review: Review, wall: Duration) -> Self {
         let document = &review.document;
-        let contracts = document["contracts"]["contracts"].as_array().map_or_default(Vec::as_slice);
-        let examples = contracts
-            .iter()
-            .filter(|contract| {
-                contract["content"]
-                    .as_str()
-                    .is_some_and(|content| content.trim_start().starts_with("```emery-example"))
-            })
-            .count();
+        let examples = Vec::<Contract>::deserialize(&document["contracts"]["contracts"])
+            .ok()
+            .map(|contracts| contracts.iter().filter(|contract| contract.is_example()).count());
         let requirements = document["spec"]["requirements"].as_array().map_or_default(|all| {
             all.iter()
                 .filter_map(|requirement| requirement["id"].as_str())
@@ -889,7 +886,7 @@ fn step_row(text: &mut String, step: &Step) {
         short(&review.approved.proposal),
         step.summary(),
         step.trace.repair.cell(),
-        review.examples,
+        review.examples.map_or_else(|| "[unknown]".to_owned(), |count| count.to_string()),
         review.unproven.len(),
         step.built_unproven().map_or_else(|| "[unknown]".to_owned(), |count| count.to_string()),
         step.published().map_or_else(|| "—".to_owned(), |commit| format!("`{}`", short(commit))),

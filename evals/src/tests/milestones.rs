@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{case, scratch, script, settings};
 use crate::case::Case;
@@ -113,6 +113,12 @@ fn publish(change: u64, proposal: &str, trace: &str, obligations: &[&str]) -> St
             )
         })
         .collect();
+    published(change, proposal, trace, &checks)
+}
+
+// A build that publishes a candidate over the result branch, logging
+// `trace`, with the verdict's `checks` as JSON.
+fn published(change: u64, proposal: &str, trace: &str, checks: &[String]) -> String {
     format!(
         "cat >&2 <<'EOF'\n{trace}EOF\n\
          {GIT} -C {REPO} commit -q --allow-empty -m 'Build proposal {proposal}'\n\
@@ -553,5 +559,106 @@ fn already_published() {
     assert!(card.contains("did not publish: `already-published` in 0s"), "{card}");
     assert!(card.contains("  - Candidates: `[unknown]`."), "{card}");
     assert!(card.contains("  - Checks: `[unknown]`, the build's output carries no verdict."));
+    fs::remove_dir_all(root).unwrap();
+}
+
+// Every fence the recorded-example rule accepts counts toward the total,
+// whatever the build reports. The first attempt replays all four, the
+// second reports no verdict, and the third's review holds a contract the
+// pinned record refuses, so its total is not read at all.
+#[test]
+fn example_fences() {
+    let root = scratch("example-fences", &[("intent.wasm", ""), ("omnia.wasm", "")]);
+    let read = answer(r#"{"outcome": "read", "digest": "d1"}"#);
+    let opened = answer(
+        r#"{"outcome": "opened", "change": 2, "changes": [{"operation": "add", "id": "REQ-NEW-1"}]}"#,
+    );
+    let example = r#"{"when": {"request": {"method": "GET", "path": "/orders/o-1"}}, "then": {"response": {"status": 200, "body": {"id": "o-1"}}}}"#;
+    let contract = |id: &str, content: String| {
+        json!({
+            "id": id,
+            "name": "Order read",
+            "description": "An order read by its ID.",
+            "requirements": ["REQ-001"],
+            "content": content,
+        })
+    };
+    let mut contracts = vec![
+        contract("CON-001", format!("```emery-example/1\n{example}\n```")),
+        contract("CON-002", format!("~~~emery-example/1\n{example}\n~~~")),
+        contract("CON-003", format!("````emery-example/1\n{example}\n````")),
+        contract("CON-004", format!("``` emery-example/1\n{example}\n```")),
+        contract("CON-005", "| field | type |\n| --- | --- |\n| id | string |".to_owned()),
+    ];
+    let review = |proposal: &str, contracts: &[Value]| {
+        answer(
+            &json!({"revision": proposal, "document": {
+                "changes": [{"operation": "add", "id": "REQ-001"}],
+                "numbered": {"REQ-NEW-1": "REQ-001"},
+                "spec": {"requirements": [{"id": "REQ-001", "subject": "start.gate"}]},
+                "contracts": {"contracts": contracts},
+                "unproven": [],
+            }})
+            .to_string(),
+        )
+    };
+    let replays: Vec<String> = (1..=4)
+        .map(|n| {
+            format!(
+                r#"{{"name": "c", "example": "CON-00{n}", "status": "passed", "provenance": "code"}}"#
+            )
+        })
+        .collect();
+    let delivered = |proposal: &str| {
+        format!(
+            "{GIT} -C {REPO} commit -q --allow-empty -m delivered\n\
+             result=$(git -C {REPO} rev-parse HEAD)\n\
+             cat <<EOF\n{{\"change\": 2, \"proposal\": \"{proposal}\", \"repository\": \"./{REPO}\", \
+             \"branch\": \"emery/run-1\", \"base\": \"$result\", \"result\": \"$result\", \
+             \"outcome\": \"already-published\"}}\nEOF\n"
+        )
+    };
+    let readable = review("p-fences", &contracts);
+    let silent = review("p-silent", &contracts);
+    contracts.push(
+        json!({"id": "CON-006", "name": "Order list", "requirements": ["REQ-001"], "content": "-"}),
+    );
+    scripted(
+        &root,
+        &[
+            mine(),
+            answer(MINED),
+            read.clone(),
+            read.clone(),
+            opened.clone(),
+            readable,
+            published(2, "p-fences", "", &replays),
+            answer(r#"{"outcome": "milestone-last", "carried": [2]}"#),
+            answer(LAST),
+            verify_failed(),
+            read.clone(),
+            opened.clone(),
+            silent,
+            delivered("p-silent"),
+            read,
+            opened,
+            review("p-broken", &contracts),
+            delivered("p-broken"),
+        ],
+    );
+
+    evaluate(&planned_settings(&root), &[], &[planned_case()]).unwrap();
+
+    let (card, _) = results(&root);
+    let row = |proposal: &str| {
+        let prefix = format!("| 1 | 2 | — | yes | `{proposal}` |");
+        card.lines().find(|line| line.starts_with(&prefix)).unwrap().to_owned()
+    };
+    let replayed = row("p-fences");
+    assert!(replayed.contains("| 4 of 4 examples |"), "{replayed}");
+    let silent = row("p-silent");
+    assert!(silent.contains("| [unknown] of 4 examples |"), "{silent}");
+    let unread = row("p-broken");
+    assert!(unread.contains("| [unknown] of [unknown] examples |"), "{unread}");
     fs::remove_dir_all(root).unwrap();
 }
