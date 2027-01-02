@@ -1,13 +1,18 @@
 use super::{
-    EMPTY_REPORT, OMNIA_ENTRY, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED, OMNIA_HANDLER_MARKER,
-    OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR, OMNIA_PATH_CRATE_LINE, OMNIA_PIN,
-    OMNIA_ROOT_ANCHOR, OMNIA_TABLE_LINE, OMNIA_TEST_FILLED, OMNIA_TEST_MARKER, OMNIA_TESTS,
-    fill_function, line_of, omnia_manifest_with_orders, omnia_root_with_orders, omnia_seed,
-    omnia_tree, omnia_work, scaffold_work,
+    EMPTY_REPORT, GUEST_WASM, OMNIA_ENTRY, OMNIA_FUNCTION_MARKER, OMNIA_HANDLER_FILLED,
+    OMNIA_HANDLER_MARKER, OMNIA_MANIFEST, OMNIA_MODULE, OMNIA_PATH_CRATE_ANCHOR,
+    OMNIA_PATH_CRATE_LINE, OMNIA_PIN, OMNIA_ROOT_ANCHOR, OMNIA_TABLE_LINE, OMNIA_TEST_FILLED,
+    OMNIA_TEST_MARKER, OMNIA_TESTS, START_BUILD, START_HARNESS, START_HARNESS_ANCHOR,
+    START_IMPORTS, START_IMPORTS_FILLED, START_NOT_FOUND_FILLED, START_NOT_FOUND_MARKER,
+    START_SUITE, START_TESTS, fill_function, line_of, omnia_manifest_with_orders,
+    omnia_root_with_orders, omnia_seed, omnia_tree, omnia_work, scaffold_work, scenario,
+    start_manifest, start_support, startup_tree, startup_work,
 };
+use crate::support::toolchain::{OMNIA_GUEST, OMNIA_LINT, OMNIA_NIGHTLY, OMNIA_TEST};
 use crate::{
-    Edit, ErrorKind, File, OMNIA, Scratch, ScriptedModel, Work, correction, delete_files,
-    edit_files, files_under, no_work, recorded_example, text, work, work_for, write_files,
+    Edit, ErrorKind, File, OMNIA, Provenance, Scratch, ScriptedModel, Status, Toolchain, Work,
+    correction, delete_files, edit_files, exit, files_under, no_work, recorded_example, text, work,
+    work_for, write_files,
 };
 
 const FAILED: &str = r#"{"checks": [{"name": "REQ-001 orders.get-id.return-order", "obligation": "REQ-001", "command": "cargo test --workspace", "status": "failed", "output": "crates/orders/tests/orders.rs: `an_order_with_no_items_is_refused` fails: expected `bad_request`, got Ok"}]}"#;
@@ -281,31 +286,367 @@ async fn stray_files() {
     );
 }
 
-// A build of `start` requirements carrying no route lays nothing, and its
-// turn is told the seed and the host are `start`.
+// A build of `start` requirements carrying no route lays no crate and no
+// route, only the startup suite, and its turn is told the seed and the host
+// are `start`. A turn covering nothing is accepted and claims nothing.
 #[tokio::test]
 async fn start_only() {
     let project = omnia_tree().await;
-    let work = work_for(&["start.refuse-without-secret", "start.listen-port"]);
+    let mut work = work_for(&["start.refuse-without-secret", "start.listen-port"]);
+    work.requirements[1].scenarios =
+        vec![scenario(&[], "the service starts", "it listens on the configured port")];
     let before = files_under(project.path());
     let model = ScriptedModel::answering([EMPTY_REPORT]);
 
-    let report = OMNIA.build_work(&project, &model, &work).await.expect("built laying nothing");
+    let report = OMNIA.build_work(&project, &model, &work).await.expect("built laying the suite");
     model.assert_exhausted();
 
     let brief = &model.seen()[0].messages[0];
     assert!(
         brief.contains("The `start` stem (REQ-001, REQ-002): the seed and the host are `start`"),
-        "the brief says nothing was laid for `start`: {brief}"
+        "the brief says the seed and the host are `start`: {brief}"
     );
     assert!(report.covered.is_empty(), "nothing is covered: {:?}", report.covered);
-    assert!(report.written.is_empty(), "nothing is written: {:?}", report.written);
-    assert_eq!(files_under(project.path()), before, "the tree stands as the init left it");
+    assert!(report.written.is_empty(), "the turn wrote nothing: {:?}", report.written);
+    let mut laid = before;
+    laid.extend(["build.rs", START_TESTS, "tests/support/mod.rs"].map(str::to_owned));
+    assert_eq!(files_under(project.path()), laid, "the startup suite alone is laid");
+    let suite = text(&project, START_TESTS);
+    assert_eq!(
+        suite.matches("#[tokio::test]").count(),
+        1,
+        "one test, for the one scenario, still ignored: {suite}"
+    );
+    assert!(suite.contains("#[ignore = \"REQ-002 SCN-001: unfilled\"]"), "{suite}");
+    assert!(!suite.contains("REQ-001"), "a requirement stating no scenario has no test");
+    assert_eq!(text(&project, "Cargo.toml"), start_manifest(), "the harness lines and no other");
     assert_eq!(
         text(&project, "crates/common/src/topic.rs"),
         omnia_seed("crates/common/src/topic.rs"),
         "the topic table stands"
     );
+}
+
+// A build of `start` requirements alone, with no route a contract fixes and
+// no stem to own them, lays one marked test per scenario in the root
+// package's `tests/start.rs` and the harness booting the package's own
+// compiled component, and leaves the static rungs and the topic table as
+// they stand. Verification runs that file alone and decides each scenario
+// in code: the filled one passes, the one left ignored fails.
+#[tokio::test]
+async fn startup_scenarios() {
+    let project = omnia_tree().await;
+    let before = files_under(project.path());
+    let report = r#"{"covered": ["REQ-002"], "written": ["tests/start.rs"]}"#;
+    let model =
+        ScriptedModel::answering([report]).calling(0, [edit_files(super::fill_start_not_found())]);
+
+    let built = OMNIA
+        .build_work(&project, &model, &startup_work())
+        .await
+        .expect("the filled suite is accepted");
+    model.assert_exhausted();
+
+    assert_eq!(built.covered, ["REQ-002"]);
+    assert!(built.written.iter().any(|path| path == START_TESTS), "{:?}", built.written);
+    assert_eq!(
+        text(&project, START_TESTS),
+        START_SUITE
+            .replace(START_IMPORTS, START_IMPORTS_FILLED)
+            .replace(START_NOT_FOUND_MARKER, START_NOT_FOUND_FILLED),
+        "one marked test per scenario, the filled one as the turn wrote it"
+    );
+    assert_eq!(text(&project, "build.rs"), START_BUILD, "the root build script");
+    assert_eq!(text(&project, "tests/support/mod.rs"), start_support(), "the root harness");
+    assert_eq!(text(&project, "Cargo.toml"), start_manifest(), "the harness lines and no other");
+    let mut added = before.clone();
+    added.extend(["build.rs", START_TESTS, "tests/support/mod.rs"].map(str::to_owned));
+    assert_eq!(files_under(project.path()), added, "no stem crate, `start` crate, or route");
+    for path in
+        ["tests/routes.rs", "tests/messaging.rs", "crates/common/src/topic.rs", "src/lib.rs"]
+    {
+        assert_eq!(text(&project, path), omnia_seed(path), "`{path}` stands");
+    }
+    let brief = &model.seen()[0].messages[0];
+    for carried in [
+        "The `start` stem (REQ-001, REQ-002): the seed and the host are `start`, and no stem of \
+         the build owns its requirements, so their scenarios are tests of the root package \
+         `guest`, run over its own compiled component:",
+        "- `tests/start.rs`: scaffolded.",
+        "- `build.rs`, `tests/support/mod.rs`: scaffolded, the root component harness",
+        "- `Cargo.toml`: the harness lines after `tower.workspace = true` added",
+        "1. The test `the_service_starts` in `tests/start.rs`, key `REQ-001 SCN-001: arrange, \
+         act, assert`",
+        "2. The test `get_nothing_here_is_requested` in `tests/start.rs`, key `REQ-002 SCN-001: \
+         arrange, act, assert`",
+    ] {
+        assert!(brief.contains(carried), "the brief carries `{carried}`: {brief}");
+    }
+
+    let model = ScriptedModel::default();
+    let assignment = startup_work().assignment();
+    let toolchain = super::passing(&project);
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    assert!(
+        toolchain.argvs().contains(
+            &["env", "cargo", "test", "-p", "guest", "--test", "start"].map(str::to_owned).to_vec()
+        ),
+        "the root package's startup target ran alone: {:?}",
+        toolchain.argvs()
+    );
+    let [refuse, not_found] = verdict.checks.as_slice() else {
+        panic!("one check per scenario: {:?}", verdict.checks);
+    };
+    assert_eq!(
+        (not_found.obligation.as_str(), not_found.scenario.as_deref(), not_found.status),
+        ("REQ-002", Some("SCN-001"), Status::Passed)
+    );
+    assert_eq!(not_found.provenance, Provenance::Code);
+    assert_eq!(not_found.command, "cargo test -p guest --test start");
+    assert_eq!(
+        (refuse.obligation.as_str(), refuse.status, refuse.provenance),
+        ("REQ-001", Status::Failed, Provenance::Code)
+    );
+    assert!(
+        refuse.output.contains("`the_service_starts` in `tests/start.rs` is ignored"),
+        "{}",
+        refuse.output
+    );
+    assert_eq!(verdict.unmet(&assignment).len(), 1, "the unobservable scenario stays unmet");
+}
+
+// A startup scenario whose test is missing, ignored, or failing fails in
+// code, and a marked test in `tests/start.rs` stands for no requirement
+// outside `start` and for no `start` requirement a contracted route relays
+// under a stem. A file outside the build's packages and any file under
+// `crates/start/` are still refused.
+#[tokio::test]
+async fn startup_failures() {
+    let project = omnia_tree().await;
+    let mut work = work_for(&[
+        "start.refuse-without-secret",
+        "start.not-found",
+        "orders.read",
+        "start.health-live",
+    ]);
+    work.requirements[0].scenarios = vec![
+        scenario(&[], "the secret is missing", "it refuses to run"),
+        super::Scenario {
+            id: "SCN-002".to_owned(),
+            ..scenario(&[], "the secret is empty", "it refuses to run")
+        },
+    ];
+    work.requirements[1].scenarios =
+        vec![scenario(&[], "GET /nothing-here is requested", "the status is 404")];
+    work.requirements[2].scenarios =
+        vec![scenario(&[], "GET /orders/42 is requested", "the order is answered")];
+    work.requirements[3].scenarios =
+        vec![scenario(&[], "GET /health/live is requested", "the process is live")];
+    let mut startup = work.clone();
+    startup.requirements.truncate(2);
+    work.route(3, "GET", "/health/live");
+
+    refuse_strays(&project, &startup).await;
+
+    // one test failing, one ignored, one missing, and one each for `orders.read`
+    // and the routed `start.health-live`
+    let laid = text(&project, START_TESTS);
+    let failing = "async fn the_secret_is_missing() {\n    let runtime = boot(backends().await).await;\n    runtime.shutdown();\n    assert!(false);\n}\n";
+    let suite = laid
+        .replace(
+            "#[ignore = \"REQ-001 SCN-001: unfilled\"]\nasync fn the_secret_is_missing() {\n    let runtime = boot(backends().await).await;\n    runtime.shutdown();\n    todo!(\"REQ-001 SCN-001: arrange, act, assert\")\n}\n",
+            failing,
+        )
+        .replace("get_nothing_here_is_requested", "unknown_path")
+        .replace("// REQ-002 start.not-found: SCN-001\n", "")
+        .replace("#[ignore = \"REQ-002 SCN-001: unfilled\"]\n", "");
+    let suite = format!(
+        "{suite}\n// REQ-003 orders.read: SCN-001\n#[tokio::test]\nasync fn get_orders_42() {{}}\n\n// \
+         REQ-004 start.health-live: SCN-001\n#[tokio::test]\nasync fn health_live() {{}}\n"
+    );
+    assert!(suite.contains(failing) && suite.contains("#[ignore = \"REQ-001 SCN-002"), "{suite}");
+    project.write(START_TESTS, &suite);
+    let toolchain = failing_loop(&project, "the_secret_is_missing", &[]).answering(
+        &["env", "cargo", "test", "-p", "guest", "--test", "start"],
+        exit(
+            101,
+            "test the_secret_is_missing ... FAILED\ntest the_secret_is_empty ... ignored\ntest \
+             unknown_path ... ok\ntest get_orders_42 ... ok\ntest health_live ... ok",
+            "",
+        ),
+    );
+    let model = ScriptedModel::default();
+    let assignment = super::uncontracted(work.assignment());
+    let verdict = OMNIA
+        .verify_scripted(&project, &model, &toolchain, assignment.clone())
+        .await
+        .expect("a failed verdict is an answer");
+
+    assert!(model.seen().is_empty(), "code decided every obligation: {:?}", model.seen());
+    let outcome = |requirement: &str, scenario: &str| {
+        let check = verdict
+            .checks
+            .iter()
+            .find(|check| {
+                check.obligation == requirement && check.scenario.as_deref() == Some(scenario)
+            })
+            .unwrap_or_else(|| panic!("a check of {requirement} {scenario}: {:?}", verdict.checks));
+        assert_eq!(
+            (check.status, check.provenance),
+            (Status::Failed, Provenance::Code),
+            "{check:?}"
+        );
+        check.output.clone()
+    };
+    assert!(outcome("REQ-001", "SCN-001").contains("test the_secret_is_missing ... FAILED"));
+    assert!(
+        outcome("REQ-001", "SCN-002")
+            .contains("`the_secret_is_empty` in `tests/start.rs` is ignored")
+    );
+    for (requirement, scenario) in
+        [("REQ-002", "SCN-001"), ("REQ-003", "SCN-001"), ("REQ-004", "SCN-001")]
+    {
+        let output = outcome(requirement, scenario);
+        assert!(output.contains(&format!("is marked {requirement} {scenario}")), "{output}");
+    }
+    assert_eq!(verdict.unmet(&assignment).len(), 5, "every scenario is unmet");
+}
+
+// A `start`-only build over `project` whose turn writes a stray root file
+// and a `start` crate, refused and then removed.
+async fn refuse_strays(project: &Scratch, work: &Work) {
+    let strays = [
+        File::new("tests/other.rs", "//! Stray.\n"),
+        File::new("crates/start/Cargo.toml", "[package]\nname = \"start\"\n"),
+        File::new("crates/start/src/lib.rs", "//! The `start` stem.\n"),
+    ];
+    let removed = ["tests/other.rs", "crates/start/Cargo.toml", "crates/start/src/lib.rs"];
+    let model = ScriptedModel::answering([EMPTY_REPORT, EMPTY_REPORT])
+        .calling(0, [write_files(strays)])
+        .calling(1, [delete_files(removed)]);
+    OMNIA.build_work(project, &model, work).await.expect("the repaired tree is accepted");
+    model.assert_exhausted();
+    let refused = correction(&model);
+    for line in [
+        "tests/other.rs: written beside the build's crates",
+        "`crates/start/` is written for `start`, which the seed and the host are",
+    ] {
+        assert!(refused.contains(line), "the correction carries `{line}`: {refused}");
+    }
+}
+
+// The loop over `project` with its workspace tests reporting `failed` failed,
+// then each of `files`, `(package, target, output)`, run alone and passing.
+pub fn failing_loop(project: &Scratch, failed: &str, files: &[(&str, &str, &str)]) -> Toolchain {
+    project.write(GUEST_WASM, "\0asm");
+    let toolchain = Toolchain::new()
+        .answering(&OMNIA_LINT, exit(0, "", ""))
+        .answering(&OMNIA_TEST, exit(101, &format!("test {failed} ... FAILED"), ""))
+        .answering(&OMNIA_GUEST, exit(0, "", ""))
+        .answering(&OMNIA_NIGHTLY, exit(1, "", "error: toolchain 'nightly' is not installed"));
+    files.iter().fold(toolchain, |toolchain, (package, target, output)| {
+        toolchain.answering(
+            &["env", "cargo", "test", "-p", package, "--test", target],
+            exit(0, output, ""),
+        )
+    })
+}
+
+// The root manifest's startup harness lines are no drift while the suite
+// stands and they stand whole where the adapter lays them, beside a stem's
+// line too; tampered, misplaced, partial, or joined by any other edit, or
+// with no suite, the manifest drifts and is refused, and while the suite
+// stands the refusal says to keep or restore them, dropped ones included. A
+// later `start`-only build lays no second copy over harness lines that stand
+// in another form.
+#[tokio::test]
+async fn startup_manifest() {
+    let harness_lines = START_HARNESS.strip_prefix(START_HARNESS_ANCHOR).expect("anchored");
+    let tampered = tampered_manifest();
+    let misplaced = format!("{}\n{harness_lines}", omnia_seed("Cargo.toml").trim_end());
+    let partial = start_manifest().replace("serde_json.workspace = true\n", "");
+    let unrelated = start_manifest().replace(OMNIA_PIN, "omnia-sdk = \"0.0.0\"\n");
+    // the template's blank line after the harness moved down, the harness whole
+    let shifted = start_manifest()
+        .replacen(
+            "features = [\"build\"] }\n\n[dependencies]\n",
+            "features = [\"build\"] }\n[dependencies]\n",
+            1,
+        )
+        .replacen("\n[workspace]\n", "\n\n[workspace]\n", 1);
+    assert_ne!(shifted, start_manifest(), "the blank line moved");
+    for (case, manifest, suite) in [
+        ("tampered", tampered, true),
+        ("misplaced", misplaced, true),
+        ("partial", partial, true),
+        ("unrelated", unrelated.clone(), true),
+        ("shifted", shifted, true),
+        ("dropped", omnia_seed("Cargo.toml"), true),
+        ("without its suite", start_manifest(), false),
+    ] {
+        let project = startup_tree().await;
+        if !suite {
+            std::fs::remove_file(project.path().join(START_TESTS)).expect("the suite is laid");
+        }
+        project.write("Cargo.toml", &manifest);
+        let restored = if suite { start_manifest() } else { omnia_seed("Cargo.toml") };
+
+        let refused =
+            build_repaired(&project, [write_files([File::new("Cargo.toml", &restored)])]).await;
+
+        let refusal = if case == "dropped" {
+            "the root `Cargo.toml` lacks the startup suite's harness lines"
+        } else {
+            "the root `Cargo.toml` changed outside its stem list"
+        };
+        assert!(refused.contains(refusal), "the {case} manifest is refused: {refused}");
+        assert_eq!(
+            refused.contains("`tests/start.rs` stands, so its harness lines stand too")
+                && refused.contains(harness_lines.trim_end()),
+            suite,
+            "the harness is named to keep or restore while the suite stands, {case}: {refused}"
+        );
+    }
+
+    // no second copy over harness lines standing in another form
+    let project = startup_tree().await;
+    project.write("Cargo.toml", tampered_manifest());
+    let brief = super::brief_of(&project, &startup_work()).await;
+    assert_eq!(
+        text(&project, "Cargo.toml"),
+        tampered_manifest(),
+        "the manifest is left for the check"
+    );
+    assert!(
+        brief.contains(
+            "- `Cargo.toml`: the harness lines after `tower.workspace = true` not added, since \
+             the manifest holds some of them in another form; put them back whole where the \
+             check's finding spells them."
+        ),
+        "the brief says the harness is to be restored: {brief}"
+    );
+
+    // a later stem's line beside the harness is no drift
+    let project = startup_tree().await;
+    scaffold_work(&project, &work()).await;
+    assert_eq!(
+        text(&project, "Cargo.toml"),
+        start_manifest().replace(
+            OMNIA_PATH_CRATE_ANCHOR,
+            &format!("{OMNIA_PATH_CRATE_ANCHOR}{OMNIA_PATH_CRATE_LINE}")
+        ),
+        "the harness lines and the stem's line"
+    );
+}
+
+// The harness lines with one dependency's features changed.
+fn tampered_manifest() -> String {
+    start_manifest().replace("features = [\"build\"]", "features = [\"build\", \"host\"]")
 }
 
 #[tokio::test]

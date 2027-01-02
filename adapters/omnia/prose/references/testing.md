@@ -1,6 +1,6 @@
 # Testing
 
-One test per acceptance scenario, in the stem's `tests/<part>.rs` as the [layout](layout.md) places it, driving the stem's precompiled WebAssembly component in process over `omnia_test::host::Backends` (`support::boot(backends).await`), with nothing of the network and nothing live. A stem's tests drive the component with an HTTP request through `omnia_test::host::send` and with a delivery through `omnia_test::host::deliver`, so every route and topic is asserted across the component boundary; the two root rungs (`tests/routes.rs`, `tests/messaging.rs`) build the merged router natively and check that it refuses an unknown path or topic, and nothing of a stem's goes in them.
+One test per acceptance scenario, in the stem's `tests/<part>.rs` as the [layout](layout.md) places it, driving the stem's precompiled WebAssembly component in process over `omnia_test::host::Backends` (`support::boot(backends).await`), with nothing of the network and nothing live. A stem's tests drive the component with an HTTP request through `omnia_test::host::send` and with a delivery through `omnia_test::host::deliver`, so every route and topic is asserted across the component boundary; the two root rungs (`tests/routes.rs`, `tests/messaging.rs`) build the merged router natively and check that it refuses an unknown path or topic, and nothing of a stem's goes in them. A build whose requirements are all `start`, with no route a contract fixes and no stem to own them, has its scenarios tested in the root package's `tests/start.rs` instead, through the root package's own component, as [the startup suite](#the-startup-suite) spells it.
 
 ## The file
 
@@ -177,11 +177,15 @@ An unmatched request on `MatchedHttp` returns `502 Bad Gateway` naming the metho
 
 `tests/routes.rs` builds `guest::router()` natively and sends it a path no stem serves; `tests/messaging.rs` builds it and delivers a topic no stem consumes. Both are static: they prove the composition builds, which is where two stems serving one path under one method, or consuming one topic, panic with the path or the topic named, and that the router refuses what no stem claims. Neither takes a line of a slice's, and neither stands in for a scenario of the stem's.
 
+## The startup suite
+
+Where a build's requirements are all `start`, with no route a contract fixes and no stem crate in the tree, the adapter lays `tests/start.rs` in the root package `guest`, beside the two rungs: `mod support;`, the prelude, and one test per scenario under `#[ignore = "<REQ-NNN> <SCN-NNN>: unfilled"]`, each booting the root package's component and shutting it down over a marker. Its harness is the root `build.rs`, which compiles the package itself to `wasm32-wasip3`, `tests/support/mod.rs`, whose `boot(backends)` boots that component over `Backends`, and the lines after `tower.workspace = true` in the root `Cargo.toml` naming the host crates and `omnia-test`; the adapter lays all three and none is edited. A test is filled as a stem's is: the request or the delivery the scenario states, sent with `omnia_test::host::send` or `omnia_test::host::deliver`, and the status and body it states asserted, importing what it uses (`axum::http::{Request, StatusCode}`, `bytes::Bytes`). The component holds the router and nothing else of `start`, so a test can show what the router and the host do with no stem, such as an unknown path answered `404`; a scenario only a later stem's route or the host's start-up would show keeps its ignored test, and its requirement stays out of `covered`. A later build keeps the file as it stands and its tests passing; verification runs it alone, `cargo test -p guest --test start`, and decides each scenario its test shows.
+
 ## What a test never does
 
 - Listen on a port, open a socket, or connect to anything: the stem's component is driven in process with `send` and `deliver`, and a service the tree does not run is a double on `Backends`, never a live connection.
 - Read a file, an environment variable, or the host clock for its arrangement: the test's data is in the test.
 - Call a handler or helper that reaches an `omnia_sdk` host interface directly in native Rust: off `wasm32`, every host import panics with `unreachable!`, so drive it through `support::boot(backends).await`.
-- Edit `build.rs`, `guest.rs`, or `tests/support/mod.rs`.
+- Edit `build.rs`, `guest.rs`, or `tests/support/mod.rs`, a stem's or the root's.
 - Sleep, retry, or wait on a timer.
 - Keep its `#[ignore = ..]` line once filled, or pass by asserting nothing: a scenario the module does not yet satisfy keeps the ignored test the adapter scaffolded, as scaffolded, and its requirement stays out of `covered`; a filled test runs and asserts what the scenario states.

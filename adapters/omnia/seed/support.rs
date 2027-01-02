@@ -1,4 +1,4 @@
-//! The stem's component, booted over the backends a suite seeds.
+//! The component under test, booted over the backends a suite seeds.
 
 use omnia::{Provides, Runtime};
 use omnia_test::host::{Backends, Deployment, precompiled};
@@ -19,7 +19,7 @@ const _: () = {
     let _ = boot::<Backends>;
 };
 
-/// Boots the stem's component over `backends`, with every host it imports.
+/// Boots the component under test over `backends`, with every host it imports.
 pub async fn boot<B>(backends: B) -> Runtime<B>
 where
     B: Provides<WasiBlobStore>

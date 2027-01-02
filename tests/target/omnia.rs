@@ -20,7 +20,8 @@ use emery_sdk::target::{Item, Operation};
 use super::support::toolchain::{self as toolchain, OMNIA_LINT, OMNIA_NIGHTLY, OMNIA_TEST};
 use super::{
     Assignment, Edit, OMNIA, Provenance, Requirement, Scenario, Scratch, ScriptedModel, Status,
-    Toolchain, Work, exit, recorded_example, replays, scratch, stimulus, text, work_for,
+    Toolchain, Work, edit_files, exit, recorded_example, replays, scratch, stimulus, text,
+    work_for,
 };
 
 // The loop passing, with no nightly formatter installed, then each test file
@@ -37,8 +38,9 @@ pub fn passing(project: &Scratch) -> Toolchain {
     )
 }
 
-// Each stem's test file holding a scenario marker, in crate and file order:
-// its package, its target, and the tests the markers name.
+// Each stem's test file holding a scenario marker, in crate and file order,
+// then the root package's startup file: its package, its target, and the
+// tests the markers name.
 pub fn marked_files(project: &Scratch) -> Vec<(String, String, Vec<String>)> {
     let sorted = |dir: &std::path::Path| {
         let mut paths: Vec<_> = std::fs::read_dir(dir).map_or_else(
@@ -64,30 +66,45 @@ pub fn marked_files(project: &Scratch) -> Vec<(String, String, Vec<String>)> {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap_or_default();
-            let mut tests = Vec::new();
-            let mut pending = false;
-            for line in text.lines().map(str::trim) {
-                if (line.starts_with("// REQ-") && line.contains(": SCN-"))
-                    || line.starts_with("#[ignore = \"REQ-")
-                {
-                    pending = true;
-                } else if pending && let Some(at) = line.find("fn ") {
-                    let name: String = line[at + 3..]
-                        .chars()
-                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
-                        .collect();
-                    tests.push(name);
-                    pending = false;
-                }
-            }
+            let tests = marked_tests(&text);
             if !tests.is_empty() {
                 let target = file.file_stem().expect("a file stem").to_string_lossy().into_owned();
                 found.push((package.to_owned(), target, tests));
             }
         }
     }
+    let tests = project
+        .read(START_TESTS)
+        .map_or_default(|bytes| marked_tests(&String::from_utf8_lossy(&bytes)));
+    if !tests.is_empty() {
+        found.push(("guest".to_owned(), "start".to_owned(), tests));
+    }
     found
 }
+
+// The test each scenario marker of `text` names.
+fn marked_tests(text: &str) -> Vec<String> {
+    let mut tests = Vec::new();
+    let mut pending = false;
+    for line in text.lines().map(str::trim) {
+        if (line.starts_with("// REQ-") && line.contains(": SCN-"))
+            || line.starts_with("#[ignore = \"REQ-")
+        {
+            pending = true;
+        } else if pending && let Some(at) = line.find("fn ") {
+            let name: String = line[at + 3..]
+                .chars()
+                .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                .collect();
+            tests.push(name);
+            pending = false;
+        }
+    }
+    tests
+}
+
+// The root package's startup suite.
+const START_TESTS: &str = "tests/start.rs";
 
 const EMPTY_REPORT: &str = r#"{"covered": [], "written": []}"#;
 const OMNIA_FUNCTION_MARKER: &str =
@@ -208,7 +225,7 @@ fn router() -> Router {
 http::export!(router);
 messaging::export!(router);
 "#;
-const OMNIA_SUPPORT: &str = r#"//! The stem's component, booted over the backends a suite seeds.
+const OMNIA_SUPPORT: &str = r#"//! The component under test, booted over the backends a suite seeds.
 
 use omnia::{Provides, Runtime};
 use omnia_test::host::{Backends, Deployment, precompiled};
@@ -229,7 +246,7 @@ const _: () = {
     let _ = boot::<Backends>;
 };
 
-/// Boots the stem's component over `backends`, with every host it imports.
+/// Boots the component under test over `backends`, with every host it imports.
 pub async fn boot<B>(backends: B) -> Runtime<B>
 where
     B: Provides<WasiBlobStore>
@@ -1420,4 +1437,146 @@ fn line_of(text: &str, needle: &str) -> usize {
 
 fn omnia_function_entry() -> String {
     OMNIA_ENTRY.replace("orders::handlers()", "")
+}
+
+// A build of `start` requirements alone, no contract fixing a route: one
+// the component cannot show, one it answers.
+fn startup_work() -> Work {
+    let mut work = work_for(&["start.refuse-without-secret", "start.not-found"]);
+    work.requirements[0].scenarios =
+        vec![scenario(&["no signing secret is set"], "the service starts", "it refuses to run")];
+    work.requirements[1].scenarios =
+        vec![scenario(&[], "GET /nothing-here is requested", "the status is 404")];
+    work
+}
+
+// The startup suite a fresh scaffold lays for `startup_work`.
+const START_SUITE: &str = r#"//! The startup scenarios, over the root package's compiled component.
+
+mod support;
+
+use omnia_test::host::Backends;
+use support::boot;
+
+// The backends every scenario starts from: set a setting or a double on them in the arrangement.
+async fn backends() -> Backends {
+    Backends::defaults().await
+}
+
+// REQ-001 start.refuse-without-secret: SCN-001
+//   Given no signing secret is set
+//   When the service starts
+//   Then it refuses to run
+#[tokio::test]
+#[ignore = "REQ-001 SCN-001: unfilled"]
+async fn the_service_starts() {
+    let runtime = boot(backends().await).await;
+    runtime.shutdown();
+    todo!("REQ-001 SCN-001: arrange, act, assert")
+}
+
+// REQ-002 start.not-found: SCN-001
+//   When GET /nothing-here is requested
+//   Then the status is 404
+#[tokio::test]
+#[ignore = "REQ-002 SCN-001: unfilled"]
+async fn get_nothing_here_is_requested() {
+    let runtime = boot(backends().await).await;
+    runtime.shutdown();
+    todo!("REQ-002 SCN-001: arrange, act, assert")
+}
+"#;
+
+// `REQ-002`'s test as the scaffold lays it, and filled: an unknown path
+// sent through the compiled component.
+const START_NOT_FOUND_MARKER: &str = r#"#[ignore = "REQ-002 SCN-001: unfilled"]
+async fn get_nothing_here_is_requested() {
+    let runtime = boot(backends().await).await;
+    runtime.shutdown();
+    todo!("REQ-002 SCN-001: arrange, act, assert")
+}
+"#;
+const START_NOT_FOUND_FILLED: &str = r#"async fn get_nothing_here_is_requested() {
+    let runtime = boot(backends().await).await;
+    let request = Request::get("/nothing-here").body(Bytes::new()).expect("request");
+    let response = send(&runtime, request).await.expect("request served");
+    runtime.shutdown();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+"#;
+const START_IMPORTS: &str = "use omnia_test::host::Backends;\n";
+const START_IMPORTS_FILLED: &str = "use axum::http::{Request, StatusCode};\nuse bytes::Bytes;\nuse omnia_test::host::{Backends, send};\n";
+
+// The edits filling `REQ-002`'s startup test.
+fn fill_start_not_found() -> Vec<Edit> {
+    vec![
+        Edit::new(START_TESTS, START_IMPORTS, START_IMPORTS_FILLED),
+        Edit::new(START_TESTS, START_NOT_FOUND_MARKER, START_NOT_FOUND_FILLED),
+    ]
+}
+
+// The root build script booting the root package's own component.
+const START_BUILD: &str = r#"//! Compiles this package to a `wasm32-wasip3` component for `tests/start.rs`
+//! and generates `gen.rs` with its path constant (`COMPONENT_GUEST`) for the
+//! suite to `include!`.
+//!
+//! The nested build compiles this same package for `wasm32`, running this
+//! script again; `Components` is a no-op under that target, so the recursion
+//! stops there.
+
+fn main() {
+    omnia_test::build::Components::in_workspace(".")
+        .packages(["guest"])
+        .group("component")
+        // `Cargo.lock` is outside the dep-info the nested build emits.
+        .track(["Cargo.lock"])
+        .build()
+        .write_gen("gen.rs");
+}
+"#;
+
+// The root manifest's harness lines, after the last line of its target-gated
+// dev-dependencies table.
+const START_HARNESS: &str = r#"tower.workspace = true
+bytes.workspace = true
+omnia.workspace = true
+omnia-test = { workspace = true, features = ["host"] }
+omnia-wasi-blobstore.workspace = true
+omnia-wasi-config.workspace = true
+omnia-wasi-docstore.workspace = true
+omnia-wasi-http.workspace = true
+omnia-wasi-identity.workspace = true
+omnia-wasi-keyvalue.workspace = true
+omnia-wasi-messaging.workspace = true
+omnia-wasi-otel.workspace = true
+omnia-wasi-sql.workspace = true
+omnia-wasi-websocket.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+omnia-test = { workspace = true, features = ["build"] }
+"#;
+const START_HARNESS_ANCHOR: &str = "tower.workspace = true\n";
+
+// The template's root manifest with the startup harness lines.
+fn start_manifest() -> String {
+    omnia_seed("Cargo.toml").replace(START_HARNESS_ANCHOR, START_HARNESS)
+}
+
+// The stems' shared test support, booting the root package's component.
+fn start_support() -> String {
+    OMNIA_SUPPORT.replace("ORDERS_GUEST", "COMPONENT_GUEST").replace("\"orders\"", "\"guest\"")
+}
+
+// The startup suite laid, and `REQ-002`'s test filled and covered.
+async fn startup_tree() -> Scratch {
+    let project = omnia_tree().await;
+    let report = r#"{"covered": ["REQ-002"], "written": ["tests/start.rs"]}"#;
+    let model = ScriptedModel::answering([report]).calling(0, [edit_files(fill_start_not_found())]);
+    OMNIA
+        .build_work(&project, &model, &startup_work())
+        .await
+        .expect("the filled suite is accepted");
+    model.assert_exhausted();
+    project
 }

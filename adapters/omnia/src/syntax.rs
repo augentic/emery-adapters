@@ -422,6 +422,61 @@ pub fn requirement_ids(text: &str) -> BTreeSet<String> {
     ids
 }
 
+// Each test a scenario marker names, `(REQ-NNN, SCN-NNN, fn)`: the next
+// function after a `// REQ-NNN <subject>: SCN-NNN` comment or an
+// `#[ignore = "REQ-NNN SCN-NNN: .."]` attribute.
+pub fn scenario_markers(text: &str) -> Vec<(String, String, String)> {
+    let mut found = Vec::new();
+    let mut pending: Option<(String, String)> = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(pair) = commented(line).or_else(|| ignored(line)) {
+            pending.get_or_insert(pair);
+            continue;
+        }
+        if let Some(name) = function(line)
+            && let Some((requirement, scenario)) = pending.take()
+        {
+            found.push((requirement, scenario, name.to_owned()));
+        }
+    }
+    found
+}
+
+fn commented(line: &str) -> Option<(String, String)> {
+    let (head, scenario) = line.strip_prefix("// ")?.split_once(": ")?;
+    let requirement = head.split_whitespace().next()?;
+    scenario_ids(requirement, scenario.trim())
+}
+
+fn ignored(line: &str) -> Option<(String, String)> {
+    let (head, _) = line.strip_prefix("#[ignore = \"")?.split_once(':')?;
+    let mut words = head.split_whitespace();
+    let (requirement, scenario) = (words.next()?, words.next()?);
+    scenario_ids(requirement, scenario)
+}
+
+fn scenario_ids(requirement: &str, scenario: &str) -> Option<(String, String)> {
+    let numbered = |id: &str, prefix: &str| {
+        id.strip_prefix(prefix).is_some_and(|digits| {
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    };
+    (numbered(requirement, "REQ-") && numbered(scenario, "SCN-"))
+        .then(|| (requirement.to_owned(), scenario.to_owned()))
+}
+
+// The name of the function a line declares.
+fn function(line: &str) -> Option<&str> {
+    let at = line.find("fn ")?;
+    let before = &line[..at];
+    if !before.split_whitespace().all(|word| matches!(word, "pub" | "async" | "pub(crate)")) {
+        return None;
+    }
+    let rest = &line[at + 3..];
+    let end = rest.find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))?;
+    Some(&rest[..end]).filter(|name| !name.is_empty())
+}
+
 pub fn head_line(expr: &Expr) -> Option<usize> {
     match expr {
         Expr::Call(call) => head_line(&call.func),

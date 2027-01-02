@@ -4,13 +4,18 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use emery_sdk::Error;
+use emery_sdk::spec::Specification;
 use emery_sdk::target::VerifyContext;
+use emery_sdk::{Error, Standing, standing};
 
 use super::{Ran, STEP, Steps};
-use crate::layout::{self, StemCrate, Toml};
+use crate::layout::{self, START_TESTS, StemCrate, Toml};
+use crate::scaffold::unrouted_start;
 use crate::syntax;
 use crate::tree::{fns_named, test_of};
+
+// Where a scenario's test is looked for, as its checks name the read.
+const READ: &str = "read the scenario tests";
 
 // What code can say of one obligation from the tests' runs.
 pub enum Shown {
@@ -56,8 +61,9 @@ pub struct Tests {
 struct Test {
     requirement: String,
     scenario: String,
-    // Root-relative, `crates/<dir>/tests/<target>.rs`.
+    // Root-relative, `crates/<dir>/tests/<target>.rs` or `tests/start.rs`.
     path: String,
+    // The stem crate's directory, empty for the root package.
     dir: String,
     package: String,
     target: String,
@@ -70,7 +76,10 @@ struct Test {
 }
 
 impl Tests {
-    pub fn read(root: &Path) -> Result<Self, Error> {
+    // Every marked test in a stem crate's `tests/*.rs`, and in the root
+    // package's `tests/start.rs` those of a `start` requirement no
+    // contracted route relays under a stem alone.
+    pub fn read(root: &Path, specification: &Specification) -> Result<Self, Error> {
         let mut found = Vec::new();
         for dir in layout::crates(root)? {
             if dir == "common" {
@@ -94,24 +103,29 @@ impl Tests {
                     continue;
                 };
                 let text = layout::read(&file)?;
-                let Ok(parsed) = syntax::parse(&text) else { continue };
-                for (requirement, scenario, name) in marked(&text) {
-                    let Some(read) = test_of(&parsed, &name) else { continue };
-                    let namesakes = fns_named(&parsed, &name);
-                    found.push(Test {
-                        requirement,
-                        scenario,
-                        path: layout::relative(root, &file),
-                        dir: dir.clone(),
-                        package: package.clone(),
-                        target: target.to_owned(),
-                        name,
-                        attributed: read.attributed,
-                        ignored: read.ignored,
-                        namesakes,
-                    });
-                }
+                let file = TestFile {
+                    path: layout::relative(root, &file),
+                    dir: &dir,
+                    package: &package,
+                    target,
+                };
+                found.extend(file.marked(&text, |_| true));
             }
+        }
+        if matches!(standing(root, START_TESTS), Ok(Standing::File)) {
+            let manifest = layout::read(&root.join("Cargo.toml"))?;
+            let package = Toml::read(&manifest)
+                .package()
+                .map_or_else(layout::root_package, |name| Ok(name.to_owned()))?;
+            let text = layout::read(&root.join(START_TESTS))?;
+            let file = TestFile {
+                path: START_TESTS.to_owned(),
+                dir: "",
+                package: &package,
+                target: "start",
+            };
+            let unrouted = unrouted_start(specification);
+            found.extend(file.marked(&text, |id| unrouted.contains(id)));
         }
         Ok(Self { found })
     }
@@ -142,9 +156,10 @@ impl Tests {
             .collect();
         match named.as_slice() {
             [] => Shown::Failed {
-                command: "read crates/*/tests".to_owned(),
+                command: READ.to_owned(),
                 output: format!(
-                    "no test under `crates/*/tests/` is marked {requirement} {scenario}"
+                    "no test under `crates/*/tests/`, nor in `{START_TESTS}` for a `start` \
+                     requirement no route is contracted for, is marked {requirement} {scenario}"
                 ),
             },
             [test] => test.shown(runs, steps),
@@ -158,24 +173,60 @@ impl Tests {
     }
 }
 
+// One test file a scenario's test may stand in: where it is and the
+// package and target its run names.
+struct TestFile<'a> {
+    path: String,
+    dir: &'a str,
+    package: &'a str,
+    target: &'a str,
+}
+
+impl TestFile<'_> {
+    // Each test a marker names whose requirement `admits`, as `text` holds
+    // it; a file `syn` refuses holds none.
+    fn marked(&self, text: &str, admits: impl Fn(&str) -> bool) -> Vec<Test> {
+        let Ok(parsed) = syntax::parse(text) else { return Vec::new() };
+        syntax::scenario_markers(text)
+            .into_iter()
+            .filter(|(requirement, _, _)| admits(requirement))
+            .filter_map(|(requirement, scenario, name)| {
+                let read = test_of(&parsed, &name)?;
+                Some(Test {
+                    requirement,
+                    scenario,
+                    path: self.path.clone(),
+                    dir: self.dir.to_owned(),
+                    package: self.package.to_owned(),
+                    target: self.target.to_owned(),
+                    namesakes: fns_named(&parsed, &name),
+                    name,
+                    attributed: read.attributed,
+                    ignored: read.ignored,
+                })
+            })
+            .collect()
+    }
+}
+
 impl Test {
     fn shown(&self, runs: &Runs, steps: &Steps) -> Shown {
         let place = format!("`{}` in `{}`", self.name, self.path);
         if !self.attributed {
             return Shown::Failed {
-                command: "read crates/*/tests".to_owned(),
+                command: READ.to_owned(),
                 output: format!("{place} carries no test attribute, so it never runs"),
             };
         }
         if self.ignored {
             return Shown::Failed {
-                command: "read crates/*/tests".to_owned(),
+                command: READ.to_owned(),
                 output: format!("{place} is ignored, so it never runs"),
             };
         }
         if self.namesakes > 1 {
             return Shown::Failed {
-                command: "read crates/*/tests".to_owned(),
+                command: READ.to_owned(),
                 output: format!(
                     "{} functions in `{}` are named `{}`, so the scenario's run cannot be told \
                      apart; give its test a name of its own",
@@ -185,7 +236,7 @@ impl Test {
         }
         let Some(ran) = runs.get(&self.path) else {
             return Shown::Failed {
-                command: "read crates/*/tests".to_owned(),
+                command: READ.to_owned(),
                 output: format!("{place} was not run"),
             };
         };
@@ -234,61 +285,6 @@ impl Test {
             },
         }
     }
-}
-
-// Each test a scenario marker names, `(REQ-NNN, SCN-NNN, fn)`: the next
-// function after a `// REQ-NNN <subject>: SCN-NNN` comment or an
-// `#[ignore = "REQ-NNN SCN-NNN: .."]` attribute.
-fn marked(text: &str) -> Vec<(String, String, String)> {
-    let mut found = Vec::new();
-    let mut pending: Option<(String, String)> = None;
-    for line in text.lines().map(str::trim) {
-        if let Some(pair) = commented(line).or_else(|| ignored(line)) {
-            pending.get_or_insert(pair);
-            continue;
-        }
-        if let Some(name) = function(line)
-            && let Some((requirement, scenario)) = pending.take()
-        {
-            found.push((requirement, scenario, name.to_owned()));
-        }
-    }
-    found
-}
-
-fn commented(line: &str) -> Option<(String, String)> {
-    let (head, scenario) = line.strip_prefix("// ")?.split_once(": ")?;
-    let requirement = head.split_whitespace().next()?;
-    ids(requirement, scenario.trim())
-}
-
-fn ignored(line: &str) -> Option<(String, String)> {
-    let (head, _) = line.strip_prefix("#[ignore = \"")?.split_once(':')?;
-    let mut words = head.split_whitespace();
-    let (requirement, scenario) = (words.next()?, words.next()?);
-    ids(requirement, scenario)
-}
-
-fn ids(requirement: &str, scenario: &str) -> Option<(String, String)> {
-    let numbered = |id: &str, prefix: &str| {
-        id.strip_prefix(prefix).is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
-    };
-    (numbered(requirement, "REQ-") && numbered(scenario, "SCN-"))
-        .then(|| (requirement.to_owned(), scenario.to_owned()))
-}
-
-// The name of the function a line declares.
-fn function(line: &str) -> Option<&str> {
-    let at = line.find("fn ")?;
-    let before = &line[..at];
-    if !before.split_whitespace().all(|word| matches!(word, "pub" | "async" | "pub(crate)")) {
-        return None;
-    }
-    let rest = &line[at + 3..];
-    let end = rest.find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))?;
-    Some(&rest[..end]).filter(|name| !name.is_empty())
 }
 
 // Each line the run reports a test named `name` on, top-level or nested, with

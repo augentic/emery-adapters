@@ -117,10 +117,12 @@ pub struct Test {
 }
 
 // What a scenario's test acts through: the route or the topic a contract
-// fixes for its requirement, or the backends alone for a function.
+// fixes for its requirement, the backends alone for a function, or the
+// booted component alone for a startup scenario.
 #[derive(Clone)]
 pub enum Act {
     Route(Route),
     Topic(String),
     Call,
+    Boot,
 }

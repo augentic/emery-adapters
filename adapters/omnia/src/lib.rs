@@ -4,6 +4,10 @@
 //! and gives each stem a member crate whose handlers the root component
 //! merges. Before the build turn it lays the skeleton of each requirement the
 //! tree's code does not hold yet, then holds the tree to the layout's rules.
+//! A build of `start` requirements alone, with no route a contract fixes and
+//! no stem to own them, gets one test per scenario in the root package's
+//! `tests/start.rs` instead, run over the root package's own compiled
+//! component and kept by later builds.
 //! It asks for corrections when a build requires an unrequested caller
 //! header or replaces a fixed upstream address with a required setting.
 //! The build runs `cargo clippy`, `cargo test`, and the `wasm32-wasip3`
